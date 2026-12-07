@@ -27,9 +27,16 @@ this project in any way.
       Includes the owner's acceptance scenario at service level and
       over HTTP, role-change session kill, CSRF refusal, ticket
       isolation between two Maintenance workers.
-- [ ] Screenshot pairs draft/clean (pending rendering tool).
-- [ ] Test environment deployment (separate service/port, own DB).
-- [ ] Audit kit assembly in ~/workspace/your_files/
+- [x] Screenshot pairs draft/clean: 24 PNG in the audit kit
+      (draft rendered from inventory HTML captures — the sandbox
+      egress proxy blocks the headless browser from the live site;
+      clean rendered live from a local seeded server).
+- [x] Test environment: separate systemd service
+      bellmanboard-clean on the same server, own DB, new Caddy
+      block only: https://clean.137.220.38.112.nip.io/ —
+      production service and its Caddy block untouched (diff
+      verified append-only).
+- [x] Audit kit assembled in ~/workspace/your_files/
       bellmanboard-clean-v2-audit/.
 
 ## Known gaps / honest notes
