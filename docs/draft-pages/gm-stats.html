@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Statistics · BellmanBoard</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>@layer legacy{:root{--navy:#12263f;--navy2:#1d3a5f;--gold:#c19a1f;--golddark:#9c7c14;
+--line:#dde4ec;--linesoft:#e8edf3;--mut:#5d6f82;--faint:#8797a9;
+--ink:#1d2c3d;--bg:#ffffff;--page:#eef1f5;--soft:#eef2f7;
+--ok:#1e7d46;--warn:#b26a00;--bad:#b3261e;
+--t-ready:#e4f1e6;--t-ready-ink:#256b3c;--t-prog:#fdf1d3;
+--t-prog-ink:#7a5a0e;--t-wait:#fbe7e4;--t-wait-ink:#93322a;
+--t-occ:#e6ecfa;--t-occ-ink:#31549e;--t-ooo:#e9edf2;--t-ooo-ink:#43536a}.legacy .mono{font-family:"IBM Plex Mono",ui-monospace,monospace}a{color:var(--navy)}h1{font-size:21px;margin:4px 0 12px}h2{font-size:17px;margin:22px 0 8px}h3{font-size:15px;margin:16px 0 6px;color:var(--mut)}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;
+font-size:14px;vertical-align:top}th{background:var(--soft);font-weight:600}tr.me td{background:var(--soft);font-weight:600}input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);
+border-radius:6px;background:#fff;color:var(--navy)}textarea{width:100%}button,.legacy .btn{display:inline-block;background:#fff;border:1px solid var(--navy);
+color:var(--navy);padding:6px 14px;border-radius:6px;cursor:pointer;
+font:inherit;text-decoration:none}button.primary,.legacy .btn.primary{background:var(--gold);border-color:var(--gold);
+color:#fff;font-weight:600}button.small{padding:2px 9px;font-size:13px}.legacy .msg{background:var(--soft);border-left:3px solid var(--gold);
+padding:8px 12px;margin:10px 0}.legacy .err{background:#fdeceb;border-left:3px solid var(--bad);padding:8px 12px;
+margin:10px 0}.legacy .chips{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;
+margin:10px 0}.legacy .chip{border:1px solid var(--line);border-radius:6px;
+padding:14px 16px;background:#fff;min-width:0}.legacy .chip .k-label{display:block;font-size:12px;font-weight:600;
+letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}.legacy .chip b{display:block;font-size:30px;font-weight:700;color:var(--navy);
+line-height:1.15;margin-top:2px}.legacy .chip .k-note{display:block;font-size:12.5px;color:var(--mut);
+margin-top:2px}.legacy .chip.warn b{color:var(--t-wait-ink)}.legacy .chip.tone-ok b{color:var(--ok)}.legacy .chip.tone-warn b{color:var(--warn)}.legacy .chip.tone-bad b{color:var(--bad)}.legacy .chip.tone-info b{color:var(--navy2)}.legacy .chips .chip.tone-total{background:#173463;border-color:#173463}.legacy .chips .chip.tone-ready{background:#177a45;border-color:#177a45}.legacy .chips .chip.tone-cleaning{background:#2f5aa8;border-color:#2f5aa8}.legacy .chips .chip.tone-waiting{background:#9a6a08;border-color:#9a6a08}.legacy .chips .chip.tone-awaiting{background:#64449b;border-color:#64449b}.legacy .chips .chip.tone-ooo{background:#a8322a;border-color:#a8322a}.legacy .chips .chip.tone-tickets{background:#5d6d88;border-color:#5d6d88}.legacy .chips .chip.tone-total,.legacy .chips .chip.tone-ready,.legacy .chips .chip.tone-cleaning,.legacy .chips .chip.tone-waiting,.legacy .chips .chip.tone-awaiting,.legacy .chips .chip.tone-ooo,.legacy .chips .chip.tone-tickets{color:#fff}.legacy .chips .chip.tone-total .k-label,.legacy .chips .chip.tone-ready .k-label,.legacy .chips .chip.tone-cleaning .k-label,.legacy .chips .chip.tone-waiting .k-label,.legacy .chips .chip.tone-awaiting .k-label,.legacy .chips .chip.tone-ooo .k-label,.legacy .chips .chip.tone-tickets .k-label,.legacy .chips .chip.tone-total .k-note,.legacy .chips .chip.tone-ready .k-note,.legacy .chips .chip.tone-cleaning .k-note,.legacy .chips .chip.tone-waiting .k-note,.legacy .chips .chip.tone-awaiting .k-note,.legacy .chips .chip.tone-ooo .k-note,.legacy .chips .chip.tone-tickets .k-note{color:#fff;opacity:.85}.legacy .chips .chip.tone-total b,.legacy .chips .chip.tone-ready b,.legacy .chips .chip.tone-cleaning b,.legacy .chips .chip.tone-waiting b,.legacy .chips .chip.tone-awaiting b,.legacy .chips .chip.tone-ooo b,.legacy .chips .chip.tone-tickets b{color:#fff}.legacy .chips .chip.warn{background:#a8322a;border-color:#a8322a}@media (max-width:1100px){.legacy .chips{grid-template-columns:repeat(2,1fr)}}.legacy .lt-row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;
+padding:5px 0;border-bottom:1px solid var(--line)}.legacy .lt-row:last-child{border-bottom:none}.legacy .lt-room{font-weight:700}.legacy .lt-who{color:var(--mut)}.legacy .lt-timer{font-weight:700}.legacy .lt-std{color:var(--mut);font-size:13px}.legacy .lt-over{display:none;color:var(--warn);font-size:13px;font-weight:600}.legacy .lt-row.over .lt-over{display:inline}.legacy .lt-row.over .lt-timer{color:var(--warn)}.legacy .lt-paused{color:var(--mut);font-size:13px;font-style:italic}.legacy .fchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}.legacy .fchip{border:1px solid var(--line);background:#fff;border-radius:999px;
+font-size:12.5px;font-weight:600;color:var(--ink);padding:6px 12px;
+text-decoration:none;display:inline-block}.legacy .fchip:hover{border-color:var(--navy)}.legacy .fchip[aria-pressed="true"]{background:var(--navy);
+border-color:var(--navy);color:#fff}.legacy .fchip .c{font-weight:400;opacity:.75}.legacy .tag{display:inline-block;font-size:11.5px;font-weight:700;
+border-radius:999px;padding:2px 9px;white-space:nowrap}.legacy .tag.triage{background:var(--t-wait);color:var(--t-wait-ink)}.legacy .tag.clear{background:var(--t-occ);color:var(--t-occ-ink)}.legacy .tag.check{background:var(--t-prog);color:var(--t-prog-ink)}.legacy .tag.ok{background:var(--t-ready);color:var(--t-ready-ink)}.legacy .tag.ooo{background:var(--t-ooo);color:var(--t-ooo-ink)}.legacy .tag.info{background:var(--soft);color:var(--navy)}.legacy .tag.tk-urgent{background:#a8322a;color:#fff}.legacy .tag.tk-open{background:#d97316;color:#fff}.legacy .tag.tk-prog{background:#2f5aa8;color:#fff}.legacy .tag.tk-done{background:#177a45;color:#fff}.legacy .tag.tk-ooo{background:#7c1d18;color:#fff}.legacy .wait{font-weight:700;color:var(--t-wait-ink);
+font-variant-numeric:tabular-nums}.legacy .wait.fresh{color:var(--t-ready-ink)}.legacy .wait.mid{color:var(--t-prog-ink)}.legacy .floor{margin:14px 0}.legacy .rooms{display:flex;flex-wrap:wrap;gap:6px}.legacy .room{width:72px;min-height:48px;border:1px solid var(--line);
+border-radius:6px;padding:6px 7px;font-size:12px;background:#fff}.legacy .room b{font-size:14px;font-weight:700;color:var(--navy);line-height:1.1}.legacy .room .st{display:block;font-size:11px;font-weight:600;color:var(--mut);
+margin-top:3px;line-height:1.25}.legacy .room small{display:block;color:var(--mut)}.legacy .room.ready,.legacy .room.cleaning,.legacy .room.check,.legacy .room.waiting,.legacy .room.assigned,.legacy .room.occupied,.legacy .room.ooo{color:#fff;border-color:transparent}.legacy .room.ready b,.legacy .room.cleaning b,.legacy .room.check b,.legacy .room.waiting b,.legacy .room.assigned b,.legacy .room.occupied b,.legacy .room.ooo b{color:#fff}.legacy .room.ready .st,.legacy .room.cleaning .st,.legacy .room.check .st,.legacy .room.waiting .st,.legacy .room.assigned .st,.legacy .room.occupied .st,.legacy .room.ooo .st{color:#e8eef7}.legacy .room.ready small,.legacy .room.cleaning small,.legacy .room.check small,.legacy .room.waiting small,.legacy .room.assigned small,.legacy .room.occupied small,.legacy .room.ooo small{color:#dbe4f0}.legacy .room.ready{background:#177a45}.legacy .room.cleaning{background:#2f5aa8}.legacy .room.check{background:#64449b}.legacy .room.assigned{background:#5d6d88}.legacy .room.waiting{background:#9a6a08}.legacy .room.idle{background:#fff}.legacy .room.occupied{background:#173463}.legacy .room.ooo{background:#a8322a}.legacy .room.urgent{box-shadow:0 0 0 2px var(--navy) inset}.legacy .badge{display:inline-block;background:var(--bad);color:#fff;border-radius:4px;
+padding:0 5px;font-size:11px;margin-top:2px}.legacy .badge.early{background:var(--warn)}.legacy .badge.urgent{background:var(--navy)}.legacy .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;
+color:var(--mut);margin:10px 0 16px}.legacy .legend span{display:inline-flex;align-items:center;gap:6px}.legacy .legend .sw{width:12px;height:12px;border-radius:3px;
+border:1px solid var(--line);display:inline-block;flex:none}.legacy .legend .sw.urgent{background:#fff;border:2px solid var(--navy)}.legacy .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
+gap:10px}.legacy .photo{border:1px solid var(--line);border-radius:6px;padding:8px;font-size:13px}.legacy .photo img{width:100%;border-radius:6px;display:block;margin-bottom:6px}form.inline{display:inline}.legacy .note{color:var(--mut);font-size:13px}.legacy .chart{max-width:100%;height:auto;border:1px solid var(--line);
+border-radius:6px}.legacy .chart-card{background:#fff;border:1px solid var(--line);
+border-radius:6px;padding:10px 12px;margin:10px 0}.legacy .chart-card .chart{border:0;border-radius:0;display:block}.legacy .digest{background:var(--soft);border:1px solid var(--line);
+border-radius:6px;padding:10px 14px;font-size:14px;margin:8px 0}.legacy .overview{border:1px solid var(--line);border-radius:6px;
+padding:12px 16px;margin:14px 0;background:#fff}.legacy .overview .alert{background:#fdf6e8;border-left:3px solid var(--warn);
+padding:8px 12px;margin:8px 0}.legacy .waits{border:1px solid var(--line);border-radius:6px;
+padding:10px 14px;margin:10px 0;background:#fff}.legacy :focus-visible{outline:2px solid var(--navy2);outline-offset:2px}.legacy h1{font-size:20px;color:var(--navy);margin:2px 0 10px;
+font-weight:700;letter-spacing:-.3px}.legacy h2{font-size:13px;font-weight:700;letter-spacing:.07em;
+text-transform:uppercase;color:var(--navy);margin:18px 0 8px}.legacy h3{font-size:13.5px;color:var(--navy);font-weight:700;
+margin:12px 0 5px}.legacy table{font-size:12.5px;background:#fff}.legacy th,.legacy td{border:0;border-bottom:1px solid var(--linesoft);
+padding:5px 8px;font-size:12.5px;vertical-align:middle}.legacy td{padding:6px 8px}.legacy th{background:#fff;border-bottom:1px solid var(--line);
+font-size:11.5px;font-weight:700;letter-spacing:.06em;
+text-transform:uppercase;color:var(--faint);white-space:nowrap}.legacy tr.me td{background:var(--soft)}.legacy input,.legacy select,.legacy textarea{padding:6px 9px;font-size:13px;color:var(--ink);border-radius:8px}.legacy button,.legacy .btn{border:1px solid var(--line);
+background:#fff;color:var(--navy);border-radius:8px;font-size:13px;
+font-weight:600;padding:6px 12px}.legacy button:hover,.legacy .btn:hover{background:#f2f5fa;
+border-color:#c6d0e0}.legacy button.primary,.legacy .btn.primary{border:1px solid var(--golddark);background:var(--gold);color:#fff;
+font-size:13px;font-weight:700;padding:6px 14px}.legacy button.primary:hover,.legacy .btn.primary:hover{background:var(--golddark);border-color:var(--golddark)}.legacy button.small{padding:5px 10px;font-size:12.5px}.legacy .msg{background:#e5f3ea;border:1px solid #177a45;
+border-left:1px solid #177a45;border-radius:6px;color:#177a45;
+padding:8px 12px;font-size:13px;font-weight:600}.legacy .err{background:#f9e9e7;border:1px solid #a8322a;
+border-left:1px solid #a8322a;border-radius:6px;color:#a8322a;
+padding:8px 12px;font-size:13px;font-weight:600}.legacy .chip{padding:10px 12px}.legacy .chip b{font-size:24px}.legacy .chips{gap:10px}.legacy .digest{font-size:13px;padding:8px 12px}.legacy .overview{padding:10px 14px}.legacy .chip,.legacy .overview,.legacy .waits,.legacy .chart-card,.legacy .digest,.legacy .photo{border-radius:10px;
+box-shadow:0 1px 2px rgba(13,33,73,.05),0 4px 14px rgba(13,33,73,.05)}.legacy .chip .k-label{font-size:11.5px;font-weight:700;
+letter-spacing:.08em;color:var(--faint)}.legacy .overview .alert{background:var(--t-wait);
+border:1px solid var(--t-wait-ink);border-radius:6px;
+color:var(--t-wait-ink);padding:10px 14px;margin:8px 0;
+font-size:13.5px;font-weight:600}.legacy .rooms{display:grid;
+grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}.legacy .room{background:#fff;border:1px solid var(--line);
+border-radius:8px;padding:8px 6px 7px;text-align:center;width:auto;
+min-height:0}.legacy .room .st{display:flex;align-items:center;
+justify-content:center;gap:4px;font-size:10.5px;font-weight:600;
+margin-top:2px}.legacy .room .st::before{content:"";width:6px;height:6px;
+border-radius:50%;background:currentColor;flex:none}.legacy .room.ready,.legacy .room.cleaning,.legacy .room.check,.legacy .room.assigned,.legacy .room.waiting,.legacy .room.idle,.legacy .room.occupied,.legacy .room.ooo{background:#fff}.legacy .room.ready .st{color:#177a45}.legacy .room.cleaning .st{color:#2f5aa8}.legacy .room.check .st{color:#9a6a08}.legacy .room.assigned .st{color:#2f5aa8}.legacy .room.waiting .st{color:#9a6a08}.legacy .room.idle .st{color:#5d6d88}.legacy .room.occupied .st{color:#64449b}.legacy .room.ooo .st{color:#a8322a}.legacy .room.urgent{box-shadow:0 0 0 2px var(--navy) inset}.legacy .legend .sw{width:8px;height:8px;border-radius:50%;
+border:0}.legacy .legend .sw.urgent{background:#fff;
+border:2px solid var(--navy);width:8px;height:8px}.legacy .live-charts{display:grid;
+grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:12px;
+margin:8px 0 4px}.legacy .svg-chart{background:#fff;border:1px solid var(--line);
+border-radius:10px;padding:10px 12px 8px;min-width:0}.legacy .svg-chart h3{margin:0 0 4px;font-size:11.5px;
+letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}.legacy .svg-chart svg{width:100%;height:auto;display:block}.legacy .stat-kpis{display:flex;flex-wrap:wrap;gap:10px;
+margin:8px 0}.legacy .stat-kpi{border:1px solid var(--line);border-radius:10px;
+background:#fff;padding:8px 14px;min-width:108px}.legacy .stat-kpi .k-label{display:block;font-size:11px;
+font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+color:var(--faint)}.legacy .stat-kpi b{display:block;font-size:20px;color:var(--navy);
+line-height:1.2}.legacy .stackrow{display:flex;align-items:center;gap:10px;
+margin:5px 0}.legacy .stackrow .sname{width:112px;flex:none;font-weight:600;
+font-size:12.5px;color:var(--ink);white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis}.legacy .stackbar{flex:1;display:flex;height:16px;
+border-radius:4px;overflow:hidden;background:var(--soft)}.legacy .stackbar span{display:block;height:100%}.legacy .stackrow .stot{width:70px;flex:none;text-align:right;
+font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}.legacy .legend2{display:flex;flex-wrap:wrap;gap:12px;
+font-size:12px;color:var(--mut);margin:6px 0 2px}.legacy .legend2 .sw{width:9px;height:9px;border-radius:2px;
+display:inline-block;margin-right:5px;vertical-align:-1px}.legacy .pick-row{display:flex;gap:10px;align-items:baseline;
+background:#fff;border:1px solid var(--line);border-radius:8px;
+padding:7px 12px;margin:0 0 6px;cursor:pointer}.legacy .pick-row:hover{border-color:var(--gold)}.legacy .pick-row input{flex:none}.legacy .pick-row .pname{font-weight:600;color:var(--navy)}.legacy .pick-row .pblurb{color:var(--mut);font-size:12px}.legacy .pick-bar{position:sticky;bottom:10px;display:flex;
+gap:16px;align-items:center;background:#fff;border:1px solid var(--line);
+border-radius:10px;padding:9px 14px;margin-top:10px;
+box-shadow:0 4px 14px rgba(13,33,73,.08)}.legacy .pick-bar .pfmt{display:flex;gap:12px;align-items:center}.legacy .pick-bar .plabel{font-size:11px;font-weight:700;
+letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}.legacy .rng{white-space:nowrap;font-variant-numeric:tabular-nums}}</style>
+<style>
+      :root{
+        --navy:#0d2149;
+        --navy-2:#173463;
+        --ink:#1b2a47;
+        --muted:#5d6d88;
+        --faint:#8494ad;
+        --line:#dbe1ec;
+        --line-soft:#e7ecf3;
+        --bg:#eef1f6;
+        --panel:#ffffff;
+        --gold:#b98c2e;
+        --gold-strong:#a67c22;
+        --gold-ink:#ffffff;
+        --green:#177a45;
+        --green-bg:#e5f3ea;
+        --amber:#9a6a08;
+        --amber-bg:#f8efdb;
+        --blue:#2f5aa8;
+        --blue-bg:#e6edf8;
+        --violet:#64449b;
+        --violet-bg:#efeafa;
+        --gray:#5d6d88;
+        --gray-bg:#edf0f5;
+        --red:#a8322a;
+        --red-bg:#f9e9e7;
+        --radius:10px;
+        --shadow:0 1px 2px rgba(13,33,73,.05),0 4px 14px rgba(13,33,73,.05);
+      }
+      *{box-sizing:border-box}
+      html,body{height:100%}
+      body{
+        margin:0;background:var(--bg);color:var(--ink);
+        font-family:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
+        font-size:14px;line-height:1.45;
+        -webkit-font-smoothing:antialiased;
+      }
+      button{font:inherit;cursor:pointer}
+      input,select{font:inherit}
+      .mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+
+      /* ---------- App frame ---------- */
+      .app{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+      .topbar{
+        height:58px;flex:0 0 58px;background:var(--panel);border-bottom:1px solid var(--line);
+        display:flex;align-items:center;gap:18px;padding:0 20px;z-index:30;
+      }
+      .brand{display:flex;align-items:center;gap:11px;min-width:0}
+      .monogram{
+        width:36px;height:36px;flex:0 0 36px;border-radius:8px;background:var(--navy);
+        display:flex;align-items:center;justify-content:center;
+        font-weight:700;font-size:15px;letter-spacing:.5px;color:#d9b45c;
+        border:1px solid #0a1a3a;
+      }
+      .brand-name{font-size:16.5px;font-weight:700;color:var(--navy);letter-spacing:-.2px;white-space:nowrap}
+      .brand-sub{font-size:11px;color:var(--faint);white-space:nowrap;margin-top:-3px}
+      .topbar .spacer{flex:1}
+      .hotel-chip{
+        display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;
+        padding:6px 12px;background:#fbfcfe;color:var(--navy);font-weight:600;font-size:13px;white-space:nowrap;
+      }
+      .hotel-chip .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+      .hotel-chip small{color:var(--muted);font-weight:500}
+      .date-chip{color:var(--muted);font-size:13px;white-space:nowrap}
+      .role-switch{display:flex;background:#edf1f7;border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
+      .role-switch button{
+        border:0;background:transparent;color:var(--muted);font-weight:600;font-size:13px;
+        padding:6px 16px;border-radius:6px;transition:background .15s,color .15s;
+      }
+      .role-switch button.active{background:var(--navy);color:#fff;box-shadow:0 1px 3px rgba(13,33,73,.3)}
+      .role-switch button:focus-visible{outline:2px solid var(--navy-2);outline-offset:1px}
+
+      .shell{flex:1;display:flex;min-height:0}
+      .sidebar{
+        width:224px;flex:0 0 224px;background:var(--panel);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;padding:16px 12px;gap:2px;overflow-y:auto;
+      }
+      .side-label{font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:4px 10px 8px}
+      .nav-item{
+        display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+        border:0;background:transparent;color:var(--ink);font-weight:500;font-size:14px;
+        padding:9px 10px;border-radius:8px;
+      }
+      .nav-item svg{flex:0 0 18px;color:var(--faint)}
+      .nav-item:hover{background:#f2f5fa}
+      .nav-item.active{background:#e9eef7;color:var(--navy);font-weight:600}
+      .nav-item.active svg{color:var(--navy)}
+      .nav-item .badge{
+        margin-left:auto;background:var(--red);color:#fff;font-size:11px;font-weight:700;
+        min-width:19px;height:19px;border-radius:10px;display:flex;align-items:center;justify-content:center;padding:0 5px;
+      }
+      .nav-item .badge.navyb{background:var(--navy)}
+      .side-foot{margin-top:auto;border-top:1px solid var(--line-soft);padding:12px 10px 2px;color:var(--faint);font-size:12px}
+      .side-foot b{color:var(--muted);font-weight:600}
+
+      .main{flex:1;min-width:0;overflow-y:auto;padding:26px 30px 60px}
+      .view{display:none;max-width:1180px;margin:0 auto}
+      .view.active{display:block}
+      .view-head{display:flex;align-items:flex-end;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+      .view-head h1{font-size:24px;font-weight:700;color:var(--navy);margin:0;letter-spacing:-.3px}
+      .view-head p{margin:3px 0 0;color:var(--muted);font-size:13.5px}
+      .view-head .spacer{flex:1}
+
+      /* ---------- Generic components ---------- */
+      .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+      .card-pad{padding:18px 20px}
+      .card h3{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--navy)}
+      .card .sub{color:var(--muted);font-size:12.5px}
+      .grid{display:grid;gap:16px}
+      .grid-2{grid-template-columns:repeat(2,1fr)}
+      .grid-3{grid-template-columns:repeat(3,1fr)}
+      .grid-4{grid-template-columns:repeat(4,1fr)}
+      .grid-6{grid-template-columns:repeat(6,1fr)}
+      .mt{margin-top:16px}
+
+      .btn{
+        border:1px solid var(--line);background:var(--panel);color:var(--navy);
+        font-weight:600;font-size:13px;padding:8px 14px;border-radius:8px;
+        display:inline-flex;align-items:center;gap:7px;transition:background .12s,border-color .12s;
+      }
+      .btn:hover{background:#f2f5fa;border-color:#c6d0e0}
+      .btn:active{transform:translateY(1px)}
+      .btn.small{padding:5px 10px;font-size:12.5px;border-radius:7px}
+      .btn.navy{background:var(--navy);border-color:var(--navy);color:#fff}
+      .btn.navy:hover{background:var(--navy-2)}
+      .btn.gold{background:var(--gold);border-color:var(--gold-strong);color:var(--gold-ink)}
+      .btn.gold:hover{background:var(--gold-strong)}
+      .btn.danger{color:var(--red);border-color:#e3c4c1}
+      .btn.danger:hover{background:var(--red-bg)}
+      .btn:disabled{opacity:.45;cursor:default;transform:none}
+      .btn .spin{width:13px;height:13px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:sp 0.7s linear infinite}
+      @keyframes sp{to{transform:rotate(360deg)}}
+      @media (prefers-reduced-motion:reduce){.btn .spin{animation:none}}
+
+      .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;white-space:nowrap}
+      .pill .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+      .pill.green{background:var(--green-bg);color:var(--green)}
+      .pill.amber{background:var(--amber-bg);color:var(--amber)}
+      .pill.blue{background:var(--blue-bg);color:var(--blue)}
+      .pill.violet{background:var(--violet-bg);color:var(--violet)}
+      .pill.gray{background:var(--gray-bg);color:var(--gray)}
+      .pill.red{background:var(--red-bg);color:var(--red)}
+      .pill.navy{background:#e9eef7;color:var(--navy)}
+
+      table{width:100%;border-collapse:collapse;font-size:13.5px}
+      th{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+      td{padding:10px 12px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+      tr:last-child td{border-bottom:0}
+      tbody tr.clickable{cursor:pointer}
+      tbody tr.clickable:hover{background:#f5f8fc}
+      td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+      .total-row td{font-weight:700;color:var(--navy);background:#f7f9fc;border-top:1px solid var(--line)}
+
+      .kpi{padding:16px 18px}
+      .kpi .k-label{font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+      .kpi .k-value{font-size:30px;font-weight:700;color:var(--navy);line-height:1.15;margin-top:2px;font-variant-numeric:tabular-nums}
+      .kpi .k-note{font-size:12.5px;color:var(--muted);margin-top:2px}
+
+      .seg{display:inline-flex;background:#edf1f7;border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px;flex-wrap:wrap}
+      .seg button{border:0;background:transparent;color:var(--muted);font-weight:600;font-size:12.5px;padding:5px 12px;border-radius:6px}
+      .seg button.active{background:var(--panel);color:var(--navy);box-shadow:0 1px 3px rgba(13,33,73,.18)}
+
+      .field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:5px;letter-spacing:.02em}
+      .field select,.field input{
+        width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);color:var(--ink);font-size:13.5px;
+      }
+      .field select:focus,.field input:focus{outline:2px solid #b9c8e2;outline-offset:0;border-color:#9db2d4}
+
+      /* toggle switch */
+      .switch{position:relative;width:42px;height:24px;flex:0 0 42px;border:0;background:#cbd5e4;border-radius:20px;transition:background .15s;padding:0}
+      .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(13,33,73,.3);transition:left .15s}
+      .switch.on{background:var(--navy)}
+      .switch.on::after{left:21px}
+
+      /* toast */
+      .toast{
+        position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);z-index:200;
+        background:var(--navy);color:#fff;font-size:13.5px;font-weight:500;
+        padding:11px 18px;border-radius:9px;box-shadow:0 8px 28px rgba(13,33,73,.35);
+        opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:min(92vw,560px);text-align:center;
+      }
+      .toast.show{opacity:1;transform:translate(-50%,0)}
+
+      /* modal */
+      .modal-back{
+        position:fixed;inset:0;background:rgba(10,22,46,.52);z-index:150;
+        display:none;align-items:flex-start;justify-content:center;padding:38px 16px;overflow-y:auto;
+      }
+      .modal-back.open{display:flex}
+      .modal{background:var(--panel);border-radius:12px;width:100%;max-width:760px;box-shadow:0 18px 60px rgba(10,22,46,.4)}
+      .modal.wide{max-width:920px}
+      .modal-head{display:flex;align-items:flex-start;gap:14px;padding:18px 22px 0}
+      .modal-head h2{margin:0;font-size:18px;color:var(--navy);font-weight:700}
+      .modal-head .sub{color:var(--muted);font-size:13px;margin-top:2px}
+      .modal-head .x{margin-left:auto}
+      .modal-body{padding:16px 22px 22px}
+      .icon-btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;color:var(--muted);flex:0 0 32px}
+      .icon-btn:hover{background:#f2f5fa;color:var(--navy)}
+
+      .empty-note{border:1px dashed #c3cedf;border-radius:var(--radius);padding:22px;text-align:center;color:var(--muted);font-size:13.5px;background:#fbfcfe}
+
+      /* ---------- Charts ---------- */
+      .chart-wrap{padding:18px 20px 12px}
+      .chart-wrap h3{font-size:15px}
+      .chart-fig{width:100%;height:auto;display:block}
+      .chart-fig text{font-family:"IBM Plex Sans",sans-serif}
+      .chart-total{font-size:12.5px;color:var(--muted)}
+      .chart-total b{color:var(--navy)}
+
+      /* ---------- Overview signals ---------- */
+      .signal{display:flex;gap:13px;padding:13px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);align-items:flex-start}
+      .signal .s-ico{width:34px;height:34px;flex:0 0 34px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+      .signal h4{margin:0;font-size:14px;color:var(--navy);font-weight:600}
+      .signal p{margin:2px 0 0;color:var(--muted);font-size:13px}
+      .signal .s-act{margin-left:auto;flex:0 0 auto;align-self:center}
+
+      /* ---------- People live board ---------- */
+      .person{display:flex;gap:14px;align-items:center;padding:15px 18px}
+      .avatar{width:42px;height:42px;flex:0 0 42px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px}
+      .person h4{margin:0;font-size:14.5px;color:var(--navy)}
+      .person .p-role{color:var(--faint);font-size:12.5px}
+      .person .p-state{margin-left:auto;text-align:right}
+      .person .p-state .t{font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--muted)}
+
+      /* ---------- Rooms board ---------- */
+      .tile-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+      .status-tile{padding:15px 17px;text-align:left;width:100%}
+      .status-tile .n{font-size:27px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+      .status-tile .l{font-weight:600;font-size:13.5px;margin-top:1px}
+      .status-tile .d{font-size:12px;opacity:.85}
+      .status-tile.green{background:var(--green-bg);border-color:#cbe4d4;color:var(--green)}
+      .status-tile.amber{background:var(--amber-bg);border-color:#eadfc0;color:var(--amber)}
+      .status-tile.blue{background:var(--blue-bg);border-color:#ccdaf1;color:var(--blue)}
+      .status-tile.violet{background:var(--violet-bg);border-color:#ded2f2;color:var(--violet)}
+      .status-tile.gray{background:var(--gray-bg);border-color:#d8dee9;color:var(--gray)}
+      .status-tile.red{background:var(--red-bg);border-color:#ecc9c5;color:var(--red)}
+      button.status-tile{cursor:pointer}
+      button.status-tile:hover{filter:brightness(.985);box-shadow:var(--shadow)}
+
+      .room-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
+      .room{
+        border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:8px 6px 7px;
+        text-align:center;cursor:pointer;transition:box-shadow .12s,border-color .12s;width:100%;
+      }
+      .room:hover{border-color:#aebdd6;box-shadow:var(--shadow)}
+      .room .rn{font-weight:700;font-size:14px;color:var(--navy);font-variant-numeric:tabular-nums}
+      .room .rs{font-size:10.5px;font-weight:600;margin-top:2px;display:flex;align-items:center;justify-content:center;gap:4px}
+      .room .rs .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+      .room.st-ready .rs{color:var(--green)} .room.st-toclean .rs{color:var(--amber)}
+      .room.st-cleaning .rs{color:var(--blue)} .room.st-stayover .rs{color:var(--violet)}
+      .room.st-dnd .rs{color:var(--gray)} .room.st-oos .rs{color:var(--red)}
+      .room .rb{font-size:10px;color:var(--faint);margin-top:1px}
+
+      /* ---------- Queue / maintenance rows ---------- */
+      .q-row{display:flex;gap:14px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line-soft)}
+      .q-row:last-child{border-bottom:0}
+      .q-row .q-main{flex:1;min-width:0}
+      .q-row h4{margin:0;font-size:14px;color:var(--navy);font-weight:600}
+      .q-row p{margin:2px 0 0;color:var(--muted);font-size:13px}
+      .wait{text-align:right;flex:0 0 auto}
+      .wait .w-t{font-family:"IBM Plex Mono",monospace;font-weight:600;color:var(--amber);font-size:14px}
+      .wait .w-l{font-size:11px;color:var(--faint)}
+      .q-actions{display:flex;gap:8px;flex:0 0 auto;flex-wrap:wrap}
+
+      /* ---------- Evidence ---------- */
+      .photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+      .photo{
+        border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#f4f7fb;cursor:pointer;padding:0;text-align:left;width:100%;
+      }
+      .photo .ph{
+        height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:#7d90b0;
+        background:
+          repeating-linear-gradient(45deg,rgba(23,52,99,.045) 0 10px,transparent 10px 20px),
+          linear-gradient(160deg,#eef3fa,#dde7f4);
+      }
+      .photo .ph svg{opacity:.75}
+      .photo .pl{padding:7px 10px;font-size:12px;font-weight:600;color:var(--navy);display:flex;justify-content:space-between;gap:6px;background:var(--panel)}
+      .photo .pl span:last-child{color:var(--faint);font-weight:500}
+      .photo.big .ph{height:300px}
+      .photo:hover{border-color:#aebdd6}
+
+      /* ---------- TV mode ---------- */
+      .tv{position:fixed;inset:0;background:var(--navy);color:#fff;z-index:300;display:none;flex-direction:column;padding:34px 40px;overflow-y:auto}
+      .tv.open{display:flex}
+      .tv h1{color:#fff;font-size:34px;margin:0}
+      .tv .tv-counts{display:grid;grid-template-columns:repeat(6,1fr);gap:16px;margin:26px 0}
+      .tv .tv-count{border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:18px}
+      .tv .tv-count .n{font-size:44px;font-weight:700;line-height:1}
+      .tv .tv-count .l{margin-top:6px;font-size:15px;opacity:.85}
+      .tv .room-grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
+      .tv .room{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.22)}
+      .tv .room .rn{color:#fff;font-size:17px}
+      .tv .room .rb{color:rgba(255,255,255,.55)}
+      .tv .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
+      .tv .btn:hover{background:rgba(255,255,255,.12)}
+
+      .def-row td .ver{font-family:"IBM Plex Mono",monospace;font-size:12px;background:#eef2f8;border:1px solid var(--line);padding:1px 7px;border-radius:6px;color:var(--navy)}
+      .log-line{font-family:"IBM Plex Mono",monospace;font-size:12px;padding:7px 0;border-bottom:1px solid var(--line-soft);display:flex;gap:12px;flex-wrap:wrap}
+      .log-line:last-child{border-bottom:0}
+      .log-line .lt{color:var(--faint);flex:0 0 auto}
+      .lvl{font-weight:700;font-size:11px;padding:1px 6px;border-radius:5px}
+      .lvl.err{background:var(--red-bg);color:var(--red)} .lvl.warn{background:var(--amber-bg);color:var(--amber)} .lvl.info{background:var(--blue-bg);color:var(--blue)}
+      .flash{font-size:12.5px;color:var(--green);font-weight:600;min-height:18px}
+
+      .compare-hero{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+      .compare-hero>div{padding:16px 18px;border-right:1px solid var(--line-soft)}
+      .compare-hero>div:last-child{border-right:0}
+      .compare-hero .ch-l{font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}
+      .compare-hero .ch-v{font-size:24px;font-weight:700;color:var(--navy);margin-top:3px;font-variant-numeric:tabular-nums}
+      .compare-hero .ch-m{font-size:12.5px;color:var(--muted)}
+
+      @media (max-width:1080px){
+        .grid-6{grid-template-columns:repeat(3,1fr)}
+        .grid-4{grid-template-columns:repeat(2,1fr)}
+        .tile-grid{grid-template-columns:repeat(3,1fr)}
+        .tv .tv-counts{grid-template-columns:repeat(3,1fr)}
+      }
+      @media (max-width:820px){
+        .shell{flex-direction:column}
+        .sidebar{width:100%;flex:0 0 auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;padding:10px 12px}
+        .side-label,.side-foot{display:none}
+        .nav-item{width:auto;padding:8px 11px}
+        .main{padding:18px 14px 50px}
+        .grid-2,.grid-3{grid-template-columns:1fr}
+        .grid-6{grid-template-columns:repeat(2,1fr)}
+        .tile-grid{grid-template-columns:repeat(2,1fr)}
+        .photo-grid{grid-template-columns:repeat(2,1fr)}
+        .compare-hero{grid-template-columns:repeat(2,1fr)}
+        .compare-hero>div{border-bottom:1px solid var(--line-soft)}
+        .topbar{flex-wrap:wrap;height:auto;flex-basis:auto;padding:10px 14px;row-gap:10px}
+        .date-chip{display:none}
+        .q-row{flex-wrap:wrap}
+        .wait{text-align:left}
+        .tv{padding:20px 16px}
+        .tv .tv-counts{grid-template-columns:repeat(2,1fr)}
+      }
+    
+.kpi.tone-navy .k-value{color:#0d2149}
+.kpi.tone-green .k-value{color:#177a45}
+.kpi.tone-blue .k-value{color:#2f5aa8}
+.kpi.tone-red .k-value{color:#a8322a}
+.kpi.tone-gray .k-value{color:#5d6d88}
+.kpi.tone-navy{border-top:3px solid #0d2149}
+.kpi.tone-green{border-top:3px solid #177a45}
+.kpi.tone-blue{border-top:3px solid #2f5aa8}
+.kpi.tone-red{border-top:3px solid #a8322a}
+.kpi.tone-gray{border-top:3px solid #8494ad}
+.kpi.tone-amber .k-value{color:#9a6a08}
+.kpi.tone-amber{border-top:3px solid #9a6a08}
+.kpi.tone-purple .k-value{color:#64449b}
+.kpi.tone-purple{border-top:3px solid #64449b}
+.dash-kpis{margin:0 0 6px}
+.dash-switch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.dash-switch>span:first-child{font-size:12px;color:#5b6b8c;font-weight:600}
+.dash-switch a{font-size:13px;font-weight:600;color:#12263f;background:#eef2f8;border:1px solid #d5dde9;border-radius:999px;padding:5px 12px;text-decoration:none}
+.dash-switch a.on{background:#0d2149;color:#fff;border-color:#0d2149}
+.dash-switch .note{color:#5b6b8c;font-size:12.5px}
+.prog-row{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid #e3e8f2}
+.prog-row:last-child{border-bottom:none}
+.prog-name{flex:0 0 34%;font-weight:600;color:#0d2149;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog-track{flex:1;background:#e3e8f2;border-radius:999px;height:12px;overflow:hidden}
+.prog-fill{display:block;height:100%;border-radius:999px}
+.prog-val{flex:0 0 46px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.dl-row{display:flex;align-items:center;gap:8px;padding:3px 0}
+.dl-dot{flex:0 0 10px;width:10px;height:10px;border-radius:3px}
+.dl-name{flex:1;color:#0d2149}
+.dl-val{font-weight:700;color:#0d2149;font-variant-numeric:tabular-nums}
+.pct{font-weight:700}
+.pct-good{color:#177a45}
+.pct-mid{color:#9a6a08}
+.pct-bad{color:#a8322a}
+.legacy .rooms{display:flex;flex-wrap:wrap;gap:6px}
+.legacy .room{width:72px;min-height:48px;text-align:left;padding:6px 7px}
+.legacy .room.ready,.legacy .room.cleaning,.legacy .room.check,.legacy .room.waiting,.legacy .room.assigned,.legacy .room.occupied,.legacy .room.ooo{color:#fff;border-color:transparent}
+.legacy .room.ready{background:#177a45}
+.legacy .room.cleaning{background:#2f5aa8}
+.legacy .room.check{background:#64449b}
+.legacy .room.waiting{background:#9a6a08}
+.legacy .room.assigned{background:#5d6d88}
+.legacy .room.occupied{background:#173463}
+.legacy .room.ooo{background:#a8322a}
+.legacy .room.ready b,.legacy .room.cleaning b,.legacy .room.check b,.legacy .room.waiting b,.legacy .room.assigned b,.legacy .room.occupied b,.legacy .room.ooo b{color:#fff}
+.legacy .room .st{color:#5d6d88}
+.legacy .room.ready .st,.legacy .room.cleaning .st,.legacy .room.check .st,.legacy .room.waiting .st,.legacy .room.assigned .st,.legacy .room.occupied .st,.legacy .room.ooo .st{color:#e8eef7}
+.lt-row{display:flex;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid #e3e8f2}
+.lt-row:last-child{border-bottom:none}
+.lt-room{font-weight:700}.lt-who{color:#5b6b8c}
+.lt-timer{font-weight:700;font-variant-numeric:tabular-nums}
+.lt-std{color:#5b6b8c;font-size:13px}
+.lt-over{display:none;color:#b3261e;font-size:13px;font-weight:600}
+.lt-row.over .lt-over{display:inline}
+.lt-row.over .lt-timer{color:#b3261e}
+.lt-paused{color:#5b6b8c;font-size:13px;font-style:italic}
+.view-as{display:inline-flex;align-items:center;gap:6px}
+.view-as span{font-size:12px;color:#5b6b8c;font-weight:600}
+.view-as-select{font:inherit;font-size:13px;font-weight:600;color:#12263f;background:#eef2f8;border:1px solid #d5dde9;border-radius:999px;padding:5px 10px;cursor:pointer;max-width:230px}
+.legacy h1{font-size:20px;margin:0 0 10px}
+.legacy h2{font-size:16px;margin:18px 0 8px}
+</style></head>
+<body><div class="app">
+<header class="topbar">
+  <div class="brand">
+    <div class="monogram" aria-hidden="true">BB</div>
+    <div>
+      <div class="brand-name">BellmanBoard</div>
+      <div class="brand-sub">Hotel operations panel</div>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <div class="hotel-chip"><span class="dot"></span><span>Hotel #1</span><small>87 rooms</small></div>
+  <div class="date-chip">Sunday, December 06</div>
+  <div class="date-chip">General Manager · gm@hotel1.example</div>
+  <label class="view-as"><span>View as</span><select class="view-as-select" onchange="if(this.value)location.href=this.value"><option value="/view-as/owner">Owner</option><option value="/view-as/general_manager" selected>General Manager</option><option value="/view-as/front_office_manager">Front Office Manager</option><option value="/view-as/operations_manager">Operations Manager</option><option value="/view-as/assistant_general_manager">Assistant General Manager</option><option value="/view-as/rooms_division_manager">Rooms Division Manager</option><option value="/view-as/guest_service_manager">Guest Service Manager</option><option value="/view-as/front_office_supervisor">Front Office Supervisor</option><option value="/view-as/guest_service_supervisor">Guest Service Supervisor</option><option value="/view-as/executive_housekeeper">Executive Housekeeper</option><option value="/view-as/housekeeping_supervisor">Housekeeping Supervisor</option><option value="/view-as/room_checker">Room Checker</option><option value="/view-as/maintenance">Maintenance</option></select></label>
+  <form method="post" action="/logout" style="display:inline">
+  <input type="hidden" name="csrf" value="lRYLRzBtZ8w4lwqebk7VoPTMSL076F9G">
+  <button type="submit" class="date-chip" style="border:0;background:none;cursor:pointer">Sign out</button>
+  </form>
+</header>
+<div class="shell">
+<aside class="sidebar">
+<a class="nav-item" href="/day"><span>Day</span></a><a class="nav-item" href="/rooms"><span>Rooms</span></a><a class="nav-item" href="/tickets"><span>Tickets</span></a><a class="nav-item" href="/room-inspections"><span>Room Inspections</span></a><a class="nav-item" href="/photos"><span>Photos</span></a><a class="nav-item" href="/handover"><span>Shift handover</span></a><a class="nav-item" href="/day-log"><span>Day log</span></a><a class="nav-item" href="/guest-requests"><span>Guest requests</span></a><a class="nav-item" href="/reports"><span>Reports</span></a><a class="nav-item active" href="/stats"><span>Statistics</span></a><a class="nav-item" href="/staff"><span>Staff</span></a><a class="nav-item" href="/history"><span>History</span></a><a class="nav-item" href="/vacation"><span>Vacation</span></a><a class="nav-item" href="/settings"><span>Settings</span></a><a class="nav-item" href="/profile"><span>Profile</span></a>
+<div class="side-foot"><b>General Manager</b><br>gm@hotel1.example</div>
+</aside>
+<main class="main">
+<section class="view active">
+  <div class="view-head"><div>
+    <h1>Statistics</h1>
+    <p>Sunday, December 06 · Hotel #1</p>
+  </div></div>
+  
+  <div class="legacy">
+<h1>Statistics</h1>
+
+<form method="get" action="/stats" class="dash-switch">
+ <span>Period</span>
+ <label>From <input type="date" name="from" value="2026-11-07"></label>
+ <label>To <input type="date" name="to" value="2026-12-06"></label>
+ <button type="submit">Apply</button>
+ <span class="note">2026-11-07 — 2026-12-06</span>
+</form>
+<div class="grid grid-3 dash-kpis"><div class="card kpi tone-blue"><div class="k-label">Rooms cleaned</div><div class="k-value">479</div><div class="k-note">16.0 per day</div></div><div class="card kpi tone-navy"><div class="k-label">Paid hours</div><div class="k-value">488.0</div><div class="k-note">Gross hours: 488.0</div></div><div class="card kpi tone-purple"><div class="k-label">Average clean time</div><div class="k-value">26 min</div><div class="k-note">Team average</div></div><div class="card kpi tone-red"><div class="k-label">Within standard</div><div class="k-value">45%</div><div class="k-note">Cleans finished within the hotel time standard · Over standard: 263</div></div><div class="card kpi tone-green"><div class="k-label">Checks passed</div><div class="k-value">100%</div><div class="k-note">Accepted: 478 · Returned: 0</div></div><div class="card kpi tone-red"><div class="k-label">Maintenance tickets</div><div class="k-value">14</div><div class="k-note">Urgent: 1 · Completed: 7</div></div></div><p class="note">Hover a bar or a point to see the figures behind it.</p><h3>Team productivity</h3><div class="live-charts"><div class="svg-chart"><h3>Rooms per hour</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">1.8</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">3.6</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">5.3</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">7.1</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0.0</text><polygon points="52,192 52.0,171.9 74.7,176.7 97.4,175.5 120.1,174.3 142.8,173.6 165.4,173.1 188.1,171.2 210.8,171.9 233.5,176.7 256.2,175.5 278.9,174.3 301.6,173.6 324.3,24.0 347.0,192.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0 710,192" fill="#173463" opacity="0.08"/><polyline points="52.0,171.9 74.7,176.7 97.4,175.5 120.1,174.3 142.8,173.6 165.4,173.1 188.1,171.2 210.8,171.9 233.5,176.7 256.2,175.5 278.9,174.3 301.6,173.6 324.3,24.0 347.0,192.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0" fill="none" stroke="#173463" stroke-width="2"/><g><title>2026-11-07: 34 cleans • 40.0 h • 0.85 rooms per hour</title><circle cx="52.0" cy="171.9" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="52.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-07</text></g><g><title>2026-11-08: 26 cleans • 40.0 h • 0.65 rooms per hour</title><circle cx="74.7" cy="176.7" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-09: 28 cleans • 40.0 h • 0.70 rooms per hour</title><circle cx="97.4" cy="175.5" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-10: 30 cleans • 40.0 h • 0.75 rooms per hour</title><circle cx="120.1" cy="174.3" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="120.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-10</text></g><g><title>2026-11-11: 31 cleans • 40.0 h • 0.78 rooms per hour</title><circle cx="142.8" cy="173.6" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-12: 32 cleans • 40.0 h • 0.80 rooms per hour</title><circle cx="165.4" cy="173.1" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-13: 35 cleans • 40.0 h • 0.88 rooms per hour</title><circle cx="188.1" cy="171.2" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="188.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-13</text></g><g><title>2026-11-14: 34 cleans • 40.0 h • 0.85 rooms per hour</title><circle cx="210.8" cy="171.9" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-15: 26 cleans • 40.0 h • 0.65 rooms per hour</title><circle cx="233.5" cy="176.7" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-16: 28 cleans • 40.0 h • 0.70 rooms per hour</title><circle cx="256.2" cy="175.5" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="256.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-16</text></g><g><title>2026-11-17: 30 cleans • 40.0 h • 0.75 rooms per hour</title><circle cx="278.9" cy="174.3" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-18: 31 cleans • 40.0 h • 0.78 rooms per hour</title><circle cx="301.6" cy="173.6" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-19: 57 cleans • 8.0 h • 7.12 rooms per hour</title><circle cx="324.3" cy="24.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="324.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-19</text></g><g><title>2026-11-20: 57 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="347.0" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-21: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="369.7" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-22: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="392.3" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="392.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-22</text></g><g><title>2026-11-23: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="415.0" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-24: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="437.7" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-25: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="460.4" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="460.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-25</text></g><g><title>2026-11-26: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="483.1" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-27: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="505.8" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-28: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="528.5" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="528.5" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-28</text></g><g><title>2026-11-29: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="551.2" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-30: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="573.9" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-01: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="596.6" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="596.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-01</text></g><g><title>2026-12-02: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="619.2" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-03: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="641.9" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-04: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="664.6" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="664.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-04</text></g><g><title>2026-12-05: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="687.3" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-06: 0 cleans • 0.0 h • 0.00 rooms per hour</title><circle cx="710.0" cy="192.0" r="3.5" fill="#173463" stroke="#fff" stroke-width="1"/><text x="710.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-06</text></g></svg></div></div><h3>Housekeepers — efficiency</h3><div class="live-charts"><div class="svg-chart"><h3>Rooms cleaned</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">28</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">55</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">82</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">110</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Maria: 110 rooms • 96.00 h worked • avg 23 min</title><rect x="88.8" y="24.0" width="58.0" height="168.0" rx="3" fill="#64449b"/><text x="117.8" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">110</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Anna: 105 rooms • 96.00 h worked • avg 24 min</title><rect x="220.4" y="31.6" width="58.0" height="160.4" rx="3" fill="#2f5aa8"/><text x="249.4" y="25.6" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">105</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Kate: 97 rooms • 96.00 h worked • avg 26 min</title><rect x="352.0" y="43.9" width="58.0" height="148.1" rx="3" fill="#9a6a08"/><text x="381.0" y="37.9" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">97</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Julia: 88 rooms • 96.00 h worked • avg 28 min</title><rect x="483.6" y="57.6" width="58.0" height="134.4" rx="3" fill="#177a45"/><text x="512.6" y="51.6" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">88</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Olga: 79 rooms • 104.00 h worked • avg 29 min</title><rect x="615.2" y="71.3" width="58.0" height="120.7" rx="3" fill="#a8322a"/><text x="644.2" y="65.3" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">79</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Rooms per hour</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">0.3</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">0.6</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">0.9</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">1.1</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0.0</text><g><title>Maria: 110 rooms • 96.00 h worked • avg 23 min</title><rect x="88.8" y="24.0" width="58.0" height="168.0" rx="3" fill="#64449b"/><text x="117.8" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1.1</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Anna: 105 rooms • 96.00 h worked • avg 24 min</title><rect x="220.4" y="32.8" width="58.0" height="159.2" rx="3" fill="#2f5aa8"/><text x="249.4" y="26.8" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1.1</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Kate: 97 rooms • 96.00 h worked • avg 26 min</title><rect x="352.0" y="44.5" width="58.0" height="147.5" rx="3" fill="#9a6a08"/><text x="381.0" y="38.5" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1.0</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Julia: 88 rooms • 96.00 h worked • avg 28 min</title><rect x="483.6" y="57.6" width="58.0" height="134.4" rx="3" fill="#177a45"/><text x="512.6" y="51.6" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">0.9</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Olga: 79 rooms • 104.00 h worked • avg 29 min</title><rect x="615.2" y="81.0" width="58.0" height="111.0" rx="3" fill="#a8322a"/><text x="644.2" y="75.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">0.8</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Average clean time</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">7 min</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">15 min</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">22 min</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">29 min</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0 min</text><g><title>Maria: 110 rooms • 96.00 h worked • avg 23 min</title><rect x="88.8" y="58.5" width="58.0" height="133.5" rx="3" fill="#64449b"/><text x="117.8" y="52.5" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">23 min</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Anna: 105 rooms • 96.00 h worked • avg 24 min</title><rect x="220.4" y="53.3" width="58.0" height="138.7" rx="3" fill="#2f5aa8"/><text x="249.4" y="47.3" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">24 min</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Kate: 97 rooms • 96.00 h worked • avg 26 min</title><rect x="352.0" y="43.6" width="58.0" height="148.4" rx="3" fill="#9a6a08"/><text x="381.0" y="37.6" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">26 min</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Julia: 88 rooms • 96.00 h worked • avg 28 min</title><rect x="483.6" y="32.1" width="58.0" height="159.9" rx="3" fill="#177a45"/><text x="512.6" y="26.1" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">28 min</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Olga: 79 rooms • 104.00 h worked • avg 29 min</title><rect x="615.2" y="24.0" width="58.0" height="168.0" rx="3" fill="#a8322a"/><text x="644.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">29 min</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Within standard</h3><div class="prog-row"><span class="prog-name">Maria</span><span class="prog-track"><span class="prog-fill" style="width:74%;background:#64449b"></span></span><span class="prog-val pct-bad">74%</span></div><div class="prog-row"><span class="prog-name">Anna</span><span class="prog-track"><span class="prog-fill" style="width:62%;background:#2f5aa8"></span></span><span class="prog-val pct-bad">62%</span></div><div class="prog-row"><span class="prog-name">Kate</span><span class="prog-track"><span class="prog-fill" style="width:38%;background:#9a6a08"></span></span><span class="prog-val pct-bad">38%</span></div><div class="prog-row"><span class="prog-name">Julia</span><span class="prog-track"><span class="prog-fill" style="width:24%;background:#177a45"></span></span><span class="prog-val pct-bad">24%</span></div><div class="prog-row"><span class="prog-name">Olga</span><span class="prog-track"><span class="prog-fill" style="width:15%;background:#a8322a"></span></span><span class="prog-val pct-bad">15%</span></div></div></div><h3>Time &amp; shifts</h3><div class="svg-chart"><h3>Where the hours went</h3><div class="stackrow" title="Anna: 12 days • 96.00 h present • 96.00 h paid • cleaning 42.1 h • breaks 0.0 h • laundry/areas 9.5 h • other 44.4 h"><span class="sname">Anna</span><span class="stackbar"><span title="Cleaning: 42.1 h of 96.0 h" style="width:43.9%;background:#173463"></span><span title="Laundry / areas: 9.5 h of 96.0 h" style="width:9.9%;background:#2f5aa8"></span><span title="Other presence: 44.4 h of 96.0 h" style="width:46.2%;background:#8494ad"></span></span><span class="stot">96.0 h</span></div><div class="stackrow" title="Julia: 12 days • 96.00 h present • 96.00 h paid • cleaning 40.8 h • breaks 0.0 h • laundry/areas 10.5 h • other 44.7 h"><span class="sname">Julia</span><span class="stackbar"><span title="Cleaning: 40.8 h of 96.0 h" style="width:42.5%;background:#173463"></span><span title="Laundry / areas: 10.5 h of 96.0 h" style="width:10.9%;background:#2f5aa8"></span><span title="Other presence: 44.7 h of 96.0 h" style="width:46.6%;background:#8494ad"></span></span><span class="stot">96.0 h</span></div><div class="stackrow" title="Kate: 12 days • 96.00 h present • 96.00 h paid • cleaning 41.7 h • breaks 0.0 h • laundry/areas 10.5 h • other 43.8 h"><span class="sname">Kate</span><span class="stackbar"><span title="Cleaning: 41.7 h of 96.0 h" style="width:43.5%;background:#173463"></span><span title="Laundry / areas: 10.5 h of 96.0 h" style="width:10.9%;background:#2f5aa8"></span><span title="Other presence: 43.8 h of 96.0 h" style="width:45.6%;background:#8494ad"></span></span><span class="stot">96.0 h</span></div><div class="stackrow" title="Maria: 12 days • 96.00 h present • 96.00 h paid • cleaning 42.6 h • breaks 0.0 h • laundry/areas 9.5 h • other 43.9 h"><span class="sname">Maria</span><span class="stackbar"><span title="Cleaning: 42.6 h of 96.0 h" style="width:44.4%;background:#173463"></span><span title="Laundry / areas: 9.5 h of 96.0 h" style="width:9.9%;background:#2f5aa8"></span><span title="Other presence: 43.9 h of 96.0 h" style="width:45.7%;background:#8494ad"></span></span><span class="stot">96.0 h</span></div><div class="stackrow" title="Mike: 0 days • 0.00 h present • 0.00 h paid • cleaning 0.0 h • breaks 0.0 h • laundry/areas 0.0 h • other 0.0 h"><span class="sname">Mike</span><span class="stackbar"></span><span class="stot">0.0 h</span></div><div class="stackrow" title="Olga: 13 days • 104.00 h present • 104.00 h paid • cleaning 38.5 h • breaks 0.0 h • laundry/areas 12.0 h • other 53.5 h"><span class="sname">Olga</span><span class="stackbar"><span title="Cleaning: 38.5 h of 104.0 h" style="width:37.0%;background:#173463"></span><span title="Laundry / areas: 12.0 h of 104.0 h" style="width:11.5%;background:#2f5aa8"></span><span title="Other presence: 53.5 h of 104.0 h" style="width:51.5%;background:#8494ad"></span></span><span class="stot">104.0 h</span></div><div class="legend2"><span><span class="sw" style="background:#173463"></span>Cleaning · 205.7 h</span><span><span class="sw" style="background:#2f5aa8"></span>Laundry / areas · 52.0 h</span><span><span class="sw" style="background:#9a6a08"></span>Breaks · 0.0 h</span><span><span class="sw" style="background:#8494ad"></span>Other presence · 230.3 h</span></div></div><h3>Rooms</h3><div class="stat-kpis"><div class="stat-kpi"><span class="k-label">Cleans</span><b>479</b><span class="note">main 388 · West Wing 91</span></div><div class="stat-kpi"><span class="k-label">Breakdowns</span><b>14</b></div><div class="stat-kpi"><span class="k-label">Out of order (h)</span><b>413.5</b></div></div><div class="live-charts"><div class="svg-chart"><h3>Cleans by type</h3><svg viewBox="0 0 216 216" xmlns="http://www.w3.org/2000/svg" role="img"><g><title>Check-out: 330 cleans</title><circle cx="108" cy="108" r="76" fill="none" stroke="#2f5aa8" stroke-width="30" stroke-dasharray="327.0 150.5" stroke-dashoffset="-0.0" transform="rotate(-90 108 108)"/></g><g><title>Stayover: 149 cleans</title><circle cx="108" cy="108" r="76" fill="none" stroke="#177a45" stroke-width="30" stroke-dasharray="146.5 331.0" stroke-dashoffset="-329.0" transform="rotate(-90 108 108)"/></g><text x="108" y="106" font-size="30" font-weight="700" fill="#0d2149" text-anchor="middle">479</text><text x="108" y="126" font-size="11" fill="#5d6d88" text-anchor="middle">Cleans</text></svg><div class="dl-row"><span class="dl-dot" style="background:#2f5aa8"></span><span class="dl-name">Check-out</span><span class="dl-val">330 · 69%</span></div><div class="dl-row"><span class="dl-dot" style="background:#177a45"></span><span class="dl-name">Stayover</span><span class="dl-val">149 · 31%</span></div></div><div class="svg-chart"><h3>Busiest rooms</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">2</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">4</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">7</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">9</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Room 123: 9 cleans • avg 23 min • 0 breakdowns</title><rect x="64.1" y="24.0" width="30.7" height="168.0" rx="3" fill="#2f5aa8"/><text x="79.4" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="79.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">123</text></g><g><title>Room 211: 9 cleans • avg 26 min • 0 breakdowns</title><rect x="118.9" y="24.0" width="30.7" height="168.0" rx="3" fill="#2f5aa8"/><text x="134.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="134.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">211</text></g><g><title>Room 314: 9 cleans • avg 24 min • 0 breakdowns</title><rect x="173.7" y="24.0" width="30.7" height="168.0" rx="3" fill="#2f5aa8"/><text x="189.1" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="189.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">314</text></g><g><title>Room 322: 9 cleans • avg 23 min • 0 breakdowns</title><rect x="228.6" y="24.0" width="30.7" height="168.0" rx="3" fill="#2f5aa8"/><text x="243.9" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="243.9" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">322</text></g><g><title>Room WW-01: 9 cleans • avg 25 min • 0 breakdowns</title><rect x="283.4" y="24.0" width="30.7" height="168.0" rx="3" fill="#2f5aa8"/><text x="298.8" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="298.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-01</text></g><g><title>Room 202: 8 cleans • avg 25 min • 0 breakdowns</title><rect x="338.2" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="353.6" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="353.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">202</text></g><g><title>Room 217: 8 cleans • avg 22 min • 0 breakdowns</title><rect x="393.1" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="408.4" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="408.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">217</text></g><g><title>Room 302: 8 cleans • avg 23 min • 0 breakdowns</title><rect x="447.9" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="463.3" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="463.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">302</text></g><g><title>Room 307: 8 cleans • avg 25 min • 0 breakdowns</title><rect x="502.7" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="518.1" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="518.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">307</text></g><g><title>Room WW-02: 8 cleans • avg 27 min • 0 breakdowns</title><rect x="557.6" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="572.9" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="572.9" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-02</text></g><g><title>Room WW-07: 8 cleans • avg 20 min • 2 breakdowns</title><rect x="612.4" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="627.8" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="627.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-07</text></g><g><title>Room WW-10: 8 cleans • avg 27 min • 0 breakdowns</title><rect x="667.2" y="42.7" width="30.7" height="149.3" rx="3" fill="#2f5aa8"/><text x="682.6" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="682.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-10</text></g></svg></div></div><p class="note">Rooms with no cleans in the period: 1 of 87.</p><p class="note">Out of order right now: 204, 317, WW-12</p><h3>Maintenance</h3><div class="stat-kpis"><div class="stat-kpi"><span class="k-label">Tickets</span><b>14</b></div><div class="stat-kpi"><span class="k-label">Urgent</span><b>1</b></div><div class="stat-kpi"><span class="k-label">Completed</span><b>7</b></div><div class="stat-kpi"><span class="k-label">Avg response</span><b>19 min</b></div><div class="stat-kpi"><span class="k-label">Avg repair</span><b>85 min</b></div></div><div class="live-charts"><div class="svg-chart"><h3>Tickets by room</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">1</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">2</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">2</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">3</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Room 204: 3 tickets</title><rect x="68.1" y="24.0" width="40.9" height="168.0" rx="3" fill="#2f5aa8"/><text x="88.6" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">3</text><text x="88.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">204</text></g><g><title>Room 118: 2 tickets</title><rect x="141.2" y="80.0" width="40.9" height="112.0" rx="3" fill="#2f5aa8"/><text x="161.7" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">2</text><text x="161.7" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">118</text></g><g><title>Room WW-07: 2 tickets</title><rect x="214.3" y="80.0" width="40.9" height="112.0" rx="3" fill="#2f5aa8"/><text x="234.8" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">2</text><text x="234.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-07</text></g><g><title>Room WW-11: 2 tickets</title><rect x="287.4" y="80.0" width="40.9" height="112.0" rx="3" fill="#2f5aa8"/><text x="307.9" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">2</text><text x="307.9" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-11</text></g><g><title>Room 101: 1 tickets</title><rect x="360.5" y="136.0" width="40.9" height="56.0" rx="3" fill="#2f5aa8"/><text x="381.0" y="130.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">101</text></g><g><title>Room 311: 1 tickets</title><rect x="433.6" y="136.0" width="40.9" height="56.0" rx="3" fill="#2f5aa8"/><text x="454.1" y="130.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1</text><text x="454.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">311</text></g><g><title>Room 318: 1 tickets</title><rect x="506.8" y="136.0" width="40.9" height="56.0" rx="3" fill="#2f5aa8"/><text x="527.2" y="130.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1</text><text x="527.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">318</text></g><g><title>Room 321: 1 tickets</title><rect x="579.9" y="136.0" width="40.9" height="56.0" rx="3" fill="#2f5aa8"/><text x="600.3" y="130.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1</text><text x="600.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">321</text></g><g><title>Room WW-12: 1 tickets</title><rect x="653.0" y="136.0" width="40.9" height="56.0" rx="3" fill="#2f5aa8"/><text x="673.4" y="130.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">1</text><text x="673.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">WW-12</text></g></svg></div><div class="svg-chart"><h3>Repairs completed</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">2</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">4</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">5</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">7</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Mike: accepted 9 • done 7 • response 19 min • repair 85 min</title><rect x="352.0" y="24.0" width="58.0" height="168.0" rx="3" fill="#b98c2e"/><text x="381.0" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">7</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Mike</text></g></svg></div></div><h3>Laundry &amp; public areas</h3><div class="live-charts"><div class="svg-chart"><h3>Laundry loads</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">2</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">4</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">7</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">9</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Anna: 6 laundry loads (288 min) • 18 public zones (270 min)</title><rect x="88.8" y="80.0" width="58.0" height="112.0" rx="3" fill="#2f5aa8"/><text x="117.8" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">6</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Julia: 9 laundry loads (432 min) • 12 public zones (180 min)</title><rect x="220.4" y="24.0" width="58.0" height="168.0" rx="3" fill="#177a45"/><text x="249.4" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Kate: 9 laundry loads (432 min) • 15 public zones (225 min)</title><rect x="352.0" y="24.0" width="58.0" height="168.0" rx="3" fill="#9a6a08"/><text x="381.0" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Maria: 8 laundry loads (384 min) • 18 public zones (270 min)</title><rect x="483.6" y="42.7" width="58.0" height="149.3" rx="3" fill="#64449b"/><text x="512.6" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">8</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Olga: 9 laundry loads (432 min) • 18 public zones (270 min)</title><rect x="615.2" y="24.0" width="58.0" height="168.0" rx="3" fill="#a8322a"/><text x="644.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">9</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Public zones</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">4</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">9</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">14</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">18</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><g><title>Anna: 6 laundry loads (288 min) • 18 public zones (270 min)</title><rect x="88.8" y="24.0" width="58.0" height="168.0" rx="3" fill="#2f5aa8"/><text x="117.8" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">18</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Julia: 9 laundry loads (432 min) • 12 public zones (180 min)</title><rect x="220.4" y="80.0" width="58.0" height="112.0" rx="3" fill="#177a45"/><text x="249.4" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">12</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Kate: 9 laundry loads (432 min) • 15 public zones (225 min)</title><rect x="352.0" y="52.0" width="58.0" height="140.0" rx="3" fill="#9a6a08"/><text x="381.0" y="46.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">15</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Maria: 8 laundry loads (384 min) • 18 public zones (270 min)</title><rect x="483.6" y="24.0" width="58.0" height="168.0" rx="3" fill="#64449b"/><text x="512.6" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">18</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Olga: 9 laundry loads (432 min) • 18 public zones (270 min)</title><rect x="615.2" y="24.0" width="58.0" height="168.0" rx="3" fill="#a8322a"/><text x="644.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">18</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Laundry hours</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">1.8</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">3.6</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">5.4</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">7.2</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0.0</text><g><title>Anna: 288 min</title><rect x="88.8" y="80.0" width="58.0" height="112.0" rx="3" fill="#2f5aa8"/><text x="117.8" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">4.8</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Julia: 432 min</title><rect x="220.4" y="24.0" width="58.0" height="168.0" rx="3" fill="#177a45"/><text x="249.4" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">7.2</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Kate: 432 min</title><rect x="352.0" y="24.0" width="58.0" height="168.0" rx="3" fill="#9a6a08"/><text x="381.0" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">7.2</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Maria: 384 min</title><rect x="483.6" y="42.7" width="58.0" height="149.3" rx="3" fill="#64449b"/><text x="512.6" y="36.7" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">6.4</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Olga: 432 min</title><rect x="615.2" y="24.0" width="58.0" height="168.0" rx="3" fill="#a8322a"/><text x="644.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">7.2</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div><div class="svg-chart"><h3>Public-area hours</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">1.1</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">2.2</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">3.4</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">4.5</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0.0</text><g><title>Anna: 270 min</title><rect x="88.8" y="24.0" width="58.0" height="168.0" rx="3" fill="#2f5aa8"/><text x="117.8" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">4.5</text><text x="117.8" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Anna</text></g><g><title>Julia: 180 min</title><rect x="220.4" y="80.0" width="58.0" height="112.0" rx="3" fill="#177a45"/><text x="249.4" y="74.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">3.0</text><text x="249.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Julia</text></g><g><title>Kate: 225 min</title><rect x="352.0" y="52.0" width="58.0" height="140.0" rx="3" fill="#9a6a08"/><text x="381.0" y="46.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">3.8</text><text x="381.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Kate</text></g><g><title>Maria: 270 min</title><rect x="483.6" y="24.0" width="58.0" height="168.0" rx="3" fill="#64449b"/><text x="512.6" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">4.5</text><text x="512.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Maria</text></g><g><title>Olga: 270 min</title><rect x="615.2" y="24.0" width="58.0" height="168.0" rx="3" fill="#a8322a"/><text x="644.2" y="18.0" font-size="11" font-weight="700" fill="#0d2149" text-anchor="middle">4.5</text><text x="644.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">Olga</text></g></svg></div></div><h3>Trend by day</h3><div class="live-charts"><div class="svg-chart"><h3>Cleans by day</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">14</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">28</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">43</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">57</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0</text><polygon points="52,192 52.0,91.8 74.7,115.4 97.4,109.5 120.1,103.6 142.8,100.6 165.4,97.7 188.1,88.8 210.8,91.8 233.5,115.4 256.2,109.5 278.9,103.6 301.6,100.6 324.3,24.0 347.0,24.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0 710,192" fill="#2f5aa8" opacity="0.08"/><polyline points="52.0,91.8 74.7,115.4 97.4,109.5 120.1,103.6 142.8,100.6 165.4,97.7 188.1,88.8 210.8,91.8 233.5,115.4 256.2,109.5 278.9,103.6 301.6,100.6 324.3,24.0 347.0,24.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0" fill="none" stroke="#2f5aa8" stroke-width="2"/><g><title>2026-11-07: 34 cleans • 40.0 h</title><circle cx="52.0" cy="91.8" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="52.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-07</text></g><g><title>2026-11-08: 26 cleans • 40.0 h</title><circle cx="74.7" cy="115.4" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-09: 28 cleans • 40.0 h</title><circle cx="97.4" cy="109.5" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-10: 30 cleans • 40.0 h</title><circle cx="120.1" cy="103.6" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="120.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-10</text></g><g><title>2026-11-11: 31 cleans • 40.0 h</title><circle cx="142.8" cy="100.6" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-12: 32 cleans • 40.0 h</title><circle cx="165.4" cy="97.7" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-13: 35 cleans • 40.0 h</title><circle cx="188.1" cy="88.8" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="188.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-13</text></g><g><title>2026-11-14: 34 cleans • 40.0 h</title><circle cx="210.8" cy="91.8" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-15: 26 cleans • 40.0 h</title><circle cx="233.5" cy="115.4" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-16: 28 cleans • 40.0 h</title><circle cx="256.2" cy="109.5" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="256.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-16</text></g><g><title>2026-11-17: 30 cleans • 40.0 h</title><circle cx="278.9" cy="103.6" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-18: 31 cleans • 40.0 h</title><circle cx="301.6" cy="100.6" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-19: 57 cleans • 8.0 h</title><circle cx="324.3" cy="24.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="324.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-19</text></g><g><title>2026-11-20: 57 cleans • 0.0 h</title><circle cx="347.0" cy="24.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-21: 0 cleans • 0.0 h</title><circle cx="369.7" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-22: 0 cleans • 0.0 h</title><circle cx="392.3" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="392.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-22</text></g><g><title>2026-11-23: 0 cleans • 0.0 h</title><circle cx="415.0" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-24: 0 cleans • 0.0 h</title><circle cx="437.7" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-25: 0 cleans • 0.0 h</title><circle cx="460.4" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="460.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-25</text></g><g><title>2026-11-26: 0 cleans • 0.0 h</title><circle cx="483.1" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-27: 0 cleans • 0.0 h</title><circle cx="505.8" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-28: 0 cleans • 0.0 h</title><circle cx="528.5" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="528.5" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-28</text></g><g><title>2026-11-29: 0 cleans • 0.0 h</title><circle cx="551.2" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-30: 0 cleans • 0.0 h</title><circle cx="573.9" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-01: 0 cleans • 0.0 h</title><circle cx="596.6" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="596.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-01</text></g><g><title>2026-12-02: 0 cleans • 0.0 h</title><circle cx="619.2" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-03: 0 cleans • 0.0 h</title><circle cx="641.9" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-04: 0 cleans • 0.0 h</title><circle cx="664.6" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="664.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-04</text></g><g><title>2026-12-05: 0 cleans • 0.0 h</title><circle cx="687.3" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-06: 0 cleans • 0.0 h</title><circle cx="710.0" cy="192.0" r="3.5" fill="#2f5aa8" stroke="#fff" stroke-width="1"/><text x="710.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-06</text></g></svg></div><div class="svg-chart"><h3>Hours by day</h3><svg viewBox="0 0 720 216" xmlns="http://www.w3.org/2000/svg" role="img"><line x1="52" y1="150.0" x2="710" y2="150.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="153.5" font-size="10" fill="#5d6d88" text-anchor="end">10.0</text><line x1="52" y1="108.0" x2="710" y2="108.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="111.5" font-size="10" fill="#5d6d88" text-anchor="end">20.0</text><line x1="52" y1="66.0" x2="710" y2="66.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="69.5" font-size="10" fill="#5d6d88" text-anchor="end">30.0</text><line x1="52" y1="24.0" x2="710" y2="24.0" stroke="#e7ecf3" stroke-width="1"/><text x="46" y="27.5" font-size="10" fill="#5d6d88" text-anchor="end">40.0</text><line x1="52" y1="192" x2="710" y2="192" stroke="#b9c8e2" stroke-width="1.5"/><text x="46" y="195.5" font-size="10" fill="#5d6d88" text-anchor="end">0.0</text><polygon points="52,192 52.0,24.0 74.7,24.0 97.4,24.0 120.1,24.0 142.8,24.0 165.4,24.0 188.1,24.0 210.8,24.0 233.5,24.0 256.2,24.0 278.9,24.0 301.6,24.0 324.3,158.4 347.0,192.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0 710,192" fill="#177a45" opacity="0.08"/><polyline points="52.0,24.0 74.7,24.0 97.4,24.0 120.1,24.0 142.8,24.0 165.4,24.0 188.1,24.0 210.8,24.0 233.5,24.0 256.2,24.0 278.9,24.0 301.6,24.0 324.3,158.4 347.0,192.0 369.7,192.0 392.3,192.0 415.0,192.0 437.7,192.0 460.4,192.0 483.1,192.0 505.8,192.0 528.5,192.0 551.2,192.0 573.9,192.0 596.6,192.0 619.2,192.0 641.9,192.0 664.6,192.0 687.3,192.0 710.0,192.0" fill="none" stroke="#177a45" stroke-width="2"/><g><title>2026-11-07: 40.0 staff hours • 34 cleans</title><circle cx="52.0" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="52.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-07</text></g><g><title>2026-11-08: 40.0 staff hours • 26 cleans</title><circle cx="74.7" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-09: 40.0 staff hours • 28 cleans</title><circle cx="97.4" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-10: 40.0 staff hours • 30 cleans</title><circle cx="120.1" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="120.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-10</text></g><g><title>2026-11-11: 40.0 staff hours • 31 cleans</title><circle cx="142.8" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-12: 40.0 staff hours • 32 cleans</title><circle cx="165.4" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-13: 40.0 staff hours • 35 cleans</title><circle cx="188.1" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="188.1" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-13</text></g><g><title>2026-11-14: 40.0 staff hours • 34 cleans</title><circle cx="210.8" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-15: 40.0 staff hours • 26 cleans</title><circle cx="233.5" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-16: 40.0 staff hours • 28 cleans</title><circle cx="256.2" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="256.2" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-16</text></g><g><title>2026-11-17: 40.0 staff hours • 30 cleans</title><circle cx="278.9" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-18: 40.0 staff hours • 31 cleans</title><circle cx="301.6" cy="24.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-19: 8.0 staff hours • 57 cleans</title><circle cx="324.3" cy="158.4" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="324.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-19</text></g><g><title>2026-11-20: 0.0 staff hours • 57 cleans</title><circle cx="347.0" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-21: 0.0 staff hours • 0 cleans</title><circle cx="369.7" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-22: 0.0 staff hours • 0 cleans</title><circle cx="392.3" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="392.3" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-22</text></g><g><title>2026-11-23: 0.0 staff hours • 0 cleans</title><circle cx="415.0" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-24: 0.0 staff hours • 0 cleans</title><circle cx="437.7" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-25: 0.0 staff hours • 0 cleans</title><circle cx="460.4" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="460.4" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-25</text></g><g><title>2026-11-26: 0.0 staff hours • 0 cleans</title><circle cx="483.1" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-27: 0.0 staff hours • 0 cleans</title><circle cx="505.8" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-28: 0.0 staff hours • 0 cleans</title><circle cx="528.5" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="528.5" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">11-28</text></g><g><title>2026-11-29: 0.0 staff hours • 0 cleans</title><circle cx="551.2" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-11-30: 0.0 staff hours • 0 cleans</title><circle cx="573.9" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-01: 0.0 staff hours • 0 cleans</title><circle cx="596.6" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="596.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-01</text></g><g><title>2026-12-02: 0.0 staff hours • 0 cleans</title><circle cx="619.2" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-03: 0.0 staff hours • 0 cleans</title><circle cx="641.9" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-04: 0.0 staff hours • 0 cleans</title><circle cx="664.6" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="664.6" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-04</text></g><g><title>2026-12-05: 0.0 staff hours • 0 cleans</title><circle cx="687.3" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/></g><g><title>2026-12-06: 0.0 staff hours • 0 cleans</title><circle cx="710.0" cy="192.0" r="3.5" fill="#177a45" stroke="#fff" stroke-width="1"/><text x="710.0" y="207.0" font-size="10.5" fill="#5d6d88" text-anchor="middle">12-06</text></g></svg></div></div><p class="note">Total: 479 cleans • 488.0 staff hours • average 16.0 cleans per day.</p><p class="note">Busiest day: 2026-11-19 — 57 cleans, 8.0 h.</p>
+<h2>Period — 2026-11-07 — 2026-12-06</h2>
+
+<table><tr><th>Name</th><th>Role</th><th>Paid hours</th><th>Gross hours</th><th>Break hours</th><th>Cleans</th></tr><tr><td><a href="/stats/2">Anna</a></td><td>Room Attendant</td><td>96.00</td><td>96.00</td><td>0.00</td><td>105</td></tr><tr><td><a href="/stats/4">Julia</a></td><td>Room Attendant</td><td>96.00</td><td>96.00</td><td>0.00</td><td>88</td></tr><tr><td><a href="/stats/3">Kate</a></td><td>Room Attendant</td><td>96.00</td><td>96.00</td><td>0.00</td><td>97</td></tr><tr><td><a href="/stats/1">Maria</a></td><td>Room Attendant</td><td>96.00</td><td>96.00</td><td>0.00</td><td>110</td></tr><tr><td><a href="/stats/6">Mike</a></td><td>Maintenance</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0</td></tr><tr><td><a href="/stats/5">Olga</a></td><td>Room Attendant</td><td>104.00</td><td>104.00</td><td>0.00</td><td>79</td></tr></table>
+<p class="note">Open a person's name for their full statistics: averages against the hotel's standards, the photo rule, their problem rooms and the comparison with the team.</p>
+<h2>Problem rooms (over the hotel's standards)</h2>
+<p class="note">None in this period.</p>
+<p class="note">Hotel standards in use: Main Building Check-out: 30 min, Main Building Stayover: 15 min, Main Building Stayover, full service: 30 min, West Wing Check-out: 60 min, West Wing Stayover: 30 min.</p>
+
+<h2>Housekeeping day — 2026-12-06</h2>
+<form method="get" action="/stats">
+ <label>Day <input type="date" name="date" value="2026-12-06"></label>
+ <button type="submit">Show</button></form>
+<table><tr><th>Name</th><th>From</th><th>To</th><th>Break</th>
+<th>Net hours</th><th>Outs</th><th>Stayovers</th><th>Full</th>
+<th>West</th><th>Total cleans</th></tr><tr><td>Maria</td><td>—</td><td>—</td><td>—</td><td>0.00</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Anna</td><td>—</td><td>—</td><td>—</td><td>0.00</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Kate</td><td>—</td><td>—</td><td>—</td><td>0.00</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Julia</td><td>—</td><td>—</td><td>—</td><td>0.00</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr><tr><td>Olga</td><td>—</td><td>—</td><td>—</td><td>0.00</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr></table>
+<p>Hours allotted: <b>0.00</b> · Hours consumed: <b>0.00</b> · Hours saved: <b>0.00</b></p></div>
+</section>
+</main>
+</div>
+</div></body></html>
