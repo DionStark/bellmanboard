@@ -88,8 +88,17 @@ class SpotCheckTest(unittest.TestCase):
     def tearDown(self):
         self.conn.close()
 
+    def _end_of_day(self):
+        """End of the fixture's date.  Derived from self.date (the
+        product clock), never from the local wall clock: the local
+        date can differ from the product (UTC) date depending on the
+        machine timezone and the time of day, which used to send the
+        triggers to the wrong date and made these tests flaky."""
+        return datetime.fromisoformat(self.date).replace(
+            hour=23, minute=59, second=59)
+
     def test_trigger_picks_ready_room_and_photo_completes(self):
-        now = datetime.now().replace(hour=23, minute=59, second=59)
+        now = self._end_of_day()
         created = services.run_spot_check_triggers(
             self.conn, self.gm["hotel_id"], now=now)
         self.assertEqual(len(created), 2)
@@ -106,7 +115,7 @@ class SpotCheckTest(unittest.TestCase):
         self.assertIsNotNone(after["photo_id"])
 
     def test_unfinished_becomes_missed_and_reaches_handover(self):
-        now = datetime.now().replace(hour=23, minute=59, second=59)
+        now = self._end_of_day()
         services.run_spot_check_triggers(self.conn, self.gm["hotel_id"],
                                          now=now)
         services.close_day_spot_checks(self.conn, self.gm["hotel_id"],

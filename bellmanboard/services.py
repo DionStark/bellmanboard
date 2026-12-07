@@ -566,8 +566,14 @@ def _trigger_times(hotel, date):
 def run_spot_check_triggers(conn, hotel_id, now=None):
     """Fire every due trigger for today: the room is picked AT the
     trigger moment from rooms ready for check right then; if none is
-    ready the task stays unassigned until the next trigger."""
-    now = now or _now().replace(tzinfo=None)
+    ready the task stays unassigned until the next trigger.
+
+    `now` is read on the product clock (UTC): a timezone-aware value
+    is converted to UTC, a naive value is taken as UTC already."""
+    if now is None:
+        now = _now().replace(tzinfo=None)
+    elif now.tzinfo is not None:
+        now = now.astimezone(timezone.utc).replace(tzinfo=None)
     hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
                          (hotel_id,)).fetchone()
     if hotel is None:
