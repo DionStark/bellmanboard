@@ -275,6 +275,27 @@ class PlanningTest(unittest.TestCase):
         services.set_room_flag(self.conn, self.gm, room["id"], "dnd", False)
         self.assertIn(room["number"], self.mine(self.maria))
 
+    def test_guests_still_in_comes_back_after_a_while(self):
+        start = datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc)
+        clock.set_now(start)
+        hk.start_shift(self.conn, self.maria, "rooms")
+        room, _m = hk.current(self.conn, self.maria)
+        hk.mark_guests_in(self.conn, self.maria, room["id"])
+        self.assertNotIn(room["number"], self.mine(self.maria))
+        self.assertNotEqual(hk.current(self.conn, self.maria)[0]["id"],
+                            room["id"])
+        clock.set_now(start + timedelta(minutes=hk.GUESTS_IN_RETRY - 1))
+        hk.rebalance(self.conn, self.hid)
+        self.assertNotIn(room["number"], self.mine(self.maria))
+        clock.set_now(start + timedelta(minutes=hk.GUESTS_IN_RETRY + 1))
+        hk.rebalance(self.conn, self.hid)
+        self.assertIn(room["number"], self.mine(self.maria))
+        # a manager can release it earlier
+        nxt, _m = hk.current(self.conn, self.maria)
+        hk.mark_guests_in(self.conn, self.maria, nxt["id"])
+        hk.set_parked(self.conn, self.gm, nxt["id"], False)
+        self.assertIn(nxt["number"], self.mine(self.maria))
+
     def test_manager_closes_a_forgotten_shift(self):
         start = datetime(2026, 12, 7, 14, 0, tzinfo=timezone.utc)
         clock.set_now(start)
@@ -350,6 +371,8 @@ class HousekeepingHttpTest(unittest.TestCase):
         st, page, _h, _d = c.request("GET", "/hk")
         room, _m = hk.current(self.conn, acct(self.conn, self.ids["maria"]))
         self.assertIn(">%s<" % room["number"], page)
+        self.assertIn("Do Not Disturb", page)
+        self.assertIn("Guests still in", page)
         visible = page.split("</style>", 1)[1]
         for word in (" min", "timer", "Timer", "⏱", "minutes"):
             self.assertNotIn(word, visible, word)

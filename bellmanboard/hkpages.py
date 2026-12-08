@@ -36,6 +36,7 @@ _ICONS = {
     "pause": '<path d="M9 5v14M15 5v14"/>',
     "out": '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/>',
     "dnd": '<circle cx="12" cy="12" r="9"/><path d="M7.5 12h9"/>',
+    "door": '<path d="M5 21V4a1 1 0 0 1 1-1h9l4 2v16"/><path d="M3 21h18"/><path d="M12 12h.01"/>',
 }
 
 
@@ -60,6 +61,7 @@ body{background:#eef1f6;color:#1b2a47;font:16px/1.45 "IBM Plex Sans",-apple-syst
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .three .btn{flex-direction:column;gap:4px;font-size:14px;min-height:64px;padding:6px}
+.door .btn{font-size:16px;padding:0 10px}
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;width:100%;border-radius:12px;font:600 18px/1.2 inherit;font-family:inherit;text-decoration:none;padding:0 16px;border:1.5px solid #dbe1ec;background:#fff;color:#0d2149;cursor:pointer}
 .btn.gold{background:#946a1a;border-color:#946a1a;color:#fff;font-size:20px;min-height:64px}
 .btn.navy{background:#0d2149;border-color:#0d2149;color:#fff}
@@ -158,11 +160,14 @@ def _work_buttons(acc, primary, room_id=None, dnd=False):
                                               esc(_("Maintenance"))),
         '<a class="btn" href="/hk/more">%s%s</a>' % (ic("dots", 20),
                                                     esc(_("More Actions")))]
+    door = ""
     if dnd:
-        small.insert(0, _post(acc, "/hk/room/dnd", _("Do Not Disturb"),
-                              "btn", {"id": room_id}, "dnd"))
-    return primary + '<div class="%s">%s</div>' % (
-        "three" if dnd else "two", "".join(small))
+        door = '<div class="two door">%s%s</div>' % (
+            _post(acc, "/hk/room/dnd", _("Do Not Disturb"), "btn",
+                  {"id": room_id}, "dnd"),
+            _post(acc, "/hk/room/guests-in", _("Guests still in"), "btn",
+                  {"id": room_id}, "door"))
+    return primary + door + '<div class="two">%s</div>' % "".join(small)
 
 
 # ---------------------------------------------------------------- main
@@ -373,6 +378,13 @@ def act_room_dnd(req):
     number = hk.mark_dnd(req.conn, req.account, req.f("id"))
     raise Redirect("/hk", ("ok", _("Room %s marked Do Not Disturb. Here is "
                                    "your next room.") % number))
+
+
+def act_room_guests_in(req):
+    number = hk.mark_guests_in(req.conn, req.account, req.f("id"))
+    raise Redirect("/hk", ("ok", _("Room %s: guests still in. It will come "
+                                   "back later. Here is your next room.")
+                           % number))
 
 
 def act_room_photos(req):
@@ -925,6 +937,7 @@ def register(app):
     app.add(P, "/hk/room/photos", CAP, act_room_photos)
     app.add(P, "/hk/room/stop", CAP, act_room_stop)
     app.add(P, "/hk/room/dnd", CAP, act_room_dnd)
+    app.add(P, "/hk/room/guests-in", CAP, act_room_guests_in)
     app.add(G, "/timesheets", "HOTEL:timesheets.edit", page_timesheets)
     app.add(P, "/timesheets/edit", "HOTEL:timesheets.edit", act_timesheet_edit)
     app.add(G, "/hk/problem", CAP, page_problem)

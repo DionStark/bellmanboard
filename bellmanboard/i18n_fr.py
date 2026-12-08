@@ -594,4 +594,7 @@ FR_EXTRA = {
     'no photos are needed for this room': "aucune photo n'est nécessaire pour cette chambre",
     'Cleaning room': 'Ménage de la chambre',
     'No photos for a stayover. Press Stop when the room is done.': 'Pas de photos pour une recouche. Appuyez sur Terminer quand la chambre est faite.',
+    'Guests still in': 'Clients encore là',
+    'Room %s: guests still in. It will come back later. Here is your next room.': 'Chambre %s : clients encore là. Elle reviendra plus tard. Voici votre prochaine chambre.',
+    'until': "jusqu'à",
 }

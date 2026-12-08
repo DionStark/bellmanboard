@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS day_rooms (
     pinned INTEGER NOT NULL DEFAULT 0,         -- assigned by a manager
     offered INTEGER NOT NULL DEFAULT 0,        -- shown to the housekeeper
     paused_at TEXT,                            -- set aside for URGENT
+    hold_until TEXT,                           -- guests still in: retry
     UNIQUE (hotel_id, room_id, date)
 );
 CREATE INDEX IF NOT EXISTS ix_day_rooms_day ON day_rooms(hotel_id, date);
@@ -729,8 +730,14 @@ def _m4_housekeeping_app(conn):
                  "ON accounts(username)")
 
 
-SCHEMA_VERSION = 4
-MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app])]
+def _m5_hold_until(conn):
+    if "hold_until" not in _columns(conn, "day_rooms"):
+        conn.execute("ALTER TABLE day_rooms ADD COLUMN hold_until TEXT")
+
+
+SCHEMA_VERSION = 5
+MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
+              (5, [_m5_hold_until])]
 
 
 def _columns(conn, table):

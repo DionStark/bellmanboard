@@ -33,6 +33,8 @@ def photos_needed(kind):
         return 0, 0
     return PHOTOS_BEFORE, PHOTOS_AFTER
 FLOOR_CHANGE_PENALTY = 6        # minutes: keeps a person on one floor
+GUESTS_IN_RETRY = 30            # minutes before a "guests still in" room
+                                # comes back into the queues
 _ACTOR_CAPS = {"hk.work", "rooms.view", "rooms.clean", "photos.upload",
                "tickets.create"}
 
@@ -273,6 +275,10 @@ def rebalance(conn, hotel_id):
     possible.  URGENT rooms are handed out first (see _dispatch_urgent).
     Safe to call at any time and from anywhere."""
     day = _today(conn, hotel_id)
+    # "guests still in" holds expire by themselves
+    conn.execute("UPDATE day_rooms SET parked=0, hold_until=NULL WHERE "
+                 "hotel_id=? AND parked=1 AND hold_until IS NOT NULL AND "
+                 "hold_until<=?", (hotel_id, _now()))
     workers = on_shift(conn, hotel_id)
     ids = {w["id"] for w in workers}
     rows = _board_rows(conn, hotel_id, day)
@@ -478,6 +484,27 @@ def mark_dnd(conn, account, day_room_id):
                  "assignee_id=NULL WHERE id=? AND status='pending'",
                  (room["id"],))
     services._log(conn, act, room["date"], "dnd_on", room["room_id"],
+                  details=act["full_name"])
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+    return room["number"]
+
+
+def mark_guests_in(conn, account, day_room_id):
+    """Guests have not left yet: the room is held for a while
+    (GUESTS_IN_RETRY minutes, or until a manager releases it) and she
+    goes on to her next room instead of waiting at the door."""
+    act = _actor(account)
+    _require_shift(conn, act)
+    room, mode = current(conn, act)
+    if room is None or room["id"] != int(day_room_id) or \
+            mode not in ("next", "urgent"):
+        raise ValueError(_("this is not your next room"))
+    until = clock.iso(clock.now_utc() + timedelta(minutes=GUESTS_IN_RETRY))
+    conn.execute("UPDATE day_rooms SET parked=1, hold_until=?, offered=0, "
+                 "pinned=0, assignee_id=NULL WHERE id=? AND "
+                 "status='pending'", (until, room["id"]))
+    services._log(conn, act, room["date"], "guests_in", room["room_id"],
                   details=act["full_name"])
     conn.commit()
     rebalance(conn, act["hotel_id"])
@@ -828,6 +855,8 @@ def set_parked(conn, account, day_room_id, value):
     dr = services._row(conn, "day_rooms", day_room_id, account["hotel_id"])
     if value and dr["status"] != "pending":
         raise ValueError(_("cleaning already started"))
+    conn.execute("UPDATE day_rooms SET hold_until=NULL WHERE id=?",
+                 (dr["id"],))
     conn.execute("UPDATE day_rooms SET parked=?, offered=CASE WHEN ? THEN 0 "
                  "ELSE offered END, assignee_id=CASE WHEN ? AND pinned=0 "
                  "THEN NULL ELSE assignee_id END WHERE id=?",

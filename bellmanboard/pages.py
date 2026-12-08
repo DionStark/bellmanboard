@@ -206,7 +206,9 @@ def _rooms_actions(req, rows, day):
         _st, label, colour = display_state(r)
         marks = "".join(pill(t, c) for t, c, on in (
             (_("Priority"), "gold", r["priority"]),
-            (_("On hold"), "gray", r["parked"]),
+            (_("On hold") + ((" " + _("until") + " " + clock.local_hm(
+                conn, acc["hotel_id"], r["hold_until"]))
+                if r["hold_until"] else ""), "gray", r["parked"]),
             (_("Paused"), "gray", r["paused_at"]),
             (_("Pinned"), "blue", r["pinned"])) if on)
         out.append([esc(r["number"]), pill(label, colour) + " " + marks,
