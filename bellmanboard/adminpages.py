@@ -844,59 +844,214 @@ def act_webhook_toggle(req):
 
 
 # ------------------------------------------------------------ room stock
+#
+# One builder serves both the Owner (setting up a hotel at onboarding,
+# /admin/rooms?hotel=N) and the hotel's own GM contour (/room-stock).
+# Nothing about any particular hotel is built in.
+
+def _stock_ctx(req):
+    """(hotel_id, base path) for the current page or action."""
+    if req.path.startswith("/admin/rooms"):
+        try:
+            hid = int(req.query.get("hotel") or req.f("hotel"))
+        except (TypeError, ValueError):
+            raise LookupError("hotel")
+        if not req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                                (hid,)).fetchone():
+            raise LookupError("hotel")
+        return hid, "/admin/rooms"
+    return req.account["hotel_id"], "/room-stock"
+
+
+def _stock_back(base, hid):
+    return base + ("?hotel=%d" % hid if base == "/admin/rooms" else "")
+
+
+def _numbering_options(selected):
+    return options([(k, _(v)) for k, v in services.NUMBERING.items()],
+                   selected)
+
 
 def page_room_stock(req):
     acc, conn = req.account, req.conn
-    rooms = services.list_rooms(conn, acc)
-    rows = [[esc(r["number"]), esc(r["building"]), esc(r["floor"]),
-             esc(r["room_type"]),
-             pill(_("Out of order"), "red") if r["out_of_order"] else "",
-             post_button(acc, "/room-stock/toggle", {
-                 "id": r["id"], "flag": "0" if r["out_of_order"] else "1"},
-                 _("Back in service") if r["out_of_order"]
-                 else _("Out of order"))] for r in rooms]
-    forms = '<div class="grid grid-2">%s%s</div>' % (
-        card('<form method="post" action="/room-stock/add">%s%s%s%s%s<button'
-             ' class="btn navy" type="submit">%s</button></form>'
-             % (csrf_field(acc), field(_("Room number"), '<input name="number"'
-                                       ' required maxlength="20">'),
-                field(_("Building"), '<input name="building" value="Main">'),
-                field(_("Floor"), '<input name="floor" value="1">'),
-                field(_("Room type"), '<input name="type">'),
-                esc(_("Add room"))), _("One room")),
-        card('<form method="post" action="/room-stock/range">%s%s%s%s%s%s'
-             '<button class="btn navy" type="submit">%s</button></form>'
-             % (csrf_field(acc), field(_("Prefix"), '<input name="prefix" '
-                                       'placeholder="WW-">'),
-                field(_("First"), '<input type="number" name="first" '
-                      'required>'),
-                field(_("Last"), '<input type="number" name="last" '
-                      'required>'),
-                field(_("Building"), '<input name="building" value="Main">'),
-                field(_("Floor"), '<input name="floor" value="1">'),
-                esc(_("Add range"))), _("A range of rooms")))
-    return req.page(_("Room stock"), forms + card(table(
-        [_("Room"), _("Building"), _("Floor"), _("Type"), "", ""], rows),
-        _("%d rooms") % len(rooms)))
+    hid, base = _stock_ctx(req)
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (hid,)).fetchone()
+    rooms = services.hotel_rooms(conn, acc, hid)
+    owner = base == "/admin/rooms"
+    hidden = csrf_field(acc) + ('<input type="hidden" name="hotel" '
+                                'value="%d">' % hid if owner else "")
+    q = req.query
+    # --- summary
+    summary = services.room_stock_summary(conn, hid)
+    planned = hotel["planned_rooms"]
+    head = '<div class="kpi"><b>%d</b> %s' % (len(rooms), esc(_("rooms set up")))
+    if planned:
+        head += ' %s <b>%d</b>' % (esc(_("of planned")), planned)
+        if planned != len(rooms):
+            head += ' · %s' % pill(_("%d left") % (planned - len(rooms))
+                                   if planned > len(rooms) else
+                                   _("%d over plan") % (len(rooms) - planned),
+                                   "gold")
+        else:
+            head += ' · %s' % pill(_("complete"), "green")
+    head += "</div>"
+    if owner:
+        head += ('<form method="post" action="/admin/rooms/planned" class="mt"'
+                 ' style="display:flex;gap:10px;align-items:end">%s%s<button '
+                 'class="btn" type="submit">%s</button></form>'
+                 % (hidden, field(_("Total rooms in the hotel"),
+                                  '<input type="number" name="total" min="0" '
+                                  'max="20000" value="%d">' % planned),
+                    esc(_("Save"))))
+    stab = table([_("Building"), _("Floor"), _("Rooms"), _("Numbers"),
+                  _("Out of order")],
+                 [[esc(r["building"] or "—"), esc(r["floor"] or "—"),
+                   str(r["n"]), esc("%s – %s" % (r["first"], r["last"])),
+                   str(r["ooo"] or 0)] for r in summary],
+                 _("No rooms yet. Use the builder below."))
+    # --- builder (GET preview, POST create)
+    vals = {k: q.get(k, "") for k in ("building", "floor_from", "floor_to",
+                                       "per_floor", "numbering", "prefix",
+                                       "start", "type")}
+    numbering = vals["numbering"] or "floor2"
+    preview = ""
+    if q.get("preview"):
+        try:
+            planned_rooms = services.plan_room_numbers(
+                vals["building"], vals["floor_from"], vals["floor_to"],
+                vals["per_floor"], numbering, vals["prefix"],
+                vals["start"] or 1)
+            existing = {r["number"] for r in rooms}
+            clash = [n for n, _b, _f in planned_rooms if n in existing]
+            by_floor = {}
+            for n, _b, f in planned_rooms:
+                by_floor.setdefault(f, []).append(n)
+            lines = "".join(
+                '<div class="sub">%s %s: %s</div>'
+                % (esc(_("Floor")), esc(f), esc(", ".join(ns)))
+                for f, ns in by_floor.items())
+            keep = "".join('<input type="hidden" name="%s" value="%s">'
+                           % (k, esc(v)) for k, v in vals.items()
+                           if k != "numbering")
+            preview = card(
+                '%s%s<form method="post" action="%s/build" class="mt">%s%s'
+                '<input type="hidden" name="numbering" value="%s">'
+                '<button class="btn gold" type="submit"%s>%s</button></form>'
+                % ('<div class="help">%s</div>' % esc(
+                    _("These numbers already exist: %s")
+                    % ", ".join(clash[:15])) if clash else "",
+                   lines, base, hidden, keep, esc(numbering),
+                   " disabled" if clash else "",
+                   esc(_("Create %d rooms") % len(planned_rooms))),
+                _("Preview: %d rooms") % len(planned_rooms))
+        except ValueError as exc:
+            preview = card('<div class="help">%s</div>' % esc(_(str(exc))),
+                           _("Preview"))
+    builder = card(
+        '<form method="get" action="%s">%s<div class="grid grid-2">%s%s%s%s'
+        '%s%s%s%s</div><input type="hidden" name="preview" value="1">'
+        '<button class="btn navy" type="submit">%s</button></form>'
+        '<div class="help">%s</div>'
+        % (base, '<input type="hidden" name="hotel" value="%d">' % hid
+           if owner else "",
+           field(_("Building (leave empty if the hotel has one)"),
+                 '<input name="building" maxlength="40" value="%s">'
+                 % esc(vals["building"])),
+           field(_("Room type (optional)"), '<input name="type" '
+                 'maxlength="40" value="%s">' % esc(vals["type"])),
+           field(_("From floor"), '<input type="number" name="floor_from" '
+                 'required value="%s">' % esc(vals["floor_from"])),
+           field(_("To floor"), '<input type="number" name="floor_to" '
+                 'required value="%s">' % esc(vals["floor_to"])),
+           field(_("Rooms per floor"), '<input type="number" '
+                 'name="per_floor" min="1" max="300" required value="%s">'
+                 % esc(vals["per_floor"])),
+           field(_("Numbering"), '<select name="numbering">%s</select>'
+                 % _numbering_options(numbering)),
+           field(_("Prefix (optional)"), '<input name="prefix" '
+                 'maxlength="8" value="%s">' % esc(vals["prefix"])),
+           field(_("First number on a floor"), '<input type="number" '
+                 'name="start" min="0" value="%s">'
+                 % esc(vals["start"] or "1")),
+           esc(_("Show the numbers")),
+           esc(_("Describe one building at a time. If floors differ, add "
+                 "them separately (for example floors 2–5 with 24 rooms, "
+                 "then floor 6 with 12)."))),
+        _("Room stock builder"))
+    single = card(
+        '<form method="post" action="%s/add">%s<div class="grid grid-2">%s%s'
+        '%s%s</div><button class="btn navy" type="submit">%s</button></form>'
+        % (base, hidden,
+           field(_("Room number"), '<input name="number" required '
+                 'maxlength="20">'),
+           field(_("Building"), '<input name="building" maxlength="40">'),
+           field(_("Floor"), '<input name="floor" maxlength="10">'),
+           field(_("Room type"), '<input name="type" maxlength="40">'),
+           esc(_("Add room"))), _("One room with its own number"))
+    rows = []
+    for r in rooms:
+        actions = [post_button(acc, base + "/toggle", dict(
+            {"id": r["id"], "flag": "0" if r["out_of_order"] else "1"},
+            **({"hotel": hid} if owner else {})),
+            _("Back in service") if r["out_of_order"] else _("Out of order"))]
+        if not r["used"]:
+            actions.append(post_button(acc, base + "/delete", dict(
+                {"id": r["id"]}, **({"hotel": hid} if owner else {})),
+                _("Delete")))
+        rows.append([esc(r["number"]), esc(r["building"] or "—"),
+                     esc(r["floor"] or "—"), esc(r["room_type"]),
+                     pill(_("Out of order"), "red") if r["out_of_order"]
+                     else "", " ".join(actions)])
+    listing = '<details class="mt"><summary>%s</summary>%s</details>' % (
+        esc(_("All rooms (%d)") % len(rooms)),
+        table([_("Room"), _("Building"), _("Floor"), _("Type"), "", ""],
+              rows))
+    title = _("Room stock") + (" — " + hotel["name"] if owner else "")
+    back = ('<p><a class="btn" href="/admin/hotels">%s</a></p>'
+            % esc(_("Back to hotels")) if owner else "")
+    return req.page(title, back + card(head + stab, _("Summary")) + preview
+                    + builder + single + card(listing, _("Rooms")))
+
+
+def act_room_build(req):
+    hid, base = _stock_ctx(req)
+    planned = services.plan_room_numbers(
+        req.f("building"), req.f("floor_from"), req.f("floor_to"),
+        req.f("per_floor"), req.f("numbering") or "floor2", req.f("prefix"),
+        req.f("start") or 1)
+    n = services.add_planned_rooms(req.conn, req.account, hid, planned,
+                                   req.f("type"))
+    req.audit("rooms_built", target=hid, detail="%d rooms" % n)
+    raise Redirect(_stock_back(base, hid), ("ok", _("%d rooms added.") % n))
 
 
 def act_room_add(req):
+    hid, base = _stock_ctx(req)
     services.add_room(req.conn, req.account, req.f("number"),
-                      req.f("building"), req.f("floor"), req.f("type"))
-    raise Redirect("/room-stock", ("ok", _("Saved.")))
-
-
-def act_room_range(req):
-    ids = services.add_room_range(req.conn, req.account, req.f("prefix"),
-                                  req.f("first"), req.f("last"),
-                                  req.f("building"), req.f("floor"))
-    raise Redirect("/room-stock", ("ok", _("%d rooms added.") % len(ids)))
+                      req.f("building"), req.f("floor"), req.f("type"),
+                      hotel_id=hid)
+    raise Redirect(_stock_back(base, hid), ("ok", _("Saved.")))
 
 
 def act_room_toggle(req):
+    hid, base = _stock_ctx(req)
     services.set_room_out_of_order(req.conn, req.account, req.f("id"),
-                                   req.f("flag") == "1")
-    raise Redirect("/room-stock")
+                                   req.f("flag") == "1", hotel_id=hid)
+    raise Redirect(_stock_back(base, hid))
+
+
+def act_room_delete(req):
+    hid, base = _stock_ctx(req)
+    services.delete_room(req.conn, req.account, req.f("id"), hotel_id=hid)
+    req.audit("room_deleted", target=req.f("id"))
+    raise Redirect(_stock_back(base, hid), ("ok", _("Room deleted.")))
+
+
+def act_rooms_planned(req):
+    hid, base = _stock_ctx(req)
+    services.set_planned_rooms(req.conn, req.account, hid, req.f("total"))
+    raise Redirect(_stock_back(base, hid), ("ok", _("Saved.")))
 
 
 # --------------------------------------------------------- platform: owner
@@ -961,7 +1116,19 @@ def page_admin_hotels(req):
                    field(_("Allowed e-mail domain"), '<input '
                          'name="email_domain" value="%s">'
                          % g("email_domain")), esc(_("Save"))))
+        n_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE hotel_id=?",
+                               (h["id"],)).fetchone()[0]
+        stock_line = (
+            '<div class="sub" style="display:flex;gap:10px;align-items:center;'
+            'flex-wrap:wrap">%s <a class="btn small navy" href="/admin/rooms?'
+            'hotel=%d">%s</a> <a class="btn small" href="/admin/hotels/delete'
+            '?hotel=%d">%s</a></div>'
+            % (esc(_("Rooms: %d set up") % n_rooms + (
+                " " + _("of %d planned") % h["planned_rooms"]
+                if h["planned_rooms"] else "")), h["id"],
+               esc(_("Room stock")), h["id"], esc(_("Delete hotel…"))))
         blocks.append(card(
+            stock_line +
             '<div class="sub">%s: %s</div><div class="mt"><div class="side-'
             'label">%s</div>%s</div><div class="mt"><div class="side-label">'
             '%s</div>%s<div class="help">%s</div></div>%s<div class="mt"><div '
@@ -1003,7 +1170,11 @@ def page_admin_hotels(req):
         'class="field"><label>%s</label>%s</div><button class="btn gold" '
         'type="submit">%s</button></form>'
         % (csrf_field(acc), field(_("Hotel name"), '<input name="name" '
-                                  'required>'),
+                                  'required>') + field(
+            _("Total rooms"), '<input type="number" name="planned" min="0" '
+            'max="20000" placeholder="120">',
+            _("Floors, buildings and numbering are set up next, in the "
+              "hotel's Room stock.")),
            field(_("Time zone"), '<select name="tz">%s</select>' % options(
                [(z, z) for z in TIMEZONES], "America/Edmonton")),
            esc(_("Roles")), "".join(
@@ -1017,9 +1188,73 @@ def page_admin_hotels(req):
 
 def act_hotel_create(req):
     hid = services.create_hotel(req.conn, req.account, req.f("name"),
-                                req.multi("roles"), req.f("tz"))
+                                req.multi("roles"), req.f("tz"),
+                                req.f("planned") or 0)
     req.audit("hotel_created", target=hid, detail=req.f("name"))
-    raise Redirect("/admin/hotels", ("ok", _("Hotel connected.")))
+    raise Redirect("/admin/rooms?hotel=%d" % hid, ("ok", _(
+        "Hotel connected. Now set up its rooms.")))
+
+
+def page_hotel_delete(req):
+    acc, conn = req.account, req.conn
+    try:
+        hid = int(req.query.get("hotel"))
+    except (TypeError, ValueError):
+        raise LookupError("hotel")
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (hid,)).fetchone()
+    if not hotel:
+        raise LookupError("hotel")
+    foot = services.hotel_footprint(conn, hid)
+    body = (
+        '<p>%s</p>%s<form method="post" action="/admin/hotels/delete" '
+        'class="mt">%s<input type="hidden" name="hotel" value="%d">%s'
+        '<button class="btn" style="background:#b42318;color:#fff" '
+        'type="submit">%s</button> <a class="btn" href="/admin/hotels">%s</a>'
+        '</form>'
+        % (esc(_("Everything recorded for this hotel will be erased: staff "
+                 "accounts, rooms, day boards, photos, tickets, reports and "
+                 "logs. A backup of the whole database is written first.")),
+           table([_("Data"), _("Records")],
+                 [[esc(t), str(n)] for t, n in sorted(foot.items())],
+                 _("No data yet.")),
+           csrf_field(acc), hid,
+           field(_("Type the hotel name to confirm: %s") % hotel["name"],
+                 '<input name="confirm" required autocomplete="off">'),
+           esc(_("Delete hotel for good")), esc(_("Cancel"))))
+    return req.page(_("Delete hotel"), card(body, hotel["name"]))
+
+
+def act_hotel_delete(req):
+    from . import backup as backup_mod
+    app = _app(req)
+    try:
+        hid = int(req.f("hotel"))
+    except (TypeError, ValueError):
+        raise LookupError("hotel")
+    hotel = req.conn.execute("SELECT name FROM hotels WHERE id=?",
+                             (hid,)).fetchone()
+    if not hotel:
+        raise LookupError("hotel")
+    if (req.f("confirm") or "").strip() != hotel["name"]:
+        raise Redirect("/admin/hotels/delete?hotel=%d" % hid, ("err", _(
+            "The name did not match. Nothing was deleted.")))
+    target = backup_mod.make_backup(app.db_path, app.backup_dir, keep=0)
+    files = services.delete_hotel(req.conn, req.account, hid,
+                                  req.f("confirm"))
+    # Photos and reports are moved aside, not destroyed, so the backup
+    # together with this folder can bring the hotel back if needed.
+    aside = os.path.join(app.storage_dir, "_deleted",
+                         "hotel-%d-%s" % (hid, os.path.basename(target)[13:-3]))
+    for name in files:
+        src = os.path.join(app.storage_dir, os.path.basename(name))
+        if os.path.isfile(src):
+            os.makedirs(aside, exist_ok=True)
+            os.replace(src, os.path.join(aside, os.path.basename(name)))
+    req.audit("hotel_deleted", target=hid, detail="%s; backup %s" % (
+        hotel["name"], os.path.basename(target)))
+    raise Redirect("/admin/hotels", ("ok", _(
+        "Hotel deleted. Backup: %s") % os.path.basename(target)))
 
 
 def act_hotel_role(req):
@@ -1406,8 +1641,18 @@ def register(app):
             act_webhook_toggle)
     app.add(G, "/room-stock", "HOTEL:roomstock.manage", page_room_stock)
     app.add(P, "/room-stock/add", "HOTEL:roomstock.manage", act_room_add)
-    app.add(P, "/room-stock/range", "HOTEL:roomstock.manage",
-            act_room_range)
+    app.add(P, "/room-stock/build", "HOTEL:roomstock.manage",
+            act_room_build)
+    app.add(P, "/room-stock/delete", "HOTEL:roomstock.manage",
+            act_room_delete)
+    app.add(G, "/admin/rooms", "hotels.manage", page_room_stock)
+    app.add(P, "/admin/rooms/build", "hotels.manage", act_room_build)
+    app.add(P, "/admin/rooms/add", "hotels.manage", act_room_add)
+    app.add(P, "/admin/rooms/toggle", "hotels.manage", act_room_toggle)
+    app.add(P, "/admin/rooms/delete", "hotels.manage", act_room_delete)
+    app.add(P, "/admin/rooms/planned", "hotels.manage", act_rooms_planned)
+    app.add(G, "/admin/hotels/delete", "hotels.manage", page_hotel_delete)
+    app.add(P, "/admin/hotels/delete", "hotels.manage", act_hotel_delete)
     app.add(P, "/room-stock/toggle", "HOTEL:roomstock.manage",
             act_room_toggle)
     app.add(G, "/admin/hotels", "hotels.manage", page_admin_hotels)

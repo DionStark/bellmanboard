@@ -76,16 +76,17 @@ def page_rooms(req):
         '<div class="l">%s</div><div class="d">%s</div></div>'
         % (cls, counts[k], esc(_(label)), esc(_(desc)))
         for k, label, desc, cls in TILE_ORDER)
-    buildings = sorted({r["building"] or "Main" for r in rows})
+    buildings = sorted({r["building"] or "" for r in rows})
     bseg = seg("/rooms", "b", [("all", _("All buildings"))] + [
-        (b, "%s · %d" % (b, sum(1 for r in rows
-                               if (r["building"] or "Main") == b)))
-        for b in buildings], b_filter, {"date": day, "s": s_filter})
+        (b, "%s · %d" % (b or _("No building"),
+                         sum(1 for r in rows if (r["building"] or "") == b)))
+        for b in buildings], b_filter, {"date": day, "s": s_filter}) \
+        if len(buildings) > 1 else ""
     sseg = seg("/rooms", "s", [("all", _("All statuses"))] + [
         (k, _(label)) for k, label, _d, _c in TILE_ORDER], s_filter,
         {"date": day, "b": b_filter})
     shown = [r for r in rows
-             if (b_filter == "all" or (r["building"] or "Main") == b_filter)
+             if (b_filter == "all" or (r["building"] or "") == b_filter)
              and (s_filter == "all" or display_state(r)[0] == s_filter)]
     sees_time = roles_mod.sees_timers(acc)
     grid = []
@@ -264,7 +265,7 @@ def page_floorplan(req):
     rooms = services.list_rooms(conn, acc)
     floors = {}
     for room in rooms:
-        floors.setdefault((room["building"] or "Main", room["floor"] or "1"),
+        floors.setdefault((room["building"] or "", room["floor"] or ""),
                           []).append(room)
     out = []
     for (b, f), group in sorted(floors.items()):
@@ -284,7 +285,8 @@ def page_floorplan(req):
                          % (state, esc(room["number"]), esc(label),
                             esc(room["room_type"])))
         out.append(card('<div class="fp-grid">%s</div>' % "".join(cells),
-                        "%s — %s %s" % (b, _("Floor"), f)))
+                        ("%s — " % b if b else "") + (
+                            "%s %s" % (_("Floor"), f) if f else _("Rooms"))))
     return req.page(_("Floor plan"), _date_form("/floorplan", day)
                     + ("".join(out) or card(_("Add rooms in Room stock."))))
 

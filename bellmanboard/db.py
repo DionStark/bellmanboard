@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS hotels (
     spot_window_start TEXT NOT NULL DEFAULT '09:00',
     spot_window_end TEXT NOT NULL DEFAULT '17:00',
     manual_day_upload INTEGER NOT NULL DEFAULT 1,
+    planned_rooms INTEGER NOT NULL DEFAULT 0,
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0
@@ -630,8 +631,14 @@ CREATE TABLE IF NOT EXISTS sso_states (
 # Numbered migrations for databases installed by an older build.  Each
 # entry is (version, [sql, ...]).  Column additions are guarded by the
 # helper below (SQLite has no ADD COLUMN IF NOT EXISTS).
-SCHEMA_VERSION = 2
-MIGRATIONS = []
+def _m3_planned_rooms(conn):
+    if "planned_rooms" not in _columns(conn, "hotels"):
+        conn.execute("ALTER TABLE hotels ADD COLUMN planned_rooms INTEGER "
+                     "NOT NULL DEFAULT 0")
+
+
+SCHEMA_VERSION = 3
+MIGRATIONS = [(3, [_m3_planned_rooms])]
 
 
 def _columns(conn, table):
@@ -660,7 +667,10 @@ def _migrate(conn):
         if version <= current:
             continue
         for sql in statements:
-            conn.execute(sql)
+            if callable(sql):
+                sql(conn)
+            else:
+                conn.execute(sql)
         current = version
     conn.execute(
         "INSERT INTO schema_meta(key, value) VALUES ('version', ?) "

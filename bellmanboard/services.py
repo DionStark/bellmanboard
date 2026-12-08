@@ -131,7 +131,8 @@ def _room_number(conn, room_id):
 
 # ---------------------------------------------------------------- hotels
 
-def create_hotel(conn, account, name, enabled_roles, timezone_name=None):
+def create_hotel(conn, account, name, enabled_roles, timezone_name=None,
+                 planned_rooms=0):
     require_cap(account, "hotels.manage")
     name = _text(name, 120, "hotel name")
     tz_name = timezone_name or clock.DEFAULT_TZ
@@ -143,9 +144,12 @@ def create_hotel(conn, account, name, enabled_roles, timezone_name=None):
             raise ValueError("not a hotel role: %s" % role)
     if "GM" not in roles:
         roles.append("GM")
+    planned = int(planned_rooms or 0)
+    if not 0 <= planned <= 20000:
+        raise ValueError("bad number of rooms")
     cur = conn.execute(
-        "INSERT INTO hotels(name, created_at, timezone) VALUES (?,?,?)",
-        (name, _iso(), tz_name))
+        "INSERT INTO hotels(name, created_at, timezone, planned_rooms) "
+        "VALUES (?,?,?,?)", (name, _iso(), tz_name, planned))
     hotel_id = cur.lastrowid
     for role in roles:
         conn.execute(
@@ -369,34 +373,145 @@ def list_vacations(conn, hotel_id):
 
 # ------------------------------------------------------------ room stock
 
-def add_room(conn, account, number, building="", floor="", room_type=""):
+def _room_hotel(account, hotel_id):
+    """Room stock is set up by the platform Owner at onboarding (any
+    hotel) and kept by the hotel's GM contour (own hotel only)."""
+    if hotel_id is not None and roles_mod.has_cap(account, "hotels.manage"):
+        return int(hotel_id)
     require_cap(account, "roomstock.manage")
     require_hotel_account(account)
+    if hotel_id is not None and int(hotel_id) != account["hotel_id"]:
+        raise PermissionError("another hotel")
+    return account["hotel_id"]
+
+
+def _insert_room(conn, hotel_id, number, building, floor, room_type):
     number = _text(number, 20, "room number")
     try:
         cur = conn.execute(
             "INSERT INTO rooms(hotel_id, number, building, floor, "
             "room_type) VALUES (?,?,?,?,?)",
-            (account["hotel_id"], number, (building or "")[:40],
-             (floor or "")[:10], (room_type or "")[:40]))
+            (hotel_id, number, (building or "").strip()[:40],
+             str(floor or "").strip()[:10], (room_type or "")[:40]))
     except Exception:
         raise ValueError("room %s already exists" % number)
-    conn.commit()
     return cur.lastrowid
 
 
+def add_room(conn, account, number, building="", floor="", room_type="",
+             hotel_id=None):
+    hid = _room_hotel(account, hotel_id)
+    rid = _insert_room(conn, hid, number, building, floor, room_type)
+    conn.commit()
+    return rid
+
+
 def add_room_range(conn, account, prefix, first, last, building="",
-                   floor="", room_type=""):
+                   floor="", room_type="", hotel_id=None):
     first, last = int(first), int(last)
     if last < first or last - first > 500:
         raise ValueError("bad range")
-    return [add_room(conn, account, "%s%d" % (prefix or "", n), building,
-                     floor, room_type) for n in range(first, last + 1)]
+    hid = _room_hotel(account, hotel_id)
+    ids = []
+    for n in range(first, last + 1):
+        ids.append(_insert_room(conn, hid, "%s%d" % (prefix or "", n),
+                                building, floor, room_type))
+    conn.commit()
+    return ids
 
 
-def set_room_out_of_order(conn, account, room_id, flag):
-    require_cap(account, "roomstock.manage")
-    room = _row(conn, "rooms", room_id, account["hotel_id"])
+NUMBERING = {
+    "floor2": "Floor + two digits (101, 102 … 201)",
+    "floor3": "Floor + three digits (1001, 1002 …)",
+    "sequential": "Running numbers across floors (1, 2, 3 …)",
+}
+
+
+def plan_room_numbers(building, floor_from, floor_to, per_floor,
+                      numbering="floor2", prefix="", start=1):
+    """Room numbers for one building: floors floor_from..floor_to with
+    per_floor rooms each, numbered by the chosen scheme.  Every hotel
+    is different, so nothing about a particular hotel is built in."""
+    floor_from, floor_to = int(floor_from), int(floor_to)
+    per_floor, start = int(per_floor), int(start or 1)
+    if floor_to < floor_from or not 1 <= per_floor <= 300 or \
+            floor_to - floor_from > 120 or start < 0:
+        raise ValueError("check the floors and rooms per floor")
+    if (floor_to - floor_from + 1) * per_floor > 3000:
+        raise ValueError("at most 3000 rooms at a time")
+    if numbering not in NUMBERING:
+        raise ValueError("unknown numbering")
+    if numbering == "floor2" and start + per_floor - 1 > 99:
+        raise ValueError("two digits allow at most 99 rooms per floor")
+    out, running = [], start
+    for floor in range(floor_from, floor_to + 1):
+        for n in range(start, start + per_floor):
+            if numbering == "floor2":
+                number = "%d%02d" % (floor, n)
+            elif numbering == "floor3":
+                number = "%d%03d" % (floor, n)
+            else:
+                number = str(running)
+                running += 1
+            out.append(("%s%s" % (prefix or "", number),
+                        (building or "").strip(), str(floor)))
+    return out
+
+
+def add_planned_rooms(conn, account, hotel_id, planned, room_type=""):
+    hid = _room_hotel(account, hotel_id)
+    existing = {r["number"] for r in conn.execute(
+        "SELECT number FROM rooms WHERE hotel_id=?", (hid,))}
+    clash = [n for n, _b, _f in planned if n in existing]
+    if clash:
+        raise ValueError("these numbers already exist: %s"
+                         % ", ".join(clash[:15]))
+    for number, building, floor in planned:
+        _insert_room(conn, hid, number, building, floor, room_type)
+    conn.commit()
+    return len(planned)
+
+
+def delete_room(conn, account, room_id, hotel_id=None):
+    """Remove a room set up by mistake -- only while it was never used
+    on a board, in a ticket or elsewhere."""
+    hid = _room_hotel(account, hotel_id)
+    room = _row(conn, "rooms", room_id, hid)
+    try:
+        conn.execute("DELETE FROM rooms WHERE id=?", (room["id"],))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise ValueError("room %s is already in use and cannot be "
+                         "deleted; take it out of order instead"
+                         % room["number"])
+
+
+def room_stock_summary(conn, hotel_id):
+    return conn.execute(
+        "SELECT building, floor, COUNT(*) AS n, MIN(number) AS first, "
+        "MAX(number) AS last, SUM(out_of_order) AS ooo FROM rooms WHERE "
+        "hotel_id=? GROUP BY building, floor ORDER BY building, "
+        "CAST(floor AS INTEGER), floor", (hotel_id,)).fetchall()
+
+
+def set_planned_rooms(conn, account, hotel_id, total):
+    require_cap(account, "hotels.manage")
+    total = int(total or 0)
+    if not 0 <= total <= 20000:
+        raise ValueError("bad total")
+    conn.execute("UPDATE hotels SET planned_rooms=? WHERE id=?",
+                 (total, int(hotel_id)))
+    conn.commit()
+
+
+def set_room_out_of_order(conn, account, room_id, flag, hotel_id=None):
+    if hotel_id is None:
+        require_cap(account, "roomstock.manage")
+        hotel_id = account["hotel_id"]
+    else:
+        hotel_id = _room_hotel(account, hotel_id)
+    room = _row(conn, "rooms", room_id, hotel_id)
     conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
                  (1 if flag else 0, room["id"]))
     conn.commit()
@@ -408,6 +523,15 @@ def set_room_position(conn, account, room_id, x, y):
     conn.execute("UPDATE rooms SET grid_x=?, grid_y=? WHERE id=?",
                  (int(x), int(y), room["id"]))
     conn.commit()
+
+
+def hotel_rooms(conn, account, hotel_id):
+    hid = _room_hotel(account, hotel_id)
+    return conn.execute(
+        "SELECT r.*, (SELECT COUNT(*) FROM day_rooms d WHERE d.room_id=r.id)"
+        " AS used FROM rooms r WHERE hotel_id=? ORDER BY building, "
+        "CAST(floor AS INTEGER), floor, LENGTH(number), number",
+        (hid,)).fetchall()
 
 
 def list_rooms(conn, account):
@@ -1479,3 +1603,78 @@ def day_alerts(conn, account, day):
 
 def json_dumps(value):
     return json.dumps(value, ensure_ascii=False)
+
+
+# ------------------------------------------------- remove a hotel entirely
+
+# Tables that hang off accounts or other rows without their own hotel_id.
+_HOTEL_CHILDREN = (
+    ("sessions", "account_id IN (SELECT id FROM accounts WHERE hotel_id=?)"),
+    ("account_security",
+     "account_id IN (SELECT id FROM accounts WHERE hotel_id=?)"),
+    ("login_challenges",
+     "account_id IN (SELECT id FROM accounts WHERE hotel_id=?)"),
+    ("password_resets",
+     "account_id IN (SELECT id FROM accounts WHERE hotel_id=?)"),
+    ("announcement_acks", "announcement_id IN (SELECT id FROM "
+     "announcements WHERE hotel_id=?) OR account_id IN (SELECT id FROM "
+     "accounts WHERE hotel_id=?)"),
+    ("report_template_roles", "template_id IN (SELECT id FROM "
+     "report_templates WHERE hotel_id=?)"),
+)
+
+
+def hotel_footprint(conn, hotel_id):
+    """Row counts per table for one hotel -- shown before deletion."""
+    out = {}
+    for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE "
+                             "type='table' ORDER BY name"):
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(%s)" % t)}
+        if "hotel_id" in cols:
+            n = conn.execute("SELECT COUNT(*) FROM %s WHERE hotel_id=?" % t,
+                             (hotel_id,)).fetchone()[0]
+            if n:
+                out[t] = n
+    return out
+
+
+def delete_hotel(conn, account, hotel_id, confirm_name):
+    """Erase a hotel and everything recorded for it (accounts, rooms,
+    boards, photos, reports, logs).  Owner only; the exact hotel name
+    must be typed.  Returns the stored file names (photos, reports) so
+    the caller can move them out of storage."""
+    require_cap(account, "hotels.manage")
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (int(hotel_id),)).fetchone()
+    if not hotel:
+        raise LookupError("hotel")
+    if (confirm_name or "").strip() != hotel["name"]:
+        raise ValueError("type the hotel name exactly to confirm")
+    hid = hotel["id"]
+    files = [r[0] for r in conn.execute(
+        "SELECT stored_name FROM clean_photos WHERE hotel_id=? UNION ALL "
+        "SELECT stored_name FROM report_runs WHERE hotel_id=? AND "
+        "stored_name<>''", (hid, hid))]
+    tables = [t for (t,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")
+        if "hotel_id" in {r[1] for r in conn.execute(
+            "PRAGMA table_info(%s)" % t)}]
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("PRAGMA defer_foreign_keys = ON")
+        for table, where in _HOTEL_CHILDREN:
+            conn.execute("DELETE FROM %s WHERE %s" % (table, where),
+                         (hid,) * where.count("?"))
+        conn.execute("UPDATE accounts SET created_by=NULL WHERE created_by "
+                     "IN (SELECT id FROM accounts WHERE hotel_id=?) AND "
+                     "(hotel_id IS NULL OR hotel_id<>?)", (hid, hid))
+        for t in tables:
+            conn.execute("DELETE FROM %s WHERE hotel_id=?" % t, (hid,))
+        conn.execute("DELETE FROM hotels WHERE id=?", (hid,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return files
