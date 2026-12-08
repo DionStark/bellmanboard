@@ -1,55 +1,165 @@
-"""Shared fixture: an empty install -> owner -> hotel with every role
-enabled -> GM -> two Maintenance workers, a housekeeper, a checker and
-one account per remaining role.  No demo data ships with the product;
-tests build their own fixture exactly like an auditor would."""
+"""Shared fixtures.  An empty install -> Owner -> hotel A (every role) and
+hotel B (to prove isolation) -> people for every role.  Tests build
+their own data exactly like an auditor would; no demo data ships."""
+import http.client
 import os
+import re
 import sys
 import tempfile
+import threading
+import urllib.parse
 
+os.environ.setdefault("BB_PBKDF2_ROUNDS", "1000")   # fast hashing in tests
+os.environ.setdefault("BB_COOKIE_SECURE", "0")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from bellmanboard import auth, db, roles, services  # noqa: E402
+from bellmanboard import auth, clock, db, roles, services  # noqa: E402
 
-PASSWORD = "test-pass-1"
+PASSWORD = "Test-Pass-2026x"
+SECRET = "s" * 40
 
 
-def make_fixture():
-    tmp = tempfile.mkdtemp(prefix="bb2-test-")
-    conn = db.connect(os.path.join(tmp, "test.db"))
-    owner_id = auth.create_account(
-        conn, email="owner@test.example", full_name="Olga Owner",
-        role="OWNER", password=PASSWORD)
-    owner = conn.execute("SELECT * FROM accounts WHERE id=?",
-                         (owner_id,)).fetchone()
-    hotel_id = services.create_hotel(
-        conn, owner, "Test Hotel", roles.hotel_roles())
-    ids = {"owner": owner_id, "hotel": hotel_id}
+def acct(conn, account_id):
+    row = dict(conn.execute("SELECT * FROM accounts WHERE id=?",
+                            (account_id,)).fetchone())
+    row["_caps"] = services.effective_caps(conn, row)
+    return row
 
-    def mk(key, email, name, role, color="#2f5aa8"):
-        aid = auth.create_account(
-            conn, email=email, full_name=name, role=role,
-            password=PASSWORD, hotel_id=hotel_id, created_by=owner_id,
-            color=color)
-        ids[key] = aid
-        return aid
 
-    mk("gm", "gm@test.example", "Grace Manager", "GM", "#177a45")
-    mk("ivanov", "ivanov@test.example", "Ivan Ivanov", "MAINTENANCE",
-       "#a8322a")
-    mk("petrov", "petrov@test.example", "Petr Petrov", "MAINTENANCE",
-       "#64449b")
-    mk("housekeeper", "hk@test.example", "Hanna Housekeeper",
-       "HOUSEKEEPER")
-    mk("checker", "checker@test.example", "Chris Checker", "CHECKER")
-    mk("fom", "fom@test.example", "Fiona Front", "FOM")
-    mk("ehk", "ehk@test.example", "Elena Executive", "EHK")
-    mk("hks", "hks@test.example", "Hugo Supervisor", "HKS")
-    mk("rdm", "rdm@test.example", "Roman Rooms", "RDM")
-    mk("gsm", "gsm@test.example", "Gina Guest", "GSM")
-    mk("gss", "gss@test.example", "Greta Guest", "GSS")
+def make_fixture(path=None):
+    tmp = tempfile.mkdtemp(prefix="bb-test-")
+    db_path = path or os.path.join(tmp, "test.db")
+    conn = db.connect(db_path)
+    owner_id = auth.create_account(conn, email="owner@test.example",
+                                   full_name="Olga Owner", role="OWNER",
+                                   password=PASSWORD)
+    owner = acct(conn, owner_id)
+    ids = {"owner": owner_id, "_tmp": tmp, "_db": db_path}
+    ha = services.create_hotel(conn, owner, "Hotel A", roles.hotel_roles(),
+                               "America/Edmonton")
+    hb = services.create_hotel(conn, owner, "Hotel B", roles.hotel_roles(),
+                               "America/Edmonton")
+    ids["hotel"], ids["hotel_b"] = ha, hb
+
+    def mk(key, role, hotel=ha, email=None, phone=""):
+        ids[key] = auth.create_account(
+            conn, email=email if email is not None else
+            "%s@test.example" % key, full_name=key.title(), role=role,
+            password=PASSWORD, hotel_id=hotel, created_by=owner_id,
+            phone=phone)
+
+    for key, role in [("gm", "GM"), ("agm", "AGM"), ("om", "OM"),
+                      ("rdm", "RDM"), ("fom", "FOM"), ("ehk", "EHK"),
+                      ("hks", "HKS"), ("fos", "FOS"), ("gsm", "GSM"),
+                      ("gss", "GSS"), ("checker", "CHECKER"),
+                      ("ivanov", "MAINTENANCE"), ("petrov", "MAINTENANCE")]:
+        mk(key, role)
+    mk("maria", "HOUSEKEEPER", email="", phone="+14035550101")
+    mk("anna", "HOUSEKEEPER", email="", phone="+14035550102")
+    mk("gm_b", "GM", hotel=hb)
+    mk("fom_b", "FOM", hotel=hb)
+    ids["operator"] = auth.create_account(
+        conn, email="operator@test.example", full_name="Oscar Operator",
+        role="OPERATOR", password=PASSWORD)
+    gm = acct(conn, ids["gm"])
+    services.add_room_range(conn, gm, "", 101, 106, "Main", "1")
+    gm_b = acct(conn, ids["gm_b"])
+    services.add_room_range(conn, gm_b, "B", 1, 3, "Main", "1")
     return conn, ids
 
 
-def account(conn, ids, key):
-    return conn.execute("SELECT * FROM accounts WHERE id=?",
-                        (ids[key],)).fetchone()
+def day(conn, ids):
+    return clock.hotel_today(conn, ids["hotel"])
+
+
+def load_board(conn, ids, text="101 checkout\n102 checkout\n103 stayover\n"
+               "104 arrival\n105 checkout\n106 stayover"):
+    gm = acct(conn, ids["gm"])
+    services.load_day(conn, gm, day(conn, ids),
+                      services.parse_manual_day(text))
+    return {r["number"]: r for r in services.day_board(conn, gm,
+                                                       day(conn, ids))}
+
+
+class Client:
+    """Minimal browser: keeps the session cookie, reads CSRF tokens."""
+
+    def __init__(self, port):
+        self.port = port
+        self.cookies = {}
+        self.csrf = None
+
+    def request(self, method, path, fields=None, headers=None, body=None,
+                content_type=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port,
+                                          timeout=20)
+        hdrs = dict(headers or {})
+        if self.cookies:
+            hdrs["Cookie"] = "; ".join("%s=%s" % kv
+                                       for kv in self.cookies.items())
+        if fields is not None:
+            body = urllib.parse.urlencode(fields, doseq=True)
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        elif content_type:
+            hdrs["Content-Type"] = content_type
+        conn.request(method, path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read()
+        for header, value in resp.getheaders():
+            if header.lower() == "set-cookie":
+                name, _, rest = value.partition("=")
+                val = rest.split(";")[0]
+                if "Max-Age=0" in value:
+                    self.cookies.pop(name, None)
+                else:
+                    self.cookies[name] = val
+        conn.close()
+        text = data.decode("utf-8", "replace")
+        m = re.search(r'name="csrf" value="([0-9a-f]+)"', text)
+        if m:
+            self.csrf = m.group(1)
+        return resp.status, text, dict(resp.getheaders()), data
+
+    def login(self, email, password=PASSWORD):
+        status, body, headers, _ = self.request(
+            "POST", "/login", {"email": email, "password": password})
+        if status == 303 and headers.get("Location") == "/":
+            self.request("GET", "/profile")
+        return status, headers.get("Location")
+
+    def post(self, path, fields=None, with_csrf=True):
+        fields = dict(fields or {})
+        if with_csrf:
+            fields.setdefault("csrf", self.csrf or "")
+        return self.request("POST", path, fields)
+
+    def upload(self, path, fields, files):
+        boundary = "----bbtest"
+        parts = []
+        all_fields = dict(fields)
+        all_fields.setdefault("csrf", self.csrf or "")
+        for k, v in all_fields.items():
+            parts.append(("--%s\r\nContent-Disposition: form-data; "
+                          "name=\"%s\"\r\n\r\n%s\r\n" % (boundary, k, v))
+                         .encode())
+        for k, (fname, data) in files.items():
+            parts.append(("--%s\r\nContent-Disposition: form-data; "
+                          "name=\"%s\"; filename=\"%s\"\r\nContent-Type: "
+                          "application/octet-stream\r\n\r\n"
+                          % (boundary, k, fname)).encode() + data + b"\r\n")
+        parts.append(("--%s--\r\n" % boundary).encode())
+        return self.request("POST", path, body=b"".join(parts),
+                            content_type="multipart/form-data; boundary=%s"
+                            % boundary)
+
+
+def start_server(db_path, storage=None):
+    from bellmanboard import web
+    storage = storage or os.path.join(os.path.dirname(db_path), "uploads")
+    server = web.build_server(db_path, storage, SECRET)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, server.server_address[1]
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 200

@@ -230,12 +230,13 @@ def map_records(records, profile):
             problems.append("room %s: unknown state '%s'" % (room, state))
             continue
         extra = {}
-        occ = _get(rec, profile.get("occupied_field"))
-        if occ and _match(occ, profile.get("occupied_values", [])):
-            extra["occupied"] = True
-        dnd = _get(rec, profile.get("dnd_field"))
-        if dnd and _match(dnd, profile.get("dnd_values", [])):
-            extra["dnd"] = True
+        if profile.get("occupied_field"):
+            extra["occupied"] = _match(
+                _get(rec, profile["occupied_field"]),
+                profile.get("occupied_values", []))
+        if profile.get("dnd_field"):
+            extra["dnd"] = _match(_get(rec, profile["dnd_field"]),
+                                  profile.get("dnd_values", []))
         entries.append((room, kind, extra))
     return entries, problems
 

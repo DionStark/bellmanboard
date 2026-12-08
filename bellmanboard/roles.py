@@ -110,6 +110,9 @@ _EHK = {
     "lostfound.view", "reports.view",
     "minibar.view", "minibar.manage", "rounds.view", "rounds.perform",
     "incidents.view", "incidents.manage",
+    # Guest requests are open to every manager role (owner, 19.11).
+    "guest_requests.view", "guest_requests.create",
+    "guest_requests.manage",
 }
 
 ROLE_CAPS = {

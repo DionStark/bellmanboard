@@ -84,7 +84,8 @@ def _row(conn, table, row_id, hotel_id):
         raise LookupError("not found")
     row = conn.execute(
         "SELECT * FROM %s WHERE id=?" % table, (row_id,)).fetchone()
-    if row is None or int(row["hotel_id"]) != int(hotel_id):
+    if row is None or row["hotel_id"] is None or \
+            int(row["hotel_id"]) != int(hotel_id):
         raise LookupError("not found")
     return row
 
@@ -458,21 +459,24 @@ def _load_day(conn, hotel_id, actor, day, entries, source, replace):
                  1 if extra.get("urgent") else 0,
                  (extra.get("note") or "")[:200]))
             updated += 1
-        elif existing["status"] == "pending" or replace:
-            # Work already started is never overwritten by a re-import.
-            if existing["status"] in ("pending", "done") and \
-                    existing["started_at"] is None:
-                conn.execute(
-                    "UPDATE day_rooms SET kind=?, status=?, source=?, "
-                    "occupied=? WHERE id=?",
-                    (kind, status, source,
-                     1 if extra.get("occupied") else existing["occupied"],
-                     existing["id"]))
-                updated += 1
         else:
-            conn.execute("UPDATE day_rooms SET occupied=? WHERE id=?",
-                         (1 if extra.get("occupied") else
-                          existing["occupied"], existing["id"]))
+            # Work already started is never overwritten by a re-import;
+            # only the guest-facing flags follow the new data.
+            if existing["started_at"] is None and \
+                    existing["status"] in ("pending", "done") and \
+                    (existing["status"] == "pending" or replace):
+                conn.execute(
+                    "UPDATE day_rooms SET kind=?, status=?, source=? "
+                    "WHERE id=?", (kind, status, source, existing["id"]))
+                updated += 1
+            for flag in ("occupied", "dnd", "urgent"):
+                if flag in extra:
+                    conn.execute(
+                        "UPDATE day_rooms SET %s=? WHERE id=?" % flag,
+                        (1 if extra[flag] else 0, existing["id"]))
+            if extra.get("note"):
+                conn.execute("UPDATE day_rooms SET note=? WHERE id=?",
+                             (extra["note"][:200], existing["id"]))
     if actor is not None:
         _log(conn, actor, day, "day_loaded",
              details="%s: %d rooms" % (source, updated))
