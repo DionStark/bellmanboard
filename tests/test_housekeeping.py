@@ -125,6 +125,23 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual(mode, "next")
         self.assertNotEqual(nxt["id"], room["id"])
 
+    def test_failed_inspection_comes_back_to_her_with_fresh_photos(self):
+        hk.start_shift(self.conn, self.maria, "rooms")
+        hk.start_shift(self.conn, self.anna, "rooms")
+        room, _m = hk.current(self.conn, self.maria)
+        hk.start_room(self.conn, self.maria, room["id"])
+        self._finish(self.maria, room)
+        services.check_room(self.conn, acct(self.conn, self.ids["checker"]),
+                            room["id"], passed=False, note="Dust")
+        cur, mode = hk.current(self.conn, self.maria)
+        self.assertEqual(cur["id"], room["id"])
+        hk.start_room(self.conn, self.maria, room["id"])
+        if hk.photos_needed(room["kind"]) != (0, 0):
+            self.assertEqual(hk.photo_counts(self.conn, room["id"]),
+                             {"before": 0, "after": 0})
+            with self.assertRaises(ValueError):
+                hk.stop_room(self.conn, self.maria, room["id"])
+
     def test_without_checker_the_room_is_ready_at_once(self):
         services.set_hotel_role_enabled(self.conn, acct(
             self.conn, self.ids["owner"]), self.hid, "CHECKER", False)

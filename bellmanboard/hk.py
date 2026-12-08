@@ -512,10 +512,14 @@ def mark_guests_in(conn, account, day_room_id):
 
 
 def photo_counts(conn, day_room_id):
+    """Photos of the current attempt only: a room sent back by the
+    checker needs a fresh set."""
     out = {"before": 0, "after": 0}
     for r in conn.execute(
             "SELECT phase, COUNT(*) AS n FROM clean_photos WHERE "
-            "day_room_id=? GROUP BY phase", (day_room_id,)):
+            "day_room_id=? AND attempt=(SELECT returned_count FROM "
+            "day_rooms WHERE id=?) GROUP BY phase",
+            (day_room_id, day_room_id)):
         out[r["phase"]] = r["n"]
     return out
 

@@ -790,11 +790,16 @@ def check_room(conn, account, day_room_id, passed=True, note=""):
     else:
         conn.execute(
             "UPDATE day_rooms SET status='pending', started_at=NULL, "
-            "finished_at=NULL, returned_count=returned_count+1 "
+            "finished_at=NULL, returned_count=returned_count+1, "
+            # back to the same housekeeper, first in her queue
+            "priority=1, pinned=CASE WHEN assignee_id IS NULL THEN 0 "
+            "ELSE 1 END, offered=0 "
             "WHERE id=? AND status='awaiting_check'", (dr["id"],))
         _log(conn, account, dr["date"], "room_returned", dr["room_id"],
              details=note)
     conn.commit()
+    if not passed:
+        _replan(conn, account["hotel_id"])
 
 
 # ---------------------------------------------------------------- photos
@@ -823,10 +828,10 @@ def add_clean_photo(conn, account, day_room_id, phase, stored_name,
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
     cur = conn.execute(
         "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
-        "stored_name, content_type, uploaded_by, uploaded_at) "
-        "VALUES (?,?,?,?,?,?,?)",
+        "stored_name, content_type, uploaded_by, uploaded_at, attempt) "
+        "VALUES (?,?,?,?,?,?,?,?)",
         (account["hotel_id"], dr["id"], phase, stored_name, content_type,
-         account["id"], _iso()))
+         account["id"], _iso(), dr["returned_count"]))
     conn.commit()
     return cur.lastrowid
 

@@ -230,7 +230,9 @@ CREATE TABLE IF NOT EXISTS clean_photos (
     stored_name TEXT NOT NULL,
     content_type TEXT NOT NULL DEFAULT 'image/jpeg',
     uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
-    uploaded_at TEXT NOT NULL
+    uploaded_at TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0    -- 0, then 1 after a failed check
+
 );
 
 CREATE TABLE IF NOT EXISTS tickets (
@@ -735,9 +737,16 @@ def _m5_hold_until(conn):
         conn.execute("ALTER TABLE day_rooms ADD COLUMN hold_until TEXT")
 
 
-SCHEMA_VERSION = 5
+
+def _m6_photo_attempt(conn):
+    if "attempt" not in _columns(conn, "clean_photos"):
+        conn.execute("ALTER TABLE clean_photos ADD COLUMN attempt INTEGER "
+                     "NOT NULL DEFAULT 0")
+
+
+SCHEMA_VERSION = 6
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
-              (5, [_m5_hold_until])]
+              (5, [_m5_hold_until]), (6, [_m6_photo_attempt])]
 
 
 def _columns(conn, table):
