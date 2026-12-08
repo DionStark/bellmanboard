@@ -189,9 +189,10 @@ def _kind_line(room):
     return _(KIND.get(room["kind"], room["kind"])) + floor
 
 
-def _work_buttons(acc, primary, room_id=None, dnd=False):
-    """The big main button, then the small ones: [Do Not Disturb],
-    Maintenance, More Actions."""
+def _work_buttons(acc, primary, room_id=None, door_kind=None):
+    """The big main button, then the door button that fits the room
+    (stayover: Do Not Disturb; check-out: Guests still in), then
+    Maintenance and More Actions."""
     problem = "/hk/problem" + ("?room=%d" % room_id if room_id else "")
     small = [
         '<a class="btn" href="%s">%s%s</a>' % (problem, ic("wrench", 20),
@@ -199,12 +200,12 @@ def _work_buttons(acc, primary, room_id=None, dnd=False):
         '<a class="btn" href="/hk/more">%s%s</a>' % (ic("dots", 20),
                                                     esc(_("More Actions")))]
     door = ""
-    if dnd:
-        door = '<div class="two door">%s%s</div>' % (
-            _post(acc, "/hk/room/dnd", _("Do Not Disturb"), "btn",
-                  {"id": room_id}, "dnd"),
-            _post(acc, "/hk/room/guests-in", _("Guests still in"), "btn",
-                  {"id": room_id}, "door"))
+    if door_kind == "dnd":
+        door = _post(acc, "/hk/room/dnd", _("Do Not Disturb"), "btn",
+                     {"id": room_id}, "dnd")
+    elif door_kind == "guests":
+        door = _post(acc, "/hk/room/guests-in", _("Guests still in"), "btn",
+                     {"id": room_id}, "door")
     return primary + door + '<div class="two">%s</div>' % "".join(small)
 
 
@@ -455,7 +456,8 @@ def _rooms(req, shift):
                     {"id": room["id"]}, "play")
     return _page(req, body, _("Rooms"), top,
                  _work_buttons(acc, primary, room["id"],
-                               dnd=mode in ("next", "urgent")))
+                               door_kind=hk.door_button(room)
+                               if mode in ("next", "urgent") else None))
 
 
 def act_room_start(req):

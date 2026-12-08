@@ -470,6 +470,20 @@ def start_room(conn, account, day_room_id):
     services.start_clean(conn, act, dr["id"])
 
 
+STAYOVER_KINDS = ("stayover", "stayover_full")
+
+
+def door_button(room):
+    """Owner, 08.12: Do Not Disturb belongs to stayovers (guests stay and
+    hang the sign); Guests still in belongs to check-outs (guests have
+    not left yet).  Arrivals are empty rooms: neither."""
+    if room["kind"] in STAYOVER_KINDS:
+        return "dnd"
+    if room["kind"] == "checkout":
+        return "guests"
+    return None
+
+
 def mark_dnd(conn, account, day_room_id):
     """Do Not Disturb on the door of her next room: the room leaves her
     queue (back to the pool, flagged DND for the managers) and the next
@@ -480,6 +494,8 @@ def mark_dnd(conn, account, day_room_id):
     if room is None or room["id"] != int(day_room_id) or \
             mode not in ("next", "urgent"):
         raise ValueError(_("this is not your next room"))
+    if door_button(room) != "dnd":
+        raise ValueError(_("Do Not Disturb is for stayover rooms"))
     conn.execute("UPDATE day_rooms SET dnd=1, offered=0, pinned=0, "
                  "assignee_id=NULL WHERE id=? AND status='pending'",
                  (room["id"],))
@@ -500,6 +516,8 @@ def mark_guests_in(conn, account, day_room_id):
     if room is None or room["id"] != int(day_room_id) or \
             mode not in ("next", "urgent"):
         raise ValueError(_("this is not your next room"))
+    if door_button(room) != "guests":
+        raise ValueError(_("Guests still in is for check-out rooms"))
     until = clock.iso(clock.now_utc() + timedelta(minutes=GUESTS_IN_RETRY))
     conn.execute("UPDATE day_rooms SET parked=1, hold_until=?, offered=0, "
                  "pinned=0, assignee_id=NULL WHERE id=? AND "
@@ -1011,11 +1029,12 @@ def manager_alerts(conn, hotel_id):
         dnd = [r["number"] for r in conn.execute(
             "SELECT r.number FROM day_rooms dr JOIN rooms r ON "
             "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
-            "dr.dnd=1 AND dr.status='pending'", (hotel_id, day))]
+            "dr.dnd=1 AND dr.status='pending' AND dr.kind IN ('stayover', "
+            "'stayover_full')", (hotel_id, day))]
         if dnd:
-            out.append(("amber", _("Still Do Not Disturb after %s — call "
-                                   "the guest or record service refused: "
-                                   "%s") % (rules["dnd_cutoff"],
+            out.append(("amber", _("Stayovers still Do Not Disturb after %s "
+                                   "— call the guest or record service "
+                                   "refused: %s") % (rules["dnd_cutoff"],
                                             ", ".join(dnd[:20])), "/rooms"))
     waiting = conn.execute(
         "SELECT r.number, dr.finished_at FROM day_rooms dr JOIN rooms r ON "

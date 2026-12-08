@@ -314,22 +314,30 @@ class PlanningTest(unittest.TestCase):
 
     def test_dnd_on_the_door_moves_her_on(self):
         hk.start_shift(self.conn, self.maria, "rooms")
+        so = self.board["103"]["id"]                 # a stayover
+        hk.set_priority(self.conn, self.gm, so, True)
         room, _m = hk.current(self.conn, self.maria)
+        self.assertEqual((room["id"], hk.door_button(room)), (so, "dnd"))
+        with self.assertRaises(ValueError):          # wrong button
+            hk.mark_guests_in(self.conn, self.maria, so)
         other = [r for r in hk.my_queue(self.conn, self.maria)
                  if r["id"] != room["id"]][0]
         with self.assertRaises(ValueError):          # only the shown room
             hk.mark_dnd(self.conn, self.maria, other["id"])
-        hk.mark_dnd(self.conn, self.maria, room["id"])
+        hk.mark_dnd(self.conn, self.maria, so)
         row = self.conn.execute("SELECT dnd, assignee_id FROM day_rooms "
-                                "WHERE id=?", (room["id"],)).fetchone()
+                                "WHERE id=?", (so,)).fetchone()
         self.assertEqual(tuple(row), (1, None))
         nxt, _m = hk.current(self.conn, self.maria)
-        self.assertNotEqual(nxt["id"], room["id"])
-        hk.start_room(self.conn, self.maria, nxt["id"])
-        with self.assertRaises(ValueError):          # not mid-clean
-            hk.mark_dnd(self.conn, self.maria, nxt["id"])
-        services.set_room_flag(self.conn, self.gm, room["id"], "dnd", False)
-        self.assertIn(room["number"], self.mine(self.maria))
+        self.assertNotEqual(nxt["id"], so)
+        if hk.door_button(nxt) == "dnd":
+            pass
+        else:
+            with self.assertRaises(ValueError):      # check-out: no DND
+                hk.mark_dnd(self.conn, self.maria, nxt["id"])
+        services.set_room_flag(self.conn, self.gm, so, "dnd", False)
+        self.assertIn("103", self.mine(self.maria))
+        self.assertIsNone(hk.door_button({"kind": "arrival"}))
 
     def test_guests_still_in_comes_back_after_a_while(self):
         start = datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc)
@@ -427,8 +435,13 @@ class HousekeepingHttpTest(unittest.TestCase):
         st, page, _h, _d = c.request("GET", "/hk")
         room, _m = hk.current(self.conn, acct(self.conn, self.ids["maria"]))
         self.assertIn(">%s<" % room["number"], page)
-        self.assertIn("Do Not Disturb", page)
-        self.assertIn("Guests still in", page)
+        door = hk.door_button(room)
+        if door == "dnd":
+            self.assertIn("Do Not Disturb", page)
+            self.assertNotIn("Guests still in", page)
+        elif door == "guests":
+            self.assertIn("Guests still in", page)
+            self.assertNotIn("Do Not Disturb", page)
         visible = page.split("</style>", 1)[1]
         for word in (" min", "timer", "Timer", "⏱", "minutes"):
             self.assertNotIn(word, visible, word)

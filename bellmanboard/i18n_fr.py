@@ -703,4 +703,7 @@ FR_EXTRA = {
     'Method': 'Méthode',
     'Body (JSON)': 'Corps (JSON)',
     'Send statuses': 'Envoyer les statuts',
+    'Do Not Disturb is for stayover rooms': 'Ne pas déranger concerne les recouches',
+    'Guests still in is for check-out rooms': 'Clients encore là concerne les départs',
+    'Stayovers still Do Not Disturb after %s — call the guest or record service refused: %s': 'Recouches toujours en Ne pas déranger après %s — appelez le client ou notez le service refusé : %s',
 }
