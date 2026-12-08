@@ -45,7 +45,7 @@ def _older_than(conn, job, minutes):
     return last <= clock.iso(clock.now_utc() - timedelta(minutes=minutes))
 
 
-def run_once(db_path, backup_dir):
+def run_once(db_path, backup_dir, storage_dir=None):
     conn = db.connect(db_path)
     try:
         hotels = [r["id"] for r in conn.execute("SELECT id FROM hotels")]
@@ -59,12 +59,17 @@ def run_once(db_path, backup_dir):
                               - timedelta(days=1)).isoformat())
                 for h in hotels)),
             ("pms_sync", 0, lambda: _pms_all(conn)),
+            ("pms_writeback", 0, lambda: pms.send_outbox(conn)),
             ("hk_plan", 0, lambda: sum(
                 hk.rebalance(conn, h) or 0 for h in hotels)),
             ("pm_tickets", 60, lambda: sum(
                 modules.generate_due_tickets(conn, h) for h in hotels)),
             ("webhooks", 0, lambda: integrations.deliver_pending(conn)),
             ("housekeeping", 60, lambda: auth.purge_expired(conn) or 0),
+            ("photo_retention", 60, lambda: services.purge_old_photos(
+                conn, storage_dir) if storage_dir else 0),
+            ("idle_shifts", 0, lambda: sum(
+                hk.close_idle_shifts(conn, h) for h in hotels)),
             ("backup", 24 * 60, lambda: backup_mod.make_backup(
                 db_path, backup_dir)),
         ]
@@ -91,11 +96,11 @@ def _pms_all(conn):
     return done
 
 
-def start(db_path, backup_dir, interval=60):
+def start(db_path, backup_dir, interval=60, storage_dir=None):
     def loop():
         while True:
             try:
-                run_once(db_path, backup_dir)
+                run_once(db_path, backup_dir, storage_dir)
             except Exception:  # pragma: no cover
                 pass
             time.sleep(interval)

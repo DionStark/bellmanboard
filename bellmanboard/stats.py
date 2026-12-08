@@ -227,3 +227,97 @@ def team_productivity(conn, hotel_id, date_from, date_to):
                     "rooms_per_hour": round(d["cleans"] / hours, 2)
                     if hours else 0})
     return out
+
+
+# ------------------------------------------------------------ by room
+
+def room_stats(conn, hotel_id, date_from, date_to):
+    """Per room for the period: how often it was cleaned, how long it
+    took (actual minutes over all sessions, pauses excluded), how often a
+    check sent it back, DND and guests-still-in events and repair
+    tickets.  Rooms with no activity are left out."""
+    rooms = {r["id"]: {"id": r["id"], "number": r["number"],
+                       "floor": r["floor"] or "", "building":
+                       r["building"] or "", "cleans": 0, "minutes": 0.0,
+                       "standard": 0.0, "returns": 0, "dnd": 0,
+                       "guests_in": 0, "tickets": 0, "checkouts": 0,
+                       "stayovers": 0, "arrivals": 0}
+             for r in conn.execute("SELECT * FROM rooms WHERE hotel_id=?",
+                                   (hotel_id,))}
+    for d in conn.execute(
+            "SELECT dr.id, dr.room_id, dr.kind, dr.status, "
+            "dr.returned_count, rm.building FROM day_rooms dr JOIN rooms rm "
+            "ON rm.id=dr.room_id WHERE dr.hotel_id=? AND dr.date>=? AND "
+            "dr.date<=?", (hotel_id, date_from, date_to)).fetchall():
+        r = rooms.get(d["room_id"])
+        if r is None:
+            continue
+        r["returns"] += d["returned_count"] or 0
+        if d["status"] in ("done", "awaiting_check") and \
+                d["kind"] != "vacant_clean":
+            r["cleans"] += 1
+            r["standard"] += services.standard_minutes(
+                conn, hotel_id, d["kind"], d["building"])
+            key = {"checkout": "checkouts", "arrival": "arrivals"}.get(
+                d["kind"], "stayovers")
+            r[key] += 1
+        for s in conn.execute(
+                "SELECT started_at, finished_at FROM cleaning_sessions "
+                "WHERE day_room_id=? AND finished_at IS NOT NULL",
+                (d["id"],)):
+            r["minutes"] += clock.minutes_between(s["started_at"],
+                                                  s["finished_at"]) or 0
+    by_number = {r["number"]: r for r in rooms.values()}
+    for e in conn.execute(
+            "SELECT room_number, action, COUNT(*) AS n FROM day_log WHERE "
+            "hotel_id=? AND date>=? AND date<=? AND action IN ('dnd_on', "
+            "'guests_in') GROUP BY room_number, action",
+            (hotel_id, date_from, date_to)):
+        r = by_number.get(e["room_number"])
+        if r is not None:
+            r["dnd" if e["action"] == "dnd_on" else "guests_in"] += e["n"]
+    for t in conn.execute(
+            "SELECT room_id, created_at FROM tickets WHERE hotel_id=? AND "
+            "deleted_at='' AND room_id IS NOT NULL", (hotel_id,)):
+        if date_from <= _local_date(conn, hotel_id, t["created_at"]) \
+                <= date_to and t["room_id"] in rooms:
+            rooms[t["room_id"]]["tickets"] += 1
+    out = []
+    for r in rooms.values():
+        if not (r["cleans"] or r["returns"] or r["dnd"] or r["guests_in"]
+                or r["tickets"]):
+            continue
+        r["avg"] = round(r["minutes"] / r["cleans"], 1) if r["cleans"] \
+            else 0
+        r["avg_standard"] = round(r["standard"] / r["cleans"], 1) \
+            if r["cleans"] else 0
+        r["minutes"] = round(r["minutes"])
+        out.append(r)
+    return sorted(out, key=lambda r: (-r["cleans"], r["number"]))
+
+
+def room_history(conn, hotel_id, room_id, date_from, date_to):
+    """One room: per day (cleans, minutes) and who cleaned it."""
+    days, people = {}, {}
+    for d in conn.execute(
+            "SELECT dr.id, dr.date, dr.status, dr.assignee_id, a.full_name, "
+            "a.color FROM day_rooms dr LEFT JOIN accounts a ON "
+            "a.id=dr.assignee_id WHERE dr.hotel_id=? AND dr.room_id=? AND "
+            "dr.date>=? AND dr.date<=? ORDER BY dr.date",
+            (hotel_id, room_id, date_from, date_to)).fetchall():
+        mins = sum(clock.minutes_between(s["started_at"], s["finished_at"])
+                   or 0 for s in conn.execute(
+                       "SELECT started_at, finished_at FROM cleaning_sessions "
+                       "WHERE day_room_id=? AND finished_at IS NOT NULL",
+                       (d["id"],)))
+        day = days.setdefault(d["date"], [0, 0.0])
+        if d["status"] in ("done", "awaiting_check"):
+            day[0] += 1
+            day[1] += mins
+            if d["full_name"]:
+                p = people.setdefault(d["full_name"], [0, d["color"]])
+                p[0] += 1
+    return ([(k, v[0], round(v[1] / v[0], 1) if v[0] else 0)
+             for k, v in sorted(days.items())],
+            sorted(((n, c, col) for n, (c, col) in people.items()),
+                   key=lambda x: -x[1]))

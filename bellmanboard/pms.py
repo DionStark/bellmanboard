@@ -25,6 +25,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from datetime import timedelta
 
 from . import clock, services
 
@@ -354,3 +355,133 @@ def sync_log(conn, hotel_id, limit=20):
     return conn.execute(
         "SELECT * FROM pms_sync_log WHERE hotel_id=? ORDER BY id DESC "
         "LIMIT ?", (hotel_id, int(limit))).fetchall()
+
+
+# ------------------------------------------------------------ write-back
+#
+# Room statuses go back to the PMS so the front desk sees them where it
+# works.  Like reading, it is configuration, not code: an HTTPS address
+# (may contain {room} and {status}), a method and a JSON body template
+# with the same placeholders; the connection's Authorization header is
+# reused.  Statuses wait in pms_outbox and are retried with back-off.
+# HotelKey's exact endpoint and status words come from HotelKey; they are
+# typed into this form when the hotel receives API access.
+
+WRITEBACK_STATUSES = ("clean", "inspected", "dirty")
+_RETRY_MINUTES = (1, 5, 15, 60, 180)
+
+
+def save_writeback(conn, account, hotel_id, enabled, url, method, body):
+    allowed = services.roles_mod.has_cap(account, "pms.manage") or (
+        services.roles_mod.has_cap(account, "settings.manage")
+        and account["hotel_id"] == int(hotel_id))
+    if not allowed:
+        raise PermissionError("not allowed")
+    url = (url or "").strip()
+    if enabled and not url.startswith("https://"):
+        raise ValueError("the write-back address must start with https://")
+    if method not in ("POST", "PUT", "PATCH"):
+        raise ValueError("bad method")
+    body = (body or "").strip()
+    if body:
+        try:
+            json.loads(body.replace("{room}", "1").replace("{status}", "x"))
+        except ValueError:
+            raise ValueError("the body must be JSON")
+    if get_connection(conn, int(hotel_id)) is None:
+        raise ValueError("set up the PMS connection first")
+    conn.execute(
+        "UPDATE pms_connections SET writeback_enabled=?, writeback_url=?, "
+        "writeback_method=?, writeback_body=? WHERE hotel_id=?",
+        (1 if enabled else 0, url[:500], method, body[:2000],
+         int(hotel_id)))
+    conn.commit()
+
+
+def queue_status(conn, hotel_id, room_number, status):
+    if status not in WRITEBACK_STATUSES:
+        raise ValueError("bad status")
+    c = get_connection(conn, hotel_id)
+    if c is None or not c["writeback_enabled"] or not c["writeback_url"]:
+        return False
+    now = services._iso()
+    conn.execute("INSERT INTO pms_outbox(hotel_id, room_number, status, "
+                 "created_at, next_at) VALUES (?,?,?,?,?)",
+                 (hotel_id, room_number, status, now, now))
+    return True
+
+
+def _render(template, room, status):
+    def fill(text):
+        return text.replace("{room}", json.dumps(room)[1:-1]).replace(
+            "{status}", json.dumps(status)[1:-1])
+    return fill(template)
+
+
+def _send(connection, room, status):
+    from urllib.parse import quote
+    from .integrations import _NoRedirect, _public_host
+    url = connection["writeback_url"].replace(
+        "{room}", quote(room, safe="")).replace("{status}",
+                                                quote(status, safe=""))
+    _public_host(url)
+    body = _render(connection["writeback_body"] or
+                   '{"room": "{room}", "status": "{status}"}', room, status)
+    headers = {"User-Agent": "BellmanBoard-PMS/1",
+               "Content-Type": "application/json"}
+    if connection["secret"]:
+        headers["Authorization"] = connection["secret"]
+    req = urllib.request.Request(url, data=body.encode(), headers=headers,
+                                 method=connection["writeback_method"])
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(req, timeout=15) as resp:
+        if not 200 <= resp.status < 300:
+            raise ValueError("PMS answered %s" % resp.status)
+
+
+def send_outbox(conn, sender=None, limit=50):
+    """Scheduler job: send due statuses, oldest first; newer statuses for
+    the same room supersede older ones."""
+    sender = sender or _send
+    now = services._iso()
+    sent = 0
+    rows = conn.execute(
+        "SELECT * FROM pms_outbox WHERE sent_at IS NULL AND next_at<=? "
+        "ORDER BY id LIMIT ?", (now, limit)).fetchall()
+    for r in rows:
+        newer = conn.execute(
+            "SELECT 1 FROM pms_outbox WHERE hotel_id=? AND room_number=? "
+            "AND id>? LIMIT 1", (r["hotel_id"], r["room_number"],
+                                 r["id"])).fetchone()
+        if newer:
+            conn.execute("UPDATE pms_outbox SET sent_at=?, error='superseded'"
+                         " WHERE id=?", (now, r["id"]))
+            continue
+        c = get_connection(conn, r["hotel_id"])
+        if c is None or not c["writeback_enabled"]:
+            continue
+        try:
+            sender(c, r["room_number"], r["status"])
+            conn.execute("UPDATE pms_outbox SET sent_at=?, error='' WHERE "
+                         "id=?", (now, r["id"]))
+            sent += 1
+        except Exception as exc:          # network, HTTP, address rules
+            n = r["attempts"] + 1
+            if n > len(_RETRY_MINUTES):
+                conn.execute("UPDATE pms_outbox SET attempts=?, sent_at=?, "
+                             "error=? WHERE id=?",
+                             (n, now, ("gave up: %s" % exc)[:300], r["id"]))
+            else:
+                nxt = clock.iso(clock.now_utc() + timedelta(
+                    minutes=_RETRY_MINUTES[n - 1]))
+                conn.execute("UPDATE pms_outbox SET attempts=?, next_at=?, "
+                             "error=? WHERE id=?",
+                             (n, nxt, str(exc)[:300], r["id"]))
+    conn.commit()
+    return sent
+
+
+def outbox_state(conn, hotel_id, limit=15):
+    return conn.execute(
+        "SELECT * FROM pms_outbox WHERE hotel_id=? ORDER BY id DESC LIMIT ?",
+        (hotel_id, limit)).fetchall()

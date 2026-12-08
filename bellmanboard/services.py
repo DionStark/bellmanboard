@@ -555,6 +555,12 @@ def load_day(conn, account, day, entries, source="manual", replace=False):
     return res
 
 
+def _pms_writeback(conn, hotel_id, room_id, status):
+    """Queue a room status for the hotel's PMS (sent by the scheduler)."""
+    from . import pms
+    pms.queue_status(conn, hotel_id, _room_number(conn, room_id), status)
+
+
 def _replan(conn, hotel_id):
     """Re-plan housekeepers' queues after the board changed."""
     from . import hk
@@ -771,13 +777,87 @@ def finish_clean(conn, account, day_room_id):
         "AND finished_at IS NULL", (now, dr["id"]))
     _log(conn, account, dr["date"], "clean_finish", dr["room_id"],
          started_at=dr["started_at"], finished_at=now)
+    if _pick_for_inspection(conn, account["hotel_id"], dr["date"]):
+        conn.execute("UPDATE day_rooms SET inspect_required=1 WHERE id=?",
+                     (dr["id"],))
+    else:
+        # not picked for a check: the room is ready for sale at once
+        conn.execute("UPDATE day_rooms SET status='done', "
+                     "inspect_required=0 WHERE id=?", (dr["id"],))
+        _emit(conn, account["hotel_id"], "room.ready",
+              {"room": _room_number(conn, dr["room_id"]),
+               "date": dr["date"]})
+        _pms_writeback(conn, account["hotel_id"], dr["room_id"], "clean")
     conn.commit()
+
+
+_rand = random.random     # replaced in tests
+
+
+def inspect_percent(conn, hotel_id):
+    """Share of cleaned rooms a person must check before sale.  Hotels
+    with a Room Checker check every room; without one, a manager checks
+    25% unless the hotel sets another share."""
+    h = conn.execute("SELECT inspect_percent FROM hotels WHERE id=?",
+                     (hotel_id,)).fetchone()
+    if h["inspect_percent"] is not None:
+        return max(0, min(100, int(h["inspect_percent"])))
+    return 100 if "CHECKER" in hotel_enabled_roles(conn, hotel_id) else 25
+
+
+def _pick_for_inspection(conn, hotel_id, day):
+    pct = inspect_percent(conn, hotel_id)
+    if pct >= 100:
+        return True
+    if pct <= 0:
+        return False
+    row = conn.execute(
+        "SELECT COUNT(*) AS n, SUM(inspect_required) AS k FROM day_rooms "
+        "WHERE hotel_id=? AND date=? AND status IN ('done', "
+        "'awaiting_check')", (hotel_id, day)).fetchone()
+    finished, picked = row["n"] or 0, row["k"] or 0
+    # random, so nobody can guess which room is checked, but never
+    # falling behind the share for the day
+    if picked < int(finished * pct / 100.0):
+        return True
+    return _rand() < pct / 100.0
+
+
+def add_inspection_photo(conn, account, day_room_id, stored_name,
+                         content_type, client_id=None):
+    require_cap(account, "inspections.perform")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if dr["status"] != "awaiting_check":
+        raise ValueError("this room is not waiting for a check")
+    try:
+        conn.execute(
+            "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
+            "stored_name, content_type, uploaded_by, uploaded_at, attempt, "
+            "client_id) VALUES (?,?,'inspection',?,?,?,?,?,?)",
+            (account["hotel_id"], dr["id"], stored_name, content_type,
+             account["id"], _iso(), dr["returned_count"], client_id))
+    except Exception:
+        if client_id:                     # the phone sent it twice
+            conn.rollback()
+            return False
+        raise
+    conn.commit()
+    return True
+
+
+def inspection_photos(conn, day_room_id):
+    return conn.execute(
+        "SELECT * FROM clean_photos WHERE day_room_id=? AND phase="
+        "'inspection' AND attempt=(SELECT returned_count FROM day_rooms "
+        "WHERE id=?) ORDER BY id", (day_room_id, day_room_id)).fetchall()
 
 
 def check_room(conn, account, day_room_id, passed=True, note=""):
     require_cap(account, "inspections.perform")
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
     _transition(dr, ("awaiting_check",))
+    if not inspection_photos(conn, dr["id"]):
+        raise ValueError("take at least one photo of the check")
     if passed:
         conn.execute(
             "UPDATE day_rooms SET status='done', checked_by=?, checked_at=? "
@@ -787,6 +867,8 @@ def check_room(conn, account, day_room_id, passed=True, note=""):
         _emit(conn, account["hotel_id"], "room.ready",
               {"room": _room_number(conn, dr["room_id"]),
                "date": dr["date"]})
+        _pms_writeback(conn, account["hotel_id"], dr["room_id"],
+                       "inspected")
     else:
         conn.execute(
             "UPDATE day_rooms SET status='pending', started_at=NULL, "
@@ -797,6 +879,7 @@ def check_room(conn, account, day_room_id, passed=True, note=""):
             "WHERE id=? AND status='awaiting_check'", (dr["id"],))
         _log(conn, account, dr["date"], "room_returned", dr["room_id"],
              details=note)
+        _pms_writeback(conn, account["hotel_id"], dr["room_id"], "dirty")
     conn.commit()
     if not passed:
         _replan(conn, account["hotel_id"])
@@ -820,18 +903,49 @@ def sniff_image(data):
     raise ValueError("only JPEG, PNG or WebP photos are accepted")
 
 
+PHOTO_KEEP_DAYS = 7       # owner, 08.12: cleaning photos kept 7 days
+
+
+def purge_old_photos(conn, storage_dir, days=PHOTO_KEEP_DAYS):
+    """Delete cleaning, inspection and problem photos older than `days`
+    (files and rows).  Lost & found photos stay with their item."""
+    import os
+    cutoff = clock.iso(clock.now_utc() - timedelta(days=days))
+    gone = 0
+    for table in ("clean_photos", "ticket_photos"):
+        rows = conn.execute("SELECT id, stored_name FROM %s WHERE "
+                            "uploaded_at<?" % table, (cutoff,)).fetchall()
+        for r in rows:
+            path = os.path.join(storage_dir, os.path.basename(
+                r["stored_name"]))
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            gone += 1
+        if rows:
+            if table == "clean_photos":
+                conn.execute("UPDATE spot_check_tasks SET photo_id=NULL "
+                             "WHERE photo_id IN (SELECT id FROM clean_photos "
+                             "WHERE uploaded_at<?)", (cutoff,))
+            conn.execute("DELETE FROM %s WHERE uploaded_at<?" % table,
+                         (cutoff,))
+    conn.commit()
+    return gone
+
+
 def add_clean_photo(conn, account, day_room_id, phase, stored_name,
-                    content_type):
+                    content_type, client_id=None):
     require_cap(account, "photos.upload")
     if phase not in ("before", "after", "inspection"):
         raise ValueError("bad phase")
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
     cur = conn.execute(
         "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
-        "stored_name, content_type, uploaded_by, uploaded_at, attempt) "
-        "VALUES (?,?,?,?,?,?,?,?)",
+        "stored_name, content_type, uploaded_by, uploaded_at, attempt, "
+        "client_id) VALUES (?,?,?,?,?,?,?,?,?)",
         (account["hotel_id"], dr["id"], phase, stored_name, content_type,
-         account["id"], _iso(), dr["returned_count"]))
+         account["id"], _iso(), dr["returned_count"], client_id))
     conn.commit()
     return cur.lastrowid
 

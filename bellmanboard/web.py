@@ -104,6 +104,8 @@ NAV = [
     ("/day", "Day", "day.manage", "fom-today", "Operations"),
     ("/hk-setup", "Housekeeping", "laundry.manage", "fom-handover",
      "Operations"),
+    ("/inspect", "Room checks (phone)", "inspections.perform",
+     "fom-handover", "Operations"),
     ("/floorplan", "Floor plan", "floorplan.view", "gm-overview",
      "Operations"),
     ("/tickets", "Repair tickets", "tickets.view", "fom-maintenance",
@@ -165,6 +167,20 @@ def nav_items(account):
             seen.add(path)
             out.append((path, label, ico, section))
     return out
+
+
+# Files of the phone app, served without signing in.
+STATIC_FILES = {
+    "/assets/app.js": ("app.js", "application/javascript; charset=utf-8",
+                       {}),
+    "/sw.js": ("sw.js", "application/javascript; charset=utf-8", {}),
+    "/hk/manifest.webmanifest": ("manifest.webmanifest",
+                                 "application/manifest+json", {}),
+    "/assets/icon-192.png": ("icon-192.png", "image/png", {}),
+    "/assets/icon-512.png": ("icon-512.png", "image/png", {}),
+    "/assets/apple-touch-icon.png": ("apple-touch-icon.png", "image/png",
+                                     {}),
+}
 
 
 def home_for(account):
@@ -486,8 +502,9 @@ class App:
         from . import pages, adminpages
         pages.register(self)
         adminpages.register(self)
-        from . import hkpages
+        from . import hkpages, inspectpages
         hkpages.register(self)
+        inspectpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
@@ -534,19 +551,26 @@ def make_handler(app):
             return "BellmanBoard"
 
         # -------------------------------------------------------- output
-        def _security_headers(self):
+        def _security_headers(self, cache=None):
+            # The phone app (/hk, /inspect) runs one script of our own
+            # (assets/app.js); every other page runs no script at all.
+            path = self.path.split("?", 1)[0]
+            app_page = path.startswith(("/hk", "/inspect", "/sw.js"))
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data:; script-src 'none'; object-src 'none';"
+                "img-src 'self' data: blob:; script-src %s; "
+                "worker-src 'self'; manifest-src 'self'; object-src 'none';"
                 " form-action 'self'; frame-ancestors 'none'; "
-                "base-uri 'none'")
+                "base-uri 'none'" % ("'self'" if app_page else "'none'"))
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "same-origin")
             self.send_header("Permissions-Policy",
+                             "camera=(self), microphone=(), geolocation=()"
+                             if app_page else
                              "camera=(), microphone=(), geolocation=()")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache or "no-store")
             self.send_header("X-Request-ID", self.request_id)
             if app.cookie_secure:
                 self.send_header("Strict-Transport-Security",
@@ -555,12 +579,13 @@ def make_handler(app):
         def _send(self, body, status=200, content_type=None, headers=None,
                   cookies=None):
             data = body.encode("utf-8") if isinstance(body, str) else body
+            headers = dict(headers or {})
             self.send_response(status)
             self.send_header("Content-Type", content_type
                              or "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
-            self._security_headers()
-            for k, v in (headers or {}).items():
+            self._security_headers(headers.pop("Cache-Control", None))
+            for k, v in headers.items():
                 self.send_header(k, v)
             for c in cookies or []:
                 self.send_header("Set-Cookie", c)
@@ -672,6 +697,15 @@ def make_handler(app):
             if path == "/assets/logo.png":
                 with open(os.path.join(ASSETS_DIR, "logo.png"), "rb") as fh:
                     return self._send(fh.read(), 200, "image/png")
+            static = STATIC_FILES.get(path)
+            if static and method in ("GET", "HEAD"):
+                name, ctype, extra = static
+                with open(os.path.join(ASSETS_DIR, name), "rb") as fh:
+                    return self._send(fh.read(), 200, ctype, headers=dict(
+                        extra, **{"Cache-Control": "no-cache"}))
+            if path == "/hk/offline" and method in ("GET", "HEAD"):
+                from .hkpages import offline_page
+                return self._send(offline_page(), 200)
             route, params = app.match("HEAD" if False else method, path) \
                 if method != "HEAD" else app.match("GET", path)
             if route is None:
@@ -865,7 +899,8 @@ def serve(db_path, storage_dir, secret, host="127.0.0.1", port=8080,
     server.app = app
     if run_scheduler:
         from . import scheduler
-        scheduler.start(db_path, app.backup_dir)
+        scheduler.start(db_path, app.backup_dir,
+                        storage_dir=app.storage_dir)
     server.serve_forever()
 
 

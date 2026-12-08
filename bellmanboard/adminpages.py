@@ -630,7 +630,42 @@ def _pms_block(req, hotel_id, back):
                    esc(_("Preview"))))
     sync = post_button(acc, "/pms/sync", {"hotel": hotel_id, "back": back},
                        _("Pull now")) if c and c["source"] != "upload" else ""
-    return card(form + preview + '<div class="mt">%s</div>' % sync + log,
+    wb = ""
+    if c:
+        out = table([_("When"), _("Room"), _("Status"), _("Result")], [
+            [esc(o["created_at"][:16].replace("T", " ")),
+             esc(o["room_number"]), esc(o["status"]),
+             pill(_("sent"), "green") if o["sent_at"] and not o["error"]
+             else pill(o["error"][:60] or _("waiting"),
+                       "red" if o["sent_at"] else "amber")]
+            for o in pms.outbox_state(conn, hotel_id, 8)], _("Nothing sent "
+                                                           "yet."))
+        wb = (
+            '<h3 class="mt">%s</h3><p class="sub">%s</p><form method="post" '
+            'action="/pms/writeback">%s<input type="hidden" name="hotel" '
+            'value="%d"><input type="hidden" name="back" value="%s"><div '
+            'class="grid grid-3">%s%s%s</div><label><input type="checkbox" '
+            'name="enabled" value="1"%s> %s</label> <button class="btn navy" '
+            'type="submit">%s</button></form>%s'
+            % (esc(_("Send room statuses back to the PMS")), esc(_(
+                "When a room is ready, checked or sent back, BellmanBoard "
+                "tells the PMS so the front desk sees it there. Use {room} "
+                "and {status} (clean, inspected, dirty) in the address or "
+                "the body. The Authorization header above is used.")),
+               csrf_field(acc), hotel_id, esc(back),
+               field(_("Address"), '<input name="url" value="%s" '
+                     'placeholder="https://…/rooms/{room}/status">'
+                     % esc(c["writeback_url"])),
+               field(_("Method"), '<select name="method">%s</select>'
+                     % options([(m, m) for m in ("POST", "PUT", "PATCH")],
+                               c["writeback_method"])),
+               field(_("Body (JSON)"), '<input name="body" value="%s" '
+                     'placeholder=\'{"room": "{room}", "status": '
+                     '"{status}"}\'>' % esc(c["writeback_body"])),
+               " checked" if c["writeback_enabled"] else "",
+               esc(_("Send statuses")), esc(_("Save")), out))
+    return card(form + preview + '<div class="mt">%s</div>' % sync + log
+                + wb,
                 _("PMS connection"),
                 _("Last: %s") % ((c["last_sync_at"][:16].replace("T", " ")
                                   + " · " + c["last_detail"]) if c and
@@ -761,6 +796,15 @@ def act_pms_save(req):
                         active=req.f("active") == "1",
                         profile=_profile_from_form(req))
     req.audit("pms_saved", target=hotel_id)
+    raise Redirect(_safe_back(req.f("back")), ("ok", _("Saved.")))
+
+
+def act_pms_writeback(req):
+    hotel_id = int(req.f("hotel") or 0)
+    pms.save_writeback(req.conn, req.account, hotel_id,
+                       req.f("enabled") == "1", req.f("url"),
+                       req.f("method") or "POST", req.f("body"))
+    req.audit("pms_writeback_saved", target=hotel_id)
     raise Redirect(_safe_back(req.f("back")), ("ok", _("Saved.")))
 
 
@@ -1620,6 +1664,8 @@ def register(app):
     app.add(P, "/settings/vacation-cancel",
             ("vacation.manage", "hotels.manage"), act_vacation_cancel)
     app.add(P, "/pms/save", ("pms.manage", "settings.manage"), act_pms_save)
+    app.add(P, "/pms/writeback", ("pms.manage", "settings.manage"),
+            act_pms_writeback)
     app.add(P, "/pms/preview", ("pms.manage", "settings.manage"),
             act_pms_preview)
     app.add(P, "/pms/sync", ("pms.manage", "settings.manage"), act_pms_sync)

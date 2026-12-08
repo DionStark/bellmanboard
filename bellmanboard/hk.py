@@ -524,7 +524,7 @@ def photo_counts(conn, day_room_id):
     return out
 
 
-def add_photos(conn, account, day_room_id, stored):
+def add_photos(conn, account, day_room_id, stored, client_id=None):
     """stored: [(stored_name, content_type)].  Fills 'before' first,
     then 'after'; the third photo after finishes the room by itself.
     Returns True when the room was finished."""
@@ -535,6 +535,10 @@ def add_photos(conn, account, day_room_id, stored):
     need_b, need_a = photos_needed(dr["kind"])
     if not need_b and not need_a:
         raise ValueError(_("no photos are needed for this room"))
+    if client_id and conn.execute(
+            "SELECT 1 FROM clean_photos WHERE day_room_id=? AND client_id=?",
+            (dr["id"], client_id)).fetchone():
+        return False                     # the phone sent it twice
     for name, ctype in stored:
         counts = photo_counts(conn, dr["id"])
         if counts["before"] < need_b:
@@ -543,7 +547,8 @@ def add_photos(conn, account, day_room_id, stored):
             phase = "after"
         else:
             break
-        services.add_clean_photo(conn, act, dr["id"], phase, name, ctype)
+        services.add_clean_photo(conn, act, dr["id"], phase, name, ctype,
+                                 client_id if len(stored) == 1 else None)
     counts = photo_counts(conn, dr["id"])
     if counts["before"] >= need_b and counts["after"] >= need_a:
         _finish(conn, act, dr)
@@ -571,10 +576,6 @@ def _finish(conn, act, dr):
     services.finish_clean(conn, act, dr["id"])
     conn.execute("UPDATE day_rooms SET offered=0, urgent=0 WHERE id=?",
                  (dr["id"],))
-    if "CHECKER" not in services.hotel_enabled_roles(conn, act["hotel_id"]):
-        # No room checker in this hotel: the room is Ready straight away.
-        conn.execute("UPDATE day_rooms SET status='done' WHERE id=? AND "
-                     "status='awaiting_check'", (dr["id"],))
     conn.commit()
     rebalance(conn, act["hotel_id"])
 
@@ -870,3 +871,263 @@ def set_parked(conn, account, day_room_id, value):
                   "parked_on" if value else "parked_off", dr["room_id"])
     conn.commit()
     rebalance(conn, account["hotel_id"])
+
+
+# ------------------------------------------- activity, idle, alerts
+
+def touch(conn, account):
+    """Record that the housekeeper did something in the app (not a mere
+    page view or refresh): the idle rules work from this."""
+    conn.execute("UPDATE shifts SET last_activity=? WHERE account_id=? AND "
+                 "hotel_id=? AND ended_at IS NULL AND source='app'",
+                 (_now(), account["id"], account["hotel_id"]))
+    conn.commit()
+
+
+def _rules(conn, hotel_id):
+    return conn.execute("SELECT * FROM hotels WHERE id=?",
+                        (hotel_id,)).fetchone()
+
+
+def _last(s):
+    return s["last_activity"] or s["started_at"]
+
+
+def close_idle_shifts(conn, hotel_id):
+    """Countermeasure for a forgotten End Shift: an app shift with no
+    action for `idle_close_hours` is closed at the time of the last
+    action and flagged for the manager (auto_closed)."""
+    rules = _rules(conn, hotel_id)
+    limit = float(rules["idle_close_hours"] or 0)
+    if limit <= 0:
+        return 0
+    closed = 0
+    for s in conn.execute(
+            "SELECT s.*, a.full_name FROM shifts s JOIN accounts a ON "
+            "a.id=s.account_id WHERE s.hotel_id=? AND s.ended_at IS NULL "
+            "AND s.source='app'", (hotel_id,)).fetchall():
+        last = _last(s)
+        if (clock.minutes_between(last, _now()) or 0) < limit * 60:
+            continue
+        conn.execute("UPDATE shift_breaks SET ended_at=? WHERE shift_id=? "
+                     "AND ended_at IS NULL", (last, s["id"]))
+        minutes = _break_minutes(conn, s["id"], last) \
+            if rules["hours_minus_breaks"] else 0
+        conn.execute("UPDATE shifts SET ended_at=?, break_minutes=?, "
+                     "auto_closed=1 WHERE id=?", (last, minutes, s["id"]))
+        person = conn.execute("SELECT * FROM accounts WHERE id=?",
+                              (s["account_id"],)).fetchone()
+        _release_queue(conn, person, include_pinned=True)
+        services._log(conn, person, s["date"], "shift_auto_closed", None,
+                      details=s["full_name"])
+        closed += 1
+    if closed:
+        conn.commit()
+        rebalance(conn, hotel_id)
+    return closed
+
+
+def worked_minutes(conn, shift):
+    total = clock.minutes_between(shift["started_at"],
+                                  shift["ended_at"] or _now()) or 0
+    return max(0.0, total - _break_minutes(conn, shift["id"]))
+
+
+def needs_break(conn, account):
+    """For the app's gentle reminder (no numbers are shown)."""
+    shift = open_shift(conn, account)
+    if shift is None or open_break(conn, shift):
+        return False
+    rules = _rules(conn, account["hotel_id"])
+    if conn.execute("SELECT 1 FROM shift_breaks WHERE shift_id=?",
+                    (shift["id"],)).fetchone():
+        return False
+    return worked_minutes(conn, shift) >= float(
+        rules["break_after_hours"] or 0) * 60 > 0
+
+
+def _local_passed(conn, hotel_id, hm):
+    now = clock.hotel_now(conn, hotel_id)
+    try:
+        h, m = (int(x) for x in (hm or "").split(":"))
+    except ValueError:
+        return False
+    return (now.hour, now.minute) >= (h, m)
+
+
+def manager_alerts(conn, hotel_id):
+    """What needs a manager's attention right now: (level, text, href).
+    level is 'red' or 'amber'."""
+    rules = _rules(conn, hotel_id)
+    day = _today(conn, hotel_id)
+    out = []
+    week_start = clock.hotel_now(conn, hotel_id).date()
+    week_start = (week_start - timedelta(days=week_start.weekday())
+                  ).isoformat()
+    for s in conn.execute(
+            "SELECT s.*, a.full_name, (SELECT COUNT(*) FROM shift_breaks b "
+            "WHERE b.shift_id=s.id AND b.ended_at IS NULL) AS on_break, "
+            "(SELECT COUNT(*) FROM shift_breaks b WHERE b.shift_id=s.id) AS "
+            "breaks FROM shifts s JOIN accounts a ON a.id=s.account_id "
+            "WHERE s.hotel_id=? AND s.ended_at IS NULL", (hotel_id,)):
+        name = s["full_name"]
+        idle = clock.minutes_between(_last(s), _now()) or 0
+        if s["source"] == "app" and not s["on_break"] and \
+                idle >= int(rules["idle_alert_minutes"] or 0) > 0:
+            out.append(("amber", _("%s: no action in the app for %d min — "
+                                   "still working, or forgot End Shift?")
+                        % (name, idle), "/timesheets"))
+        worked = worked_minutes(conn, s)
+        if worked >= float(rules["ot_daily_hours"] or 0) * 60 > 0:
+            out.append(("red", _("%s is past %.0f hours today (overtime).")
+                        % (name, rules["ot_daily_hours"]), "/timesheets"))
+        if not s["breaks"] and worked >= float(
+                rules["break_after_hours"] or 0) * 60 > 0:
+            out.append(("amber", _("%s has worked %.0f hours without a "
+                                   "break.") % (name, worked / 60.0),
+                        "/timesheets"))
+    for p in conn.execute(
+            "SELECT a.full_name, SUM((julianday(COALESCE(s.ended_at, ?)) - "
+            "julianday(s.started_at)) * 1440 - s.break_minutes) AS mins "
+            "FROM shifts s JOIN accounts a ON a.id=s.account_id WHERE "
+            "s.hotel_id=? AND s.date>=? GROUP BY s.account_id",
+            (_now(), hotel_id, week_start)):
+        if (p["mins"] or 0) >= float(rules["ot_weekly_hours"] or 0) * 60 > 0:
+            out.append(("red", _("%s is past %.0f hours this week "
+                                 "(overtime).") % (p["full_name"],
+                                                   rules["ot_weekly_hours"]),
+                        "/timesheets"))
+    if _local_passed(conn, hotel_id, rules["checkin_time"]):
+        late = [r["number"] for r in conn.execute(
+            "SELECT r.number FROM day_rooms dr JOIN rooms r ON "
+            "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+            "dr.kind IN ('checkout', 'arrival') AND dr.status<>'done'",
+            (hotel_id, day))]
+        if late:
+            out.append(("red", _("Check-in time has passed and these rooms "
+                                 "are not ready: %s") % ", ".join(late[:20]),
+                        "/rooms"))
+    if _local_passed(conn, hotel_id, rules["dnd_cutoff"]):
+        dnd = [r["number"] for r in conn.execute(
+            "SELECT r.number FROM day_rooms dr JOIN rooms r ON "
+            "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+            "dr.dnd=1 AND dr.status='pending'", (hotel_id, day))]
+        if dnd:
+            out.append(("amber", _("Still Do Not Disturb after %s — call "
+                                   "the guest or record service refused: "
+                                   "%s") % (rules["dnd_cutoff"],
+                                            ", ".join(dnd[:20])), "/rooms"))
+    waiting = conn.execute(
+        "SELECT r.number, dr.finished_at FROM day_rooms dr JOIN rooms r ON "
+        "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+        "dr.status='awaiting_check'", (hotel_id, day)).fetchall()
+    slow = [w["number"] for w in waiting
+            if (clock.minutes_between(w["finished_at"], _now()) or 0) >= 30]
+    if slow:
+        out.append(("amber", _("Waiting for a check for over 30 min (not "
+                               "ready for sale): %s") % ", ".join(slow[:20]),
+                    "/inspect"))
+    for s in conn.execute(
+            "SELECT a.full_name FROM shifts s JOIN accounts a ON "
+            "a.id=s.account_id WHERE s.hotel_id=? AND s.auto_closed=1 AND "
+            "s.date>=? AND s.id NOT IN (SELECT shift_id FROM shift_edits)",
+            (hotel_id, (clock.hotel_now(conn, hotel_id).date()
+                        - timedelta(days=7)).isoformat())):
+        out.append(("amber", _("%s did not end the shift; the system closed "
+                               "it at the last action. Check the "
+                               "timesheet.") % s["full_name"], "/timesheets"))
+    return out
+
+
+def report_found(conn, account, text, photo, day_room_id=None):
+    """Lost & Found from the phone: one photo, a few words, the room."""
+    act = _actor(account)
+    if not photo:
+        raise ValueError(_("take one photo of the item"))
+    room_id = None
+    if day_room_id:
+        dr = services._row(conn, "day_rooms", day_room_id, act["hotel_id"])
+        room_id = dr["room_id"]
+    text = (text or "").strip()[:500] or _("Item found")
+    cur = conn.execute(
+        "INSERT INTO lost_found(hotel_id, room_id, description, created_by, "
+        "created_at) VALUES (?,?,?,?,?)",
+        (act["hotel_id"], room_id, text, act["id"], _now()))
+    conn.execute(
+        "INSERT INTO lostfound_photos(hotel_id, item_id, stored_name, "
+        "content_type, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)",
+        (act["hotel_id"], cur.lastrowid, photo[0], photo[1], act["id"],
+         _now()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def hotel_has_rooms_left(conn, hotel_id):
+    return bool(conn.execute(
+        "SELECT 1 FROM day_rooms dr JOIN rooms r ON r.id=dr.room_id WHERE "
+        "dr.hotel_id=? AND dr.date=? AND dr.status IN ('pending', "
+        "'in_progress') AND dr.dnd=0 AND r.out_of_order=0 LIMIT 1",
+        (hotel_id, _today(conn, hotel_id))).fetchone())
+
+
+def overtime_summary(conn, account, date_from, date_to):
+    """Per person: worked hours, daily overtime (over the daily limit,
+    day by day) and weekly overtime (over the weekly limit, not double
+    counting) for the period."""
+    services.require_cap(account, "timesheets.edit")
+    hid = account["hotel_id"]
+    rules = _rules(conn, hid)
+    per = {}
+    for s in conn.execute(
+            "SELECT s.*, a.full_name FROM shifts s JOIN accounts a ON "
+            "a.id=s.account_id WHERE s.hotel_id=? AND s.date>=? AND "
+            "s.date<=?", (hid, date_from, date_to)):
+        mins = (clock.minutes_between(s["started_at"], s["ended_at"]
+                                      or _now()) or 0) - (s["break_minutes"]
+                                                          or 0)
+        p = per.setdefault(s["account_id"], {"name": s["full_name"],
+                                             "days": {}})
+        p["days"][s["date"]] = p["days"].get(s["date"], 0) + max(0, mins)
+    out = []
+    dl = float(rules["ot_daily_hours"] or 0) * 60
+    wl = float(rules["ot_weekly_hours"] or 0) * 60
+    for p in per.values():
+        total = sum(p["days"].values())
+        daily = sum(max(0, m - dl) for m in p["days"].values()) if dl else 0
+        weekly = max(0, total - daily - wl) if wl else 0
+        out.append((p["name"], round(total / 60, 1), round(daily / 60, 1),
+                    round(weekly / 60, 1)))
+    return sorted(out)
+
+
+def set_rules(conn, account, *, inspect, checkin, dnd, otd, otw, brk, idle,
+              close):
+    services.require_cap(account, "settings.manage")
+    services.require_hotel_account(account)
+
+    def num(v, lo, hi, kind=float):
+        try:
+            x = kind(v)
+        except (TypeError, ValueError):
+            raise ValueError(_("check the numbers"))
+        if not lo <= x <= hi:
+            raise ValueError(_("check the numbers"))
+        return x
+
+    def hm(v):
+        v = (v or "").strip()
+        try:
+            h, m = (int(x) for x in v.split(":"))
+        except ValueError:
+            raise ValueError(_("bad time: %s") % v)
+        if not (0 <= h < 24 and 0 <= m < 60):
+            raise ValueError(_("bad time: %s") % v)
+        return "%02d:%02d" % (h, m)
+    conn.execute(
+        "UPDATE hotels SET inspect_percent=?, checkin_time=?, dnd_cutoff=?, "
+        "ot_daily_hours=?, ot_weekly_hours=?, break_after_hours=?, "
+        "idle_alert_minutes=?, idle_close_hours=? WHERE id=?",
+        (num(inspect, 0, 100, int), hm(checkin), hm(dnd), num(otd, 0, 24),
+         num(otw, 0, 80), num(brk, 0, 12), num(idle, 0, 600, int),
+         num(close, 0, 12), account["hotel_id"]))
+    conn.commit()

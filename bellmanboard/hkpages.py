@@ -36,6 +36,7 @@ _ICONS = {
     "pause": '<path d="M9 5v14M15 5v14"/>',
     "out": '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/>',
     "dnd": '<circle cx="12" cy="12" r="9"/><path d="M7.5 12h9"/>',
+    "found": '<path d="M20 7H4l1.5 13h13z"/><path d="M8 7a4 4 0 0 1 8 0"/>',
     "door": '<path d="M5 21V4a1 1 0 0 1 1-1h9l4 2v16"/><path d="M3 21h18"/><path d="M12 12h.01"/>',
 }
 
@@ -93,24 +94,61 @@ h1{margin:0;font-size:26px;line-height:1.25;color:#0d2149}
 label{font-weight:600}
 input[type=text],textarea{width:100%;min-height:52px;border:1.5px solid #dbe1ec;border-radius:10px;padding:12px 14px;font:inherit;font-size:17px;color:#1b2a47}
 .lang{display:flex;gap:8px}.lang .btn{min-height:48px;font-size:16px}
+.a2hs{font-size:14px}
+@media (display-mode: standalone){.a2hs{display:none}}
 """
 
 
-def _page(req, body, title, top="", foot=""):
-    acc = req.account
+HEAD = ('<meta name="viewport" content="width=device-width,initial-'
+        'scale=1,viewport-fit=cover"><meta name="theme-color" '
+        'content="#0d2149"><meta name="apple-mobile-web-app-capable" '
+        'content="yes"><meta name="mobile-web-app-capable" content="yes">'
+        '<meta name="apple-mobile-web-app-title" content="BellmanBoard">'
+        '<link rel="manifest" href="/hk/manifest.webmanifest"><link '
+        'rel="apple-touch-icon" href="/assets/apple-touch-icon.png">')
+
+
+def _page(req, body, title, top="", foot="", sig=None, poll=None,
+          tips=False):
     flash = req.flash()
     fl = ('<div class="flash %s" role="status">%s</div>'
           % ("err" if flash[0] == "err" else "ok", esc(_(flash[1])))
           if flash else "")
-    html = ('<!doctype html><html lang="%s"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-'
-            'scale=1,viewport-fit=cover"><meta name="theme-color" '
-            'content="#0d2149"><title>%s · BellmanBoard</title><style>%s'
-            '</style></head><body><div class="app">%s<main class="main">%s%s'
-            '</main>%s</div></body></html>'
-            % (i18n.get_lang(), esc(title), CSS, top, fl, body,
+    words = {"unsent": _("%d photos not sent yet. They will be sent "
+                         "automatically when there is a connection."),
+             "sending": _("Sending photos…"),
+             "offline": _("No connection. Nothing was lost: try again in "
+                          "a moment.")}
+    attrs = "".join(' data-t-%s="%s"' % (k, esc(v)) for k, v in words.items())
+    if sig is None and getattr(req, "hk_sig", None):
+        sig, poll = req.hk_sig, "/hk/state"
+    if sig and poll:
+        attrs += ' data-sig="%s" data-poll="%s"' % (esc(sig), esc(poll))
+    a2hs = ('<div class="a2hs flash ok">%s</div>' % esc(_(
+        "Tip: add BellmanBoard to your Home Screen (Share → Add to Home "
+        "Screen) to get updates and notifications.")))
+    notify = ('<button id="bb-allow-notify" class="btn" type="button" '
+              'hidden>%s</button>' % esc(_("Allow notifications")))
+    html = ('<!doctype html><html lang="%s"><head><meta charset="utf-8">%s'
+            '<title>%s · BellmanBoard</title><style>%s</style></head><body%s>'
+            '<div class="app">%s<main class="main">%s%s%s</main>%s</div>'
+            '<script src="/assets/app.js" defer></script></body></html>'
+            % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl, body,
+               a2hs + notify if tips else "",
                ('<div class="foot">%s</div>' % foot) if foot else ""))
     return html
+
+
+def offline_page():
+    return ('<!doctype html><html><head><meta charset="utf-8">%s<title>'
+            'BellmanBoard</title><style>%s</style></head><body><div class='
+            '"app"><main class="main"><div class="circle" style="background:'
+            '#f8efdb;color:#9a6a08">!</div><h1 class="center">No connection'
+            '</h1><p class="center muted">Pas de connexion</p><p class='
+            '"center muted">Your photos are kept on the phone and will be '
+            'sent when the connection is back.</p><a class="btn gold" href='
+            '"/hk">Try again · Réessayer</a></main></div></body></html>'
+            % (HEAD, CSS))
 
 
 def _top(req, status=None, back=None, title=None):
@@ -172,7 +210,41 @@ def _work_buttons(acc, primary, room_id=None, dnd=False):
 
 # ---------------------------------------------------------------- main
 
+def _signature(conn, acc):
+    """What the screen depends on; the phone polls it every 30 s."""
+    import hashlib
+    shift = hk.open_shift(conn, acc)
+    parts = [str(shift["id"]) if shift else "-",
+             shift["activity"] if shift else "",
+             "b" if shift and hk.open_break(conn, shift) else ""]
+    alert = ""
+    if shift and shift["activity"] == "rooms" and not hk.open_break(
+            conn, shift):
+        q = hk.my_queue(conn, acc)
+        if q:
+            r = q[0]
+            parts += [str(r["id"]), r["status"], str(r["urgent"]),
+                      str(bool(r["paused_at"]))]
+            if r["urgent"] and r["offered"] and r["status"] == "pending":
+                alert = _("URGENT: room %s") % r["number"]
+        else:
+            parts.append("waiting")
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16], alert
+
+
+def page_state(req):
+    import json
+    sig, alert = _signature(req.conn, req.account)
+    return Response(json.dumps({"sig": sig, "alert": alert}), 200,
+                    "application/json")
+
+
 def page_main(req):
+    req.hk_sig = _signature(req.conn, req.account)[0]
+    return _page_main(req)
+
+
+def _page_main(req):
     acc, conn = req.account, req.conn
     shift = hk.open_shift(conn, acc)
     if shift is None:
@@ -214,7 +286,7 @@ def _home(req):
             'href="/hk/more">%s%s</a></div>'
             % (ic("play"), esc(_("Start Shift")), ic("list", 20),
                esc(_("My Plan")), ic("dots", 20), esc(_("More Actions"))))
-    return _page(req, body, _("Home"), _top(req), foot)
+    return _page(req, body, _("Home"), _top(req), foot, tips=True)
 
 
 def page_start(req):
@@ -262,7 +334,7 @@ def _slots(n, total):
 
 def _photo_form(acc, room_id, label):
     return ('<form method="post" action="/hk/room/photos" enctype="multipart/'
-            'form-data" style="display:flex;flex-direction:column;gap:10px;'
+            'form-data" data-photos="1" data-autosend="1" style="display:flex;flex-direction:column;gap:10px;'
             'margin-top:16px">%s<input type="hidden" name="id" value="%d">'
             '<label class="btn navy file">%s%s<input type="file" '
             'name="photos" accept="image/*" capture="environment" multiple '
@@ -277,12 +349,24 @@ def _rooms(req, shift):
     room, mode = hk.current(conn, acc)
     top = _top(req, _status(shift))
     if room is None:
+        if not hk.hotel_has_rooms_left(conn, acc["hotel_id"]):
+            body = ('<div class="circle" style="background:#e5f3ea;color:'
+                    '#177a45">%s</div><h1 class="center">%s</h1><p class='
+                    '"center muted" style="font-size:18px">%s</p>'
+                    % (ic("check", 44), esc(_("All rooms are done")),
+                       esc(_("There are no more rooms today. If your work "
+                             "is finished, end your shift."))))
+            foot = (_post(acc, "/hk/shift/end", _("End Shift"), "btn gold",
+                          icon="power") +
+                    '<a class="btn" href="/hk/more">%s%s</a>'
+                    % (ic("dots", 20), esc(_("More Actions"))))
+            return _page(req, body, _("Rooms"), top, foot)
         body = ('<div class="circle" style="background:#e6edf8;color:#2f5aa8">'
                 '%s</div><h1 class="center">%s</h1><p class="center muted" '
                 'style="font-size:18px">%s</p>'
                 % (ic("bed", 44), esc(_("No room for you right now")),
-                   esc(_("Your next room will appear here as soon as it is "
-                         "ready. Pull down or tap Refresh."))))
+                   esc(_("Your next room will appear here by itself as soon "
+                         "as it is ready."))))
         foot = ('<a class="btn" href="/hk">%s</a><a class="btn" '
                 'href="/hk/more">%s%s</a>'
                 % (esc(_("Refresh")), ic("dots", 20), esc(_("More Actions"))))
@@ -356,6 +440,11 @@ def _rooms(req, shift):
                  'style="font:600 20px ui-monospace,monospace">%s</div></div>'
                  % (esc(_("Then")), esc(" · ".join(then)))) if then and \
         mode == "next" else ""
+    if hk.needs_break(conn, acc):
+        head = ('<div class="flash ok" style="display:flex;gap:10px;align-'
+                'items:center">%s<span>%s</span></div>'
+                % (ic("cup"), esc(_("Time for a break. Take it after this "
+                                    "room in More Actions.")))) + head
     body = ('%s<div class="card pad center" style="padding:26px 22px"><div '
             'class="muted">%s</div><div class="big"%s>%s</div><div '
             'style="font-size:18px;font-weight:500">%s</div>%s</div>%s%s'
@@ -392,7 +481,8 @@ def act_room_photos(req):
     if not stored:
         raise ValueError("take a photo first")
     room = hk._room(req.conn, int(req.f("id") or 0)) if req.f("id") else None
-    done = hk.add_photos(req.conn, req.account, req.f("id"), stored)
+    done = hk.add_photos(req.conn, req.account, req.f("id"), stored,
+                         (req.f("client_id") or "")[:64] or None)
     if done:
         raise Redirect("/hk", ("ok", _("Room %s is ready. Thank you!")
                                % (room["number"] if room else "")))
@@ -421,7 +511,7 @@ def page_problem(req):
             room = hk._room(req.conn, rid)
     status = ("%s %s" % (_("Room"), room["number"])) if room else ""
     body = ('<form method="post" action="/hk/problem" enctype="multipart/'
-            'form-data" class="card pad" style="display:flex;flex-direction:'
+            'form-data" data-photos="1" class="card pad" style="display:flex;flex-direction:'
             'column;gap:14px">%s<input type="hidden" name="room" value="%s">'
             '<h1 style="font-size:22px">%s</h1><label class="btn navy file">'
             '%s%s<input type="file" name="photo" accept="image/*" capture='
@@ -440,6 +530,42 @@ def page_problem(req):
     return _page(req, body, _("Maintenance"),
                  _top(req, status, back="/hk", title=_("Maintenance")),
                  '<a class="btn" href="/hk">%s</a>' % esc(_("Cancel")))
+
+
+def page_found(req):
+    acc, conn = req.account, req.conn
+    room, _mode = hk.current(conn, acc) if hk.open_shift(conn, acc) else \
+        (None, None)
+    body = ('<form method="post" action="/hk/found" enctype="multipart/form-'
+            'data" data-photos="1" class="card pad" style="display:flex;'
+            'flex-direction:column;gap:14px">%s<input type="hidden" name='
+            '"room" value="%s"><h1 style="font-size:22px">%s</h1>%s<label '
+            'class="btn navy file">%s%s<input type="file" name="photo" accept'
+            '="image/*" capture="environment" required aria-label="%s">'
+            '</label><label for="what">%s</label><input type="text" id="what"'
+            ' name="text" maxlength="300" placeholder="%s"><button class="btn'
+            ' gold" type="submit">%s</button></form><p class="muted small" '
+            'style="margin:0 4px">%s</p>'
+            % (csrf_field(acc), room["id"] if room else "",
+               esc(_("Found an item")),
+               ('<div class="muted">%s %s</div>' % (esc(_("Room")),
+                                                    esc(room["number"])))
+               if room else "", ic("cam"), esc(_("Take photo")),
+               esc(_("Take photo")), esc(_("What is it?")),
+               esc(_("Black phone charger, on the desk")), esc(_("Send")),
+               esc(_("Bring the item to the front desk. It is now in Lost "
+                     "& Found."))))
+    return _page(req, body, _("Lost & Found"),
+                 _top(req, back="/hk/more", title=_("Lost & Found")),
+                 '<a class="btn" href="/hk">%s</a>' % esc(_("Cancel")))
+
+
+def act_found(req):
+    photo = req.save_upload("photo")
+    hk.report_found(req.conn, req.account, req.f("text"),
+                    photo if photo[0] else None, req.f("room") or None)
+    raise Redirect("/hk", ("ok", _("Saved in Lost & Found. Please bring the "
+                                   "item to the front desk.")))
 
 
 def act_problem(req):
@@ -578,6 +704,8 @@ def page_more(req):
                                       _("Switch to %s")
                                       % _(ACT_LABEL[key]),
                                       {"activity": key}))
+    work.append(_row_link("/hk/found", "found", _("Found an item"),
+                          _("Lost & Found")))
     groups.append(work)
     groups.append([
         _row_link("/hk/hours", "clock", _("My hours"), _("This week")),
@@ -774,9 +902,41 @@ def page_setup(req):
                                                        'maxlength="80" '
                                                        'required>'),
                esc(_("Add"))), title))
-    hotel = conn.execute("SELECT hours_minus_breaks FROM hotels WHERE id=?",
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
                          (acc["hotel_id"],)).fetchone()
     if roles_mod.has_cap(acc, "settings.manage"):
+        pct = services.inspect_percent(conn, acc["hotel_id"])
+        blocks.append(card(
+            '<form method="post" action="/hk-setup/rules"><div class="grid '
+            'grid-3">%s%s%s%s%s%s%s%s</div>%s<button class="btn navy" type='
+            '"submit">%s</button></form>'
+            % (csrf_field(acc),
+               field(_("Rooms checked by a person, %"), '<input type="number"'
+                     ' name="inspect" min="0" max="100" value="%d">' % pct,
+                     _("100 with a Room Checker; 25 is the rule without "
+                       "one.")),
+               field(_("Check-in time"), '<input type="time" name="checkin" '
+                     'value="%s">' % esc(hotel["checkin_time"])),
+               field(_("DND alert after"), '<input type="time" name="dnd" '
+                     'value="%s">' % esc(hotel["dnd_cutoff"])),
+               field(_("Overtime after, hours a day"), '<input type="number" '
+                     'step="0.5" min="0" max="24" name="otd" value="%g">'
+                     % hotel["ot_daily_hours"]),
+               field(_("Overtime after, hours a week"), '<input type="number"'
+                     ' step="0.5" min="0" max="80" name="otw" value="%g">'
+                     % hotel["ot_weekly_hours"]),
+               field(_("Break reminder after, hours"), '<input type="number" '
+                     'step="0.5" min="0" max="12" name="brk" value="%g">'
+                     % hotel["break_after_hours"]),
+               field(_("Warn managers after no action, min"), '<input type='
+                     '"number" min="0" max="600" name="idle" value="%d">'
+                     % hotel["idle_alert_minutes"]),
+               field(_("Close a forgotten shift after, hours"), '<input type='
+                     '"number" step="0.5" min="0" max="12" name="close" '
+                     'value="%g">' % hotel["idle_close_hours"],
+                     _("Closed at the last action; the manager checks it in "
+                       "Timesheets. 0 = never.")),
+               "", esc(_("Save"))), _("Rules")))
         blocks.append(card(
             '<p class="sub">%s</p>%s'
             % (esc(_("How housekeepers' hours are counted in their weekly "
@@ -804,6 +964,15 @@ def act_setup_add(req):
 def act_setup_toggle(req):
     hk.set_task_active(req.conn, req.account, req.f("id"), req.f("on") == "1")
     raise Redirect("/hk-setup")
+
+
+def act_setup_rules(req):
+    hk.set_rules(req.conn, req.account, inspect=req.f("inspect"),
+                 checkin=req.f("checkin"), dnd=req.f("dnd"),
+                 otd=req.f("otd"), otw=req.f("otw"), brk=req.f("brk"),
+                 idle=req.f("idle"), close=req.f("close"))
+    req.audit("hk_rules_saved")
+    raise Redirect("/hk-setup", ("ok", _("Saved.")))
 
 
 def act_setup_hours(req):
@@ -869,6 +1038,9 @@ def page_timesheets(req):
             state = '<span class="pill %s">%s</span>' % (
                 "red" if hours_open >= 10 else "blue",
                 esc(_("open %.0f h") % hours_open))
+        if s["auto_closed"] and not s["edits"]:
+            state += ' <span class="pill red">%s</span>' % esc(
+                _("closed by the system — check"))
         if s["edits"]:
             state += ' <span class="pill gold">%s</span>' % esc(_("corrected"))
         own = s["account_id"] == acc["id"]
@@ -912,7 +1084,17 @@ def page_timesheets(req):
                    esc(e["reason"]), esc(e["editor"])]
                   for e in hk.shift_history(conn, acc)],
                  _("No corrections yet."))
-    return req.page(_("Timesheets"), card(period) + warn + card(table(
+    ot = table([_("Employee"), _("Worked, h"), _("Daily overtime, h"),
+                _("Weekly overtime, h")],
+               [[esc(n), "%.1f" % t, ('<b style="color:#a8322a">%.1f</b>' % d)
+                 if d else "0", ('<b style="color:#a8322a">%.1f</b>' % w)
+                 if w else "0"]
+                for n, t, d, w in hk.overtime_summary(conn, acc, d_from,
+                                                      d_to)],
+               _("No shifts."))
+    return req.page(_("Timesheets"), card(period) + warn + card(
+        ot, _("Hours and overtime"), _("Limits are set in Housekeeping → "
+                                       "Rules.")) + card(table(
         [_("Date"), _("Employee"), _("Role"), _("Start"), _("End"),
          _("Break, min"), "", _("Correct")], rows, _("No shifts.")),
         _("Shifts"), _("Open shifts come first. Times are hotel time.")) +
@@ -926,7 +1108,38 @@ def act_timesheet_edit(req):
     raise Redirect("/timesheets", ("ok", _("Shift corrected.")))
 
 
+def _touching(fn):
+    """Every action in the app counts as activity (idle rules)."""
+    def wrapped(req):
+        try:
+            return fn(req)
+        finally:
+            try:
+                hk.touch(req.conn, req.account)
+            except Exception:       # never hide the action's own result
+                pass
+    wrapped.__name__ = fn.__name__
+    return wrapped
+
+
 def register(app):
+    _add = app.add
+
+    def add(method, path, cap, fn):
+        if method == P and path.startswith("/hk/") and cap == CAP:
+            fn = _touching(fn)
+        _add(method, path, cap, fn)
+    app.add = add
+    try:
+        _register(app)
+    finally:
+        app.add = _add
+
+
+def _register(app):
+    app.add(G, "/hk/state", CAP, page_state)
+    app.add(G, "/hk/found", CAP, page_found)
+    app.add(P, "/hk/found", CAP, act_found)
     app.add(G, "/hk", CAP, page_main)
     app.add(G, "/hk/start", CAP, page_start)
     app.add(P, "/hk/shift/start", CAP, act_shift_start)
@@ -956,6 +1169,7 @@ def register(app):
     app.add(P, "/hk-setup/add", "HOTEL:laundry.manage", act_setup_add)
     app.add(P, "/hk-setup/toggle", "HOTEL:laundry.manage", act_setup_toggle)
     app.add(P, "/hk-setup/hours", "HOTEL:settings.manage", act_setup_hours)
+    app.add(P, "/hk-setup/rules", "HOTEL:settings.manage", act_setup_rules)
     app.add(P, "/rooms/priority", "HOTEL:rooms.status", act_board_priority)
     app.add(P, "/rooms/park", "HOTEL:rooms.status", act_board_park)
     app.add(G, r"/tickets/photo/(?P<id>\d+)", "HOTEL:tickets.view",

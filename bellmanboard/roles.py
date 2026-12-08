@@ -90,6 +90,7 @@ _GM = set(CAPS) - PLATFORM_CAPS - {"hk.work"}   # the phone app is HK only
 _STAFF_MGMT = {"staff.manage"}
 
 _FOM = {
+    "inspections.view", "inspections.perform",   # checks without a Room Checker
     "timesheets.edit",
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
     "day.manage", "timers.view", "floorplan.view", "tv.view",

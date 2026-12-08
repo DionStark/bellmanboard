@@ -131,8 +131,11 @@ class PlanningTest(unittest.TestCase):
         room, _m = hk.current(self.conn, self.maria)
         hk.start_room(self.conn, self.maria, room["id"])
         self._finish(self.maria, room)
-        services.check_room(self.conn, acct(self.conn, self.ids["checker"]),
-                            room["id"], passed=False, note="Dust")
+        checker = acct(self.conn, self.ids["checker"])
+        services.add_inspection_photo(self.conn, checker, room["id"],
+                                      "i.jpg", "image/jpeg")
+        services.check_room(self.conn, checker, room["id"], passed=False,
+                            note="Dust")
         cur, mode = hk.current(self.conn, self.maria)
         self.assertEqual(cur["id"], room["id"])
         hk.start_room(self.conn, self.maria, room["id"])
@@ -142,9 +145,45 @@ class PlanningTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hk.stop_room(self.conn, self.maria, room["id"])
 
-    def test_without_checker_the_room_is_ready_at_once(self):
+    def test_without_checker_a_quarter_of_rooms_waits_for_a_manager(self):
         services.set_hotel_role_enabled(self.conn, acct(
             self.conn, self.ids["owner"]), self.hid, "CHECKER", False)
+        self.assertEqual(services.inspect_percent(self.conn, self.hid), 25)
+        old = services._rand
+        services._rand = lambda: 0.99          # luck never picks
+        try:
+            hk.start_shift(self.conn, self.maria, "rooms")
+            statuses = []
+            while True:
+                room, _m = hk.current(self.conn, self.maria)
+                if room is None:
+                    break
+                hk.start_room(self.conn, self.maria, room["id"])
+                self._finish(self.maria, room)
+                statuses.append(self.conn.execute(
+                    "SELECT status FROM day_rooms WHERE id=?",
+                    (room["id"],)).fetchone()[0])
+        finally:
+            services._rand = old
+        waiting = statuses.count("awaiting_check")
+        self.assertEqual(len(statuses), 6)
+        self.assertEqual(waiting, int(6 * 0.25))   # never below the share
+        self.assertEqual(statuses.count("done"), 6 - waiting)
+        # a manager (no checker here) checks it on the phone, photo first
+        fom = acct(self.conn, self.ids["fom"])
+        picked = self.conn.execute(
+            "SELECT id FROM day_rooms WHERE status='awaiting_check' AND "
+            "hotel_id=?", (self.hid,)).fetchone()
+        if picked:
+            with self.assertRaises(ValueError):
+                services.check_room(self.conn, fom, picked[0])
+            services.add_inspection_photo(self.conn, fom, picked[0],
+                                          "f.jpg", "image/jpeg")
+            services.check_room(self.conn, fom, picked[0])
+
+    def test_without_checker_the_room_is_ready_at_once(self):
+        self.conn.execute("UPDATE hotels SET inspect_percent=0")
+        self.conn.commit()
         hk.start_shift(self.conn, self.maria, "rooms")
         room, _m = hk.current(self.conn, self.maria)
         hk.start_room(self.conn, self.maria, room["id"])

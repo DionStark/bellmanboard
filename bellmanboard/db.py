@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS hotels (
     manual_day_upload INTEGER NOT NULL DEFAULT 1,
     planned_rooms INTEGER NOT NULL DEFAULT 0,
     hours_minus_breaks INTEGER NOT NULL DEFAULT 1,
+    inspect_percent INTEGER,                   -- NULL: 100 with Room
+                                               -- Checker, else 25
+    checkin_time TEXT NOT NULL DEFAULT '15:00',
+    dnd_cutoff TEXT NOT NULL DEFAULT '14:00',
+    ot_daily_hours REAL NOT NULL DEFAULT 8,
+    ot_weekly_hours REAL NOT NULL DEFAULT 40,
+    break_after_hours REAL NOT NULL DEFAULT 5,
+    idle_alert_minutes INTEGER NOT NULL DEFAULT 45,
+    idle_close_hours REAL NOT NULL DEFAULT 3,
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0
@@ -204,6 +213,7 @@ CREATE TABLE IF NOT EXISTS day_rooms (
     offered INTEGER NOT NULL DEFAULT 0,        -- shown to the housekeeper
     paused_at TEXT,                            -- set aside for URGENT
     hold_until TEXT,                           -- guests still in: retry
+    inspect_required INTEGER NOT NULL DEFAULT 0,  -- picked for a check
     UNIQUE (hotel_id, room_id, date)
 );
 CREATE INDEX IF NOT EXISTS ix_day_rooms_day ON day_rooms(hotel_id, date);
@@ -231,7 +241,8 @@ CREATE TABLE IF NOT EXISTS clean_photos (
     content_type TEXT NOT NULL DEFAULT 'image/jpeg',
     uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
     uploaded_at TEXT NOT NULL,
-    attempt INTEGER NOT NULL DEFAULT 0    -- 0, then 1 after a failed check
+    attempt INTEGER NOT NULL DEFAULT 0,   -- 0, then 1 after a failed check
+    client_id TEXT                        -- phone's id: no duplicates
 
 );
 
@@ -456,7 +467,9 @@ CREATE TABLE IF NOT EXISTS shifts (
     break_minutes INTEGER NOT NULL DEFAULT 0,
     recorded_by INTEGER REFERENCES accounts(id),
     activity TEXT NOT NULL DEFAULT '',          -- rooms | laundry | areas
-    source TEXT NOT NULL DEFAULT 'manual'       -- manual | app
+    source TEXT NOT NULL DEFAULT 'manual',      -- manual | app
+    last_activity TEXT,                         -- last action in the app
+    auto_closed INTEGER NOT NULL DEFAULT 0      -- closed by the system
 );
 
 -- Every manager correction of a shift (forgotten End Shift and the like).
@@ -512,6 +525,16 @@ CREATE TABLE IF NOT EXISTS hk_day_plan (
     UNIQUE (hotel_id, date, account_id)
 );
 
+CREATE TABLE IF NOT EXISTS lostfound_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    item_id INTEGER NOT NULL REFERENCES lost_found(id),
+    stored_name TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
+    uploaded_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ticket_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
@@ -549,7 +572,24 @@ CREATE TABLE IF NOT EXISTS pms_connections (
     active INTEGER NOT NULL DEFAULT 1,
     last_sync_at TEXT NOT NULL DEFAULT '',
     last_status TEXT NOT NULL DEFAULT '',
-    last_detail TEXT NOT NULL DEFAULT ''
+    last_detail TEXT NOT NULL DEFAULT '',
+    writeback_enabled INTEGER NOT NULL DEFAULT 0,
+    writeback_url TEXT NOT NULL DEFAULT '',     -- may hold {room} {status}
+    writeback_method TEXT NOT NULL DEFAULT 'POST',
+    writeback_body TEXT NOT NULL DEFAULT ''     -- JSON template
+);
+
+-- Room statuses waiting to be sent back to the hotel's PMS.
+CREATE TABLE IF NOT EXISTS pms_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    room_number TEXT NOT NULL,
+    status TEXT NOT NULL,                       -- clean | inspected | dirty
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at TEXT NOT NULL,
+    sent_at TEXT,
+    error TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS pms_sync_log (
@@ -744,9 +784,38 @@ def _m6_photo_attempt(conn):
                      "NOT NULL DEFAULT 0")
 
 
-SCHEMA_VERSION = 6
+def _m7_ops_rules(conn):
+    adds = [
+        ("hotels", "inspect_percent", "INTEGER"),
+        ("hotels", "checkin_time", "TEXT NOT NULL DEFAULT '15:00'"),
+        ("hotels", "dnd_cutoff", "TEXT NOT NULL DEFAULT '14:00'"),
+        ("hotels", "ot_daily_hours", "REAL NOT NULL DEFAULT 8"),
+        ("hotels", "ot_weekly_hours", "REAL NOT NULL DEFAULT 40"),
+        ("hotels", "break_after_hours", "REAL NOT NULL DEFAULT 5"),
+        ("hotels", "idle_alert_minutes", "INTEGER NOT NULL DEFAULT 45"),
+        ("hotels", "idle_close_hours", "REAL NOT NULL DEFAULT 3"),
+        ("day_rooms", "inspect_required", "INTEGER NOT NULL DEFAULT 0"),
+        ("shifts", "last_activity", "TEXT"),
+        ("shifts", "auto_closed", "INTEGER NOT NULL DEFAULT 0"),
+        ("clean_photos", "client_id", "TEXT"),
+        ("pms_connections", "writeback_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("pms_connections", "writeback_url", "TEXT NOT NULL DEFAULT ''"),
+        ("pms_connections", "writeback_method", "TEXT NOT NULL DEFAULT 'POST'"),
+        ("pms_connections", "writeback_body", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    for table, col, decl in adds:
+        if col not in _columns(conn, table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                         % (table, col, decl))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_client ON "
+                 "clean_photos(day_room_id, client_id) WHERE client_id IS "
+                 "NOT NULL")
+
+
+SCHEMA_VERSION = 7
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
-              (5, [_m5_hold_until]), (6, [_m6_photo_attempt])]
+              (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
+              (7, [_m7_ops_rules])]
 
 
 def _columns(conn, table):

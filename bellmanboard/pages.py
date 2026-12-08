@@ -123,7 +123,8 @@ def page_rooms(req):
     actions = ""
     if roles_mod.has_cap(acc, "tv.view"):
         actions = '<a class="btn" href="/rooms/tv">%s</a>' % esc(_("TV mode"))
-    return req.page(_("Rooms"), _date_form("/rooms", day) +
+    attention = _attention(req) if day == req.today() else ""
+    return req.page(_("Rooms"), attention + _date_form("/rooms", day) +
                     '<div class="grid grid-6 mt">%s</div>' % tiles + board
                     + manage, subtitle="%s · %s" % (acc["hotel_name"], day),
                     head_actions=actions)
@@ -152,12 +153,8 @@ def _rooms_actions(req, rows, day):
                                     {"id": r["id"]}, _("Finish"),
                                     "btn small navy"))
         if can_check and r["status"] == "awaiting_check":
-            acts.append(post_button(acc, "/rooms/check",
-                                    {"id": r["id"], "result": "pass"},
-                                    _("Pass"), "btn small navy"))
-            acts.append(post_button(acc, "/rooms/check",
-                                    {"id": r["id"], "result": "return"},
-                                    _("Return"), "btn small danger"))
+            acts.append('<a class="btn small navy" href="/inspect/%d">%s</a>'
+                        % (r["id"], esc(_("Check with photo"))))
         if can_dnd and r["status"] != "done":
             acts.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "dnd", "value": "0" if r["dnd"]
@@ -951,13 +948,10 @@ def page_inspections(req):
     if can and awaiting:
         checks = card(table([_("Room"), _("Cleaned by"), ""], [
             [esc(r["number"]), esc(r["assignee_name"] or "—"),
-             post_button(acc, "/rooms/check", {"id": r["id"],
-                                               "result": "pass"},
-                         _("Pass"), "btn small navy") +
-             post_button(acc, "/rooms/check", {"id": r["id"],
-                                               "result": "return"},
-                         _("Return"), "btn small danger")]
-            for r in awaiting]), _("Rooms waiting for a check"))
+             '<a class="btn small navy" href="/inspect/%d">%s</a>'
+             % (r["id"], esc(_("Check with photo")))]
+            for r in awaiting]), _("Rooms waiting for a check"),
+            _("Open on a phone: /inspect"))
     return req.page(_("Room Inspections"), _date_form(
         "/room-inspections", day) + checks + card(
         table([_("Time"), _("Room"), _("Checker"), _("Status"), ""], rows,
@@ -1246,7 +1240,118 @@ def page_stats(req):
                         _("Laundry, min"), _("Areas, min")], rows),
                  _("By employee")))
     return req.page(_("Statistics"), body,
-                    subtitle="%s — %s" % (d_from, d_to))
+                    subtitle="%s — %s" % (d_from, d_to),
+                    head_actions='<a class="btn" href="/stats/rooms?from=%s'
+                    '&to=%s">%s</a>' % (esc(d_from), esc(d_to),
+                                        esc(_("By room"))))
+
+
+def page_stats_rooms(req):
+    """Statistics by room (asked by the client): which rooms are cleaned
+    most, which take longest, which come back from checks, DND, guests
+    still in, repair tickets -- as charts, with a per-room drill-down."""
+    acc, conn = req.account, req.conn
+    d_from, d_to = _period(req)
+    rooms = stats.room_stats(conn, acc["hotel_id"], d_from, d_to)
+    navy, gold, red, purple, teal = ("#2f5aa8", "#b98c2e", "#a8322a",
+                                     "#64449b", "#177a45")
+
+    def top(key, colour, n=12, unit=""):
+        rows = sorted((r for r in rooms if r[key]),
+                      key=lambda r: (-r[key], r["number"]))[:n]
+        return bar_chart([(r["number"], r[key], colour) for r in rows], unit)
+    floors = {}
+    for r in rooms:
+        f = ("%s · " % r["building"] if r["building"] else "") + (
+            _("Floor %s") % r["floor"] if r["floor"] else _("No floor"))
+        floors.setdefault(f, [0, 0.0])
+        floors[f][0] += r["cleans"]
+        floors[f][1] += r["minutes"]
+    most = rooms[0] if rooms else None
+    slow = max((r for r in rooms if r["cleans"]), key=lambda r: r["avg"],
+               default=None)
+    back = max(rooms, key=lambda r: r["returns"], default=None)
+    kpis = [
+        (_("Rooms with activity"), len(rooms), _("in the period")),
+        (_("Cleaned most"), most["number"] if most and most["cleans"]
+         else "—", _("%d cleans") % (most["cleans"] if most else 0)),
+        (_("Slowest on average"), slow["number"] if slow else "—",
+         _("%s min (standard %s)") % (slow["avg"], slow["avg_standard"])
+         if slow else ""),
+        (_("Sent back most"), back["number"] if back and back["returns"]
+         else "—", _("%d failed checks") % (back["returns"] if back else 0)),
+    ]
+    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
+                       '<div class="k-value">%s</div><div class="k-note">%s'
+                       '</div></div>' % (esc(a), esc(b), esc(c))
+                       for a, b, c in kpis)
+    pick = req.query.get("room", "")
+    detail = ""
+    if pick:
+        room = conn.execute("SELECT * FROM rooms WHERE hotel_id=? AND "
+                            "number=?", (acc["hotel_id"], pick)).fetchone()
+        if room:
+            days, people = stats.room_history(conn, acc["hotel_id"],
+                                              room["id"], d_from, d_to)
+            detail = card(
+                '<div class="grid grid-2"><div class="chart-wrap">%s</div>'
+                '<div class="chart-wrap">%s</div></div><h3 class="mt">%s</h3>'
+                '%s' % (line_chart([(d[5:], n) for d, n, _a in days],
+                                   _("Cleans per day")),
+                        line_chart([(d[5:], a) for d, n, a in days if n],
+                                   _("Minutes per clean")),
+                        esc(_("Who cleaned it")),
+                        bar_chart([(n, c, col) for n, c, col in people],
+                                  _("times"))),
+                _("Room %s") % room["number"],
+                _("cleans per day and minutes per clean"))
+    choose = ('<form method="get" action="/stats/rooms" style="display:flex;'
+              'gap:10px;align-items:end;flex-wrap:wrap"><input type="hidden" '
+              'name="from" value="%s"><input type="hidden" name="to" value='
+              '"%s">%s<button class="btn" type="submit">%s</button></form>'
+              % (esc(d_from), esc(d_to), field(
+                  _("One room"), '<input name="room" value="%s" size="8">'
+                  % esc(pick)), esc(_("Show"))))
+    table_rows = [['<a href="/stats/rooms?from=%s&to=%s&room=%s">%s</a>'
+                   % (esc(d_from), esc(d_to), esc(r["number"]),
+                      esc(r["number"])), esc(r["floor"] or "—"),
+                   str(r["cleans"]), str(r["checkouts"]),
+                   str(r["stayovers"]), str(r["arrivals"]),
+                   "%s / %s" % (r["avg"], r["avg_standard"]),
+                   str(r["returns"]), str(r["dnd"]), str(r["guests_in"]),
+                   str(r["tickets"])] for r in rooms]
+    body = (_period_form("/stats/rooms", d_from, d_to) +
+            '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+            card(choose) + detail +
+            '<div class="grid grid-2">%s%s</div>' % (
+                card(top("cleans", navy, unit=_("cleans")),
+                     _("Cleaned most often")),
+                card(top("avg", gold, unit=_("min")),
+                     _("Longest average clean"),
+                     _("actual minutes per clean, pauses excluded"))) +
+            '<div class="grid grid-2">%s%s</div>' % (
+                card(top("returns", red, unit=_("times")),
+                     _("Sent back by checks")),
+                card(top("tickets", purple, unit=_("tickets")),
+                     _("Repair tickets"))) +
+            '<div class="grid grid-2">%s%s</div>' % (
+                card(donut([(_("Do Not Disturb"),
+                             sum(r["dnd"] for r in rooms), "#64449b"),
+                            (_("Guests still in"),
+                             sum(r["guests_in"] for r in rooms), gold)]),
+                     _("Door events"), _("all rooms")),
+                card(bar_chart([(f, v[0], teal) for f, v in
+                                sorted(floors.items())], _("cleans")),
+                     _("Cleans by floor"))) +
+            card(table([_("Room"), _("Floor"), _("Cleans"), _("Check-out"),
+                        _("Stayover"), _("Arrival"),
+                        _("Avg / standard, min"), _("Sent back"), _("DND"),
+                        _("Guests in"), _("Tickets")], table_rows,
+                       _("Nothing found.")), _("All rooms")))
+    return req.page(_("Statistics by room"), body, active="/stats",
+                    subtitle="%s — %s" % (d_from, d_to),
+                    head_actions='<a class="btn" href="/stats?from=%s&to=%s">'
+                    '%s</a>' % (esc(d_from), esc(d_to), esc(_("By employee"))))
 
 
 def page_stats_person(req):
@@ -1283,15 +1388,33 @@ def page_history(req):
                          esc(r["returned_count"])] for r in rows])))
 
 
+def _attention(req):
+    """Live warnings for managers (housekeeping, check-in, overtime)."""
+    from . import hk
+    acc = req.account
+    if not roles_mod.has_cap(acc, "timesheets.edit") and \
+            not roles_mod.has_cap(acc, "inspections.perform"):
+        return ""
+    items = hk.manager_alerts(req.conn, acc["hotel_id"])
+    if not items:
+        return ""
+    return card("".join(
+        '<div class="log-line"><span>%s</span><span>%s <a href="%s">%s</a>'
+        '</span></div>' % (pill(_("Now") if lvl == "red" else _("Check"),
+                                "red" if lvl == "red" else "amber"),
+                           esc(text), href, esc(_("Open")))
+        for lvl, text, href in items), _("Needs attention"))
+
+
 def page_alerts(req):
     day = req.today()
     items = services.day_alerts(req.conn, req.account, day)
     lines = "".join('<div class="log-line"><span class="lt mono">%s</span>'
                     '<span>%s</span></div>' % (esc(i["time"]), esc(i["text"]))
                     for i in items)
-    return req.page(_("Alerts"), card(lines or '<div class="empty-note">%s'
-                                      '</div>' % esc(_("Nothing yet today."))),
-                    subtitle=day)
+    return req.page(_("Alerts"), _attention(req) + card(
+        lines or '<div class="empty-note">%s</div>'
+        % esc(_("Nothing yet today."))), subtitle=day)
 
 
 # -------------------------------------------------------- misc hotel pages
@@ -1789,6 +1912,7 @@ def register(app):
     app.add(G, r"/reports/file/(?P<id>\d+)", hp + "reports.view",
             report_file)
     app.add(G, "/stats", hp + "stats.view", page_stats)
+    app.add(G, "/stats/rooms", hp + "stats.view", page_stats_rooms)
     app.add(G, r"/stats/person/(?P<id>\d+)", hp + "stats.person",
             page_stats_person)
     app.add(G, "/history", hp + "history.view", page_history)

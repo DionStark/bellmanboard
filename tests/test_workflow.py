@@ -67,12 +67,20 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             services.start_clean(self.conn, hks, dr)
         services.finish_clean(self.conn, hks, dr)
+        with self.assertRaises(ValueError):          # photo required
+            services.check_room(self.conn, checker, dr, passed=False)
+        services.add_inspection_photo(self.conn, checker, dr, "i.jpg",
+                                      "image/jpeg")
         services.check_room(self.conn, checker, dr, passed=False)
         row = self.conn.execute("SELECT status, returned_count FROM "
                                 "day_rooms WHERE id=?", (dr,)).fetchone()
         self.assertEqual((row[0], row[1]), ("pending", 1))
         services.start_clean(self.conn, hks, dr)
         services.finish_clean(self.conn, hks, dr)
+        with self.assertRaises(ValueError):    # the old photo is not enough
+            services.check_room(self.conn, checker, dr)
+        services.add_inspection_photo(self.conn, checker, dr, "j.jpg",
+                                      "image/jpeg")
         services.check_room(self.conn, checker, dr)
         sessions = self.conn.execute("SELECT COUNT(*) FROM cleaning_sessions "
                                      "WHERE day_room_id=?", (dr,)).fetchone()
@@ -339,6 +347,9 @@ class WorkflowTest(unittest.TestCase):
                              self.ids["maria"])
         services.start_clean(self.conn, hks, self.board["101"]["id"])
         services.finish_clean(self.conn, hks, self.board["101"]["id"])
+        services.add_inspection_photo(self.conn, checker,
+                                      self.board["101"]["id"], "k.jpg",
+                                      "image/jpeg")
         services.check_room(self.conn, checker, self.board["101"]["id"])
         today = day(self.conn, self.ids)
         v = stats.metric_values(self.conn, self.ids["hotel"], today, today)
