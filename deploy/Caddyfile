@@ -1,0 +1,14 @@
+# BellmanBoard behind Caddy (automatic HTTPS via Let's Encrypt).
+# Copy to /etc/caddy/Caddyfile, set the domain, `systemctl reload caddy`.
+# DNS for the domain must point at this server first.
+app.example.com {
+	encode gzip
+	request_body {
+		max_size 25MB
+	}
+	header -Server
+	# The app sets its own CSP, HSTS, X-Frame-Options and friends.
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}

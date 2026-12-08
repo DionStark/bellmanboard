@@ -1,0 +1,23 @@
+[Unit]
+Description=BellmanBoard hotel operations panel
+After=network.target
+
+[Service]
+Type=simple
+User=bellman
+Group=bellman
+WorkingDirectory=/opt/bellmanboard/app
+EnvironmentFile=/opt/bellmanboard/env.production
+ExecStart=/usr/bin/python3 -m bellmanboard serve --db /opt/bellmanboard/data/bellmanboard.db --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=5
+# Hardening: the service sees only its own data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/bellmanboard/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

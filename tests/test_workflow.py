@@ -4,7 +4,7 @@ and the pyramid, supplies, vacation delegation, PMS profiles."""
 import json
 import os
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from helpers import acct, day, load_board, make_fixture
 
@@ -303,10 +303,11 @@ class WorkflowTest(unittest.TestCase):
         services.set_hotel_role_enabled(self.conn, owner, self.ids["hotel"],
                                         "RDM", False)
         self.assertEqual(reports.recipients(self.conn, ehk), ["AGM"])
-        rows = xlsxio.read_rows(open(os.path.join(
-            self.ids["_tmp"], self.conn.execute(
-                "SELECT stored_name FROM report_runs WHERE id=?",
-                (run,)).fetchone()[0]), "rb").read())
+        stored = self.conn.execute(
+            "SELECT stored_name FROM report_runs WHERE id=?",
+            (run,)).fetchone()[0]
+        with open(os.path.join(self.ids["_tmp"], stored), "rb") as fh:
+            rows = xlsxio.read_rows(fh.read())
         self.assertEqual(rows[0][0], "Weekly")
         fom = self.a("fom")
         with self.assertRaises(LookupError):

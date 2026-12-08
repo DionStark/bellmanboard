@@ -1,7 +1,6 @@
 """Security over HTTP: every role x every POST route, the attacks found by
 the audit (C-1, C-2, H-1..H-4, M-1..M-3), cross-hotel isolation,
 sessions, CSRF, headers."""
-import os
 import sqlite3
 import unittest
 
@@ -37,6 +36,7 @@ class SecurityHttpTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        cls.conn.close()
 
     def client(self, key):
         c = Client(self.port)

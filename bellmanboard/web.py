@@ -39,7 +39,8 @@ _EXTRA_CSS = """
 /* Server-rendered additions: forms instead of JS buttons, same look. */
 form.inline{display:inline}
 .seg form{display:contents}
-a.nav-item{text-decoration:none}
+a.nav-item,a.btn,.mobile-nav a{text-decoration:none}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .room{font:inherit;color:inherit;text-align:center}
 .room .rt{font-size:11px;color:var(--muted);margin-top:2px}
 .room .rx{display:flex;gap:4px;justify-content:center;margin-top:4px;flex-wrap:wrap}
@@ -62,7 +63,7 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 @media (max-width:860px){.sidebar{display:none}.shell{flex-direction:column}.main{padding:16px}
 .grid-4,.grid-3{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}
-.topbar .date-chip{display:none}.mobile-nav{display:flex!important}}
+.topbar .date-chip,.topbar .person{display:none}.topbar{gap:8px;padding:0 12px}.mobile-nav{display:flex!important}}
 .mobile-nav{display:none;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
 .mobile-nav a{white-space:nowrap;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;color:var(--navy);text-decoration:none}
 .mobile-nav a.active{background:var(--navy);color:#fff}
@@ -388,11 +389,9 @@ def donut(parts):
             'stroke-dashoffset="%.2f"><title>%s: %s</title></circle>'
             % (r, colour, share * c, c, -offset * c, esc(label), value))
         offset += share
-        legend.append('<div>%s %s — <b>%s</b></div>'
-                      % (pill("", "gray").replace(
-                          'class="pill gray"',
-                          'class="pill" style="background:%s"' % colour),
-                         esc(label), value))
+        legend.append('<div><span class="swatch" style="background:%s">'
+                      '</span>%s — <b>%s</b></div>'
+                      % (colour, esc(label), value))
     return ('<div style="display:flex;gap:18px;align-items:center;'
             'flex-wrap:wrap"><svg width="160" height="160" viewBox="0 0 160 '
             '160" style="transform:rotate(-90deg)">%s</svg><div class="stack">'

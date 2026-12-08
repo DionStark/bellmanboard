@@ -10,10 +10,10 @@ import sqlite3
 import time
 import unittest
 
-from helpers import (PASSWORD, Client, acct, day, load_board, make_fixture,
+from helpers import (PASSWORD, Client, acct, load_board, make_fixture,
                      start_server)
 
-from bellmanboard import (auth, backup, cli, clock, integrations, opsconsole,
+from bellmanboard import (auth, backup, cli, integrations, opsconsole,
                           scheduler, services)
 
 

@@ -1,36 +1,26 @@
-# BellmanBoard — clean build v2
+# BellmanBoard
 
-A from-scratch rebuild of the BellmanBoard hotel operations panel.
-The previous production site remains the working draft; this codebase
-re-implements its approved design, screens and workflows with a clean
-architecture and personal accounts (no role switcher, no demo data).
+Hotel operations panel: room board, day plan from the PMS, cleaning and
+inspections with photos, repair tickets, guest requests, handover, day
+log, statistics, report templates with a reporting pyramid, supplies,
+planned maintenance, incidents, rounds, minibar, timesheet and payroll,
+an Operator console, and optional API / webhooks / single sign-on.
 
-**Stack:** Python 3 standard library only, SQLite. No dependencies to
-install.
+**Stack:** Python 3.11+ standard library only, SQLite. No packages to
+install.  Interface in English and French.
 
-## Run from a clean checkout
+## Run locally (offline)
 
 ```bash
-# 1. Create the first Owner (password via environment, never in code)
-BB_OWNER_PASSWORD='choose-a-password' \
-  python3 -m bellmanboard init-owner --db data/bellmanboard.db \
-  --email owner@example.com --name "Olga Owner"
-
-# 2. (Audit/demo fixture) one hotel, a GM, two Maintenance workers
-#    with different task assignments, one account per other role
-python3 -m bellmanboard seed-test --db data/bellmanboard.db \
-  --password 'audit-test-2026'
-
-# 3. Serve
-BB_SECRET='a-long-random-string' \
-  python3 -m bellmanboard serve --db data/bellmanboard.db \
-  --host 127.0.0.1 --port 8080
+export BB_OWNER_PASSWORD='choose-a-long-password'
+python3 -m bellmanboard init-owner --db data/bb.db --email owner@example.com --name "Owner"
+# optional demo fixture (one hotel, people for every role):
+BB_TEST_PASSWORD='choose-another-password' python3 -m bellmanboard seed-test --db data/bb.db
+BB_COOKIE_SECURE=0 BB_SECRET="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+  python3 -m bellmanboard serve --db data/bb.db --port 8080
 ```
-
-Open http://127.0.0.1:8080 and sign in. The Owner creates hotels and
-enables the roles each hotel needs; the hotel's General Manager then
-creates a personal account for every staff member. Each person signs
-in with their own login and sees only their role's workspace.
+Open http://127.0.0.1:8080. (`BB_COOKIE_SECURE=0` only for plain-http
+local testing; production runs behind HTTPS — see `deploy/RUNBOOK.md`.)
 
 ## Tests
 
@@ -40,20 +30,19 @@ python3 -m unittest discover -s tests
 
 ## Layout
 
-- `bellmanboard/db.py` — schema and migrations (empty install).
-- `bellmanboard/auth.py` — personal accounts, PBKDF2 passwords,
-  sessions; role/password/active changes invalidate open sessions.
-- `bellmanboard/roles.py` — role catalogue and permission matrix.
-- `bellmanboard/services.py` — all business logic; every call
-  re-checks capability, hotel isolation and record ownership.
-- `bellmanboard/stats.py` — per-employee statistics, team
-  productivity, report metrics (free date range, history kept
-  forever).
-- `bellmanboard/webpanel.py` — the HTTP panel. Its stylesheet is the
-  owner-approved prototype CSS, shipped verbatim in
-  `bellmanboard/assets/panel.css`.
-- `bellmanboard/backup.py` — sqlite backup API + integrity check.
-- `bellmanboard/cli.py` — init-owner / seed-test / serve / backup.
+| Module | What it does |
+|---|---|
+| `roles.py` | role catalogue and capability matrix (owner decisions) |
+| `auth.py` | accounts, PBKDF2 passwords, hashed sessions, lockout, 2FA, reset links, audit |
+| `services.py` | core business rules; every call re-checks capability, hotel and record rules |
+| `stats.py`, `reports.py`, `xlsxio.py` | statistics, report templates (.xlsx), pyramid |
+| `pms.py` | PMS connector by configuration (HotelKey, Opera, Generic presets) |
+| `modules.py`, `payroll.py` | planned maintenance, incidents, rounds, minibar; timesheet |
+| `integrations.py` | read-only API, signed webhooks, OpenID Connect SSO |
+| `opsconsole.py`, `scheduler.py`, `backup.py` | Operator console, background jobs, backups |
+| `web.py`, `pages.py`, `adminpages.py` | HTTP layer, pages, security headers |
+| `clock.py`, `i18n.py` | hotel-local time, English/French |
 
-See `docs/` for architecture, data model, the permissions table and
-the transfer table from the draft.
+Documents: `docs/DECISIONS.md` (owner decisions), `docs/ROLES.md`
+(who can do what), `docs/SECURITY.md`, `docs/PMS.md`,
+`docs/AUDIT_FIXES.md` (audit finding → fix → test), `deploy/RUNBOOK.md`.

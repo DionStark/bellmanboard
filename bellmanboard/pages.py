@@ -1074,7 +1074,8 @@ def page_reports(req):
                          esc(r["created_at"][:16].replace("T", " ")), acts])
     inbox = reports.inbox_count(conn, acc)
     body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
-        _("No report templates are assigned to your role.")))
+        _("No templates yet. Upload a sample of a finished report above.")
+        if manage else _("No report templates are assigned to your role.")))
     return req.page(_("Reports"), upload + body + card(
         table([_("Report"), _("Period"), _("Author"), _("Created"), ""],
               run_rows), _("Generated reports"),

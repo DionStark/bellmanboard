@@ -104,3 +104,8 @@ FR = {
     "Rooms cleaned": "Chambres nettoyées",
     "Vacation": "Congés", "Deputy": "Adjoint",
 }
+
+
+from .i18n_fr import FR_EXTRA  # noqa: E402
+
+FR.update(FR_EXTRA)
