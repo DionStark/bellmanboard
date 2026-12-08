@@ -1,0 +1,94 @@
+"""Time helpers.
+
+Stored timestamps are UTC ISO-8601 strings.  Everything a person sees
+or filters by -- "today", the board's day, time-of-day filters, report
+periods -- is the HOTEL's local time (hotels.timezone), never the
+server's clock and never UTC.
+"""
+from datetime import datetime, timezone
+
+try:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
+    ZoneInfoNotFoundError = Exception
+
+DEFAULT_TZ = "America/Edmonton"
+_override_now = None
+
+
+def set_now(dt):
+    """Test hook: freeze 'now' (a timezone-aware datetime) or None."""
+    global _override_now
+    _override_now = dt
+
+
+def now_utc():
+    if _override_now is not None:
+        return _override_now.astimezone(timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def iso(dt=None):
+    return (dt or now_utc()).astimezone(timezone.utc).replace(
+        microsecond=0).isoformat()
+
+
+def tz(name):
+    try:
+        return ZoneInfo(name or DEFAULT_TZ)
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        return ZoneInfo(DEFAULT_TZ)
+
+
+def valid_tz(name):
+    try:
+        ZoneInfo(name)
+        return True
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        return False
+
+
+def hotel_tz(conn, hotel_id):
+    if not hotel_id:
+        return tz(DEFAULT_TZ)
+    row = conn.execute("SELECT timezone FROM hotels WHERE id=?",
+                       (hotel_id,)).fetchone()
+    return tz(row["timezone"] if row else DEFAULT_TZ)
+
+
+def hotel_now(conn, hotel_id):
+    return now_utc().astimezone(hotel_tz(conn, hotel_id))
+
+
+def hotel_today(conn, hotel_id):
+    return hotel_now(conn, hotel_id).date().isoformat()
+
+
+def to_local(conn, hotel_id, stamp):
+    """UTC ISO string -> hotel-local datetime (or None)."""
+    if not stamp:
+        return None
+    try:
+        dt = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(hotel_tz(conn, hotel_id))
+
+
+def local_hm(conn, hotel_id, stamp):
+    dt = to_local(conn, hotel_id, stamp)
+    return dt.strftime("%H:%M") if dt else ""
+
+
+def minutes_between(start, end):
+    if not start or not end:
+        return None
+    try:
+        a = datetime.fromisoformat(start)
+        b = datetime.fromisoformat(end)
+    except ValueError:
+        return None
+    return max(0.0, (b - a).total_seconds() / 60.0)

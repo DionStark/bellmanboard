@@ -1,15 +1,17 @@
-"""Database layer: SQLite schema and migrations (stdlib only).
+"""Database layer: SQLite schema and versioned migrations (stdlib only).
 
 A fresh install starts EMPTY: no hotels, no demo accounts, no seed
 data.  The first Owner account is created by the `init-owner` command.
 
-Migrations are versioned in the `schema_meta` table; `connect()` runs
-pending migrations on every open, so a new table appears the first
-time the new code touches the database.
+`connect()` applies the schema (idempotent CREATE ... IF NOT EXISTS)
+and then every pending numbered migration in MIGRATIONS, recording the
+version in `schema_meta`.  New columns on existing tables go into a
+migration so that an installed database upgrades in place.
+
+Every connection runs with foreign keys ON, WAL journaling and a busy
+timeout, so concurrent writers wait instead of failing.
 """
 import sqlite3
-
-SCHEMA_VERSION = 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -21,83 +23,203 @@ CREATE TABLE IF NOT EXISTS hotels (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    manual_day_upload INTEGER NOT NULL DEFAULT 0,
+    timezone TEXT NOT NULL DEFAULT 'America/Edmonton',
     spot_checks_per_day INTEGER NOT NULL DEFAULT 2,
     spot_window_start TEXT NOT NULL DEFAULT '09:00',
-    spot_window_end TEXT NOT NULL DEFAULT '17:00'
+    spot_window_end TEXT NOT NULL DEFAULT '17:00',
+    manual_day_upload INTEGER NOT NULL DEFAULT 1,
+    api_enabled INTEGER NOT NULL DEFAULT 0,
+    webhooks_enabled INTEGER NOT NULL DEFAULT 0,
+    sso_enabled INTEGER NOT NULL DEFAULT 0
 );
 
--- Roles enabled for a hotel (owner toggles at onboarding).
 CREATE TABLE IF NOT EXISTS hotel_roles (
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     role TEXT NOT NULL,
     PRIMARY KEY (hotel_id, role)
 );
 
--- One account = one person.  Role is assigned to the person.
+-- One account = one person.  Housekeepers are staff records without a
+-- web login (their channel is the WhatsApp bot); `phone` is their
+-- WhatsApp number.
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    hotel_id INTEGER REFERENCES hotels(id),       -- NULL for platform roles
-    email TEXT NOT NULL UNIQUE,
+    hotel_id INTEGER REFERENCES hotels(id),
+    email TEXT UNIQUE,
+    phone TEXT NOT NULL DEFAULT '',
     full_name TEXT NOT NULL,
     role TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    color TEXT NOT NULL DEFAULT '#2f5aa8',        -- stable per-person colour
+    password_hash TEXT NOT NULL DEFAULT '',
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    totp_secret TEXT NOT NULL DEFAULT '',
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_last_step INTEGER NOT NULL DEFAULT 0,
+    hourly_rate REAL NOT NULL DEFAULT 0,
+    color TEXT NOT NULL DEFAULT '#2f5aa8',
     lang TEXT NOT NULL DEFAULT 'en',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     created_by INTEGER REFERENCES accounts(id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_hotel_phone
+    ON accounts(hotel_id, phone) WHERE phone <> '';
 
+-- Sessions store only the SHA-256 of the cookie token.
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id),
     security_version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    last_seen_at TEXT NOT NULL DEFAULT '',
+    expires_at TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS ix_sessions_account ON sessions(account_id);
 
--- Bumped whenever the account's role, password or active flag changes;
--- a session whose stored version no longer matches loses its rights
--- at once, even while it is open.
 CREATE TABLE IF NOT EXISTS account_security (
     account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
     session_version INTEGER NOT NULL DEFAULT 1
 );
 
--- Room stock: buildings/floors/ranges; room identifier is a free string.
+-- Failed sign-in counters (lockout).  Keyed by normalised e-mail and,
+-- separately, by client address.
+CREATE TABLE IF NOT EXISTS login_attempts (
+    key TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT NOT NULL DEFAULT '',
+    last_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Second-factor challenge between password and session.
+CREATE TABLE IF NOT EXISTS login_challenges (
+    token TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    purpose TEXT NOT NULL,                     -- verify | setup
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    token TEXT PRIMARY KEY,                    -- SHA-256 of the link token
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    expires_at TEXT NOT NULL,
+    used_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Outgoing mail queue.  Without SMTP configured the messages stay here
+-- (visible to the Operator) -- the offline build sends nothing.
+CREATE TABLE IF NOT EXISTS mail_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    to_addr TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+);
+
+-- Audit log of every sensitive action (who, what, where, when).
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor_id INTEGER,
+    actor_role TEXT NOT NULL DEFAULT '',
+    hotel_id INTEGER,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_audit_at ON audit_log(at);
+CREATE INDEX IF NOT EXISTS ix_audit_hotel ON audit_log(hotel_id, at);
+
+-- Application errors, grouped by fingerprint for the Operator console.
+CREATE TABLE IF NOT EXISTS error_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    request_id TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    account_id INTEGER,
+    hotel_id INTEGER,
+    traceback TEXT NOT NULL DEFAULT '',
+    resolved_at TEXT NOT NULL DEFAULT '',
+    resolved_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_error_fp ON error_log(fingerprint, at);
+
+-- Background jobs (scheduler): last run and outcome.
+CREATE TABLE IF NOT EXISTS job_runs (
+    job TEXT PRIMARY KEY,
+    last_started_at TEXT NOT NULL DEFAULT '',
+    last_finished_at TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_detail TEXT NOT NULL DEFAULT ''
+);
+
+-- Room stock.  `grid_x/grid_y` place the room on the floor plan.
 CREATE TABLE IF NOT EXISTS rooms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     number TEXT NOT NULL,
     building TEXT NOT NULL DEFAULT '',
     floor TEXT NOT NULL DEFAULT '',
+    room_type TEXT NOT NULL DEFAULT '',
+    grid_x INTEGER,
+    grid_y INTEGER,
     out_of_order INTEGER NOT NULL DEFAULT 0,
     UNIQUE (hotel_id, number)
 );
 
--- One row per room per day on the board.
+-- One row per room per hotel-day on the board.
+--   kind: checkout | stayover | stayover_full | vacant | arrival
+--   status: pending | in_progress | awaiting_check | done
+--   dnd / occupied / urgent are independent flags set from the board.
 CREATE TABLE IF NOT EXISTS day_rooms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     room_id INTEGER NOT NULL REFERENCES rooms(id),
     date TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'checkout',        -- checkout | stayover
-    status TEXT NOT NULL DEFAULT 'pending',       -- pending | in_progress | done | awaiting_check | dnd
+    kind TEXT NOT NULL DEFAULT 'checkout',
+    status TEXT NOT NULL DEFAULT 'pending',
+    source TEXT NOT NULL DEFAULT 'manual',     -- manual | pms | file
+    dnd INTEGER NOT NULL DEFAULT 0,
+    occupied INTEGER NOT NULL DEFAULT 0,
+    urgent INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
     assignee_id INTEGER REFERENCES accounts(id),
     started_at TEXT,
     finished_at TEXT,
     checked_by INTEGER REFERENCES accounts(id),
     checked_at TEXT,
+    returned_count INTEGER NOT NULL DEFAULT 0,
     UNIQUE (hotel_id, room_id, date)
 );
+CREATE INDEX IF NOT EXISTS ix_day_rooms_day ON day_rooms(hotel_id, date);
+
+-- Every cleaning session (re-cleans and help are kept, not overwritten).
+CREATE TABLE IF NOT EXISTS cleaning_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    day_room_id INTEGER NOT NULL REFERENCES day_rooms(id),
+    cleaner_id INTEGER REFERENCES accounts(id),
+    recorded_by INTEGER NOT NULL REFERENCES accounts(id),
+    helping INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sessions_day_room
+    ON cleaning_sessions(day_room_id);
 
 CREATE TABLE IF NOT EXISTS clean_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    hotel_id INTEGER NOT NULL,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     day_room_id INTEGER NOT NULL REFERENCES day_rooms(id),
-    phase TEXT NOT NULL,                          -- before | after | inspection
+    phase TEXT NOT NULL,                       -- before | after | inspection
     stored_name TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
     uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
     uploaded_at TEXT NOT NULL
 );
@@ -108,13 +230,18 @@ CREATE TABLE IF NOT EXISTS tickets (
     room_id INTEGER REFERENCES rooms(id),
     title TEXT NOT NULL,
     details TEXT NOT NULL DEFAULT '',
-    urgency TEXT NOT NULL DEFAULT 'normal',       -- low | normal | urgent
-    status TEXT NOT NULL DEFAULT 'open',          -- open | in_progress | closed
+    urgency TEXT NOT NULL DEFAULT 'normal',    -- low | normal | urgent
+    triage TEXT NOT NULL DEFAULT '',           -- '' | ooo | urgent | deferred
+    status TEXT NOT NULL DEFAULT 'open',       -- open | in_progress | closed
+    source TEXT NOT NULL DEFAULT 'manual',     -- manual | pm
     created_by INTEGER NOT NULL REFERENCES accounts(id),
     assignee_id INTEGER REFERENCES accounts(id),
     created_at TEXT NOT NULL,
+    started_at TEXT,
     closed_at TEXT,
-    closed_by INTEGER REFERENCES accounts(id)
+    closed_by INTEGER REFERENCES accounts(id),
+    deleted_at TEXT NOT NULL DEFAULT '',
+    deleted_by INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS guest_requests (
@@ -122,12 +249,14 @@ CREATE TABLE IF NOT EXISTS guest_requests (
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     room_id INTEGER REFERENCES rooms(id),
     text TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'new',           -- new | in_progress | done
+    status TEXT NOT NULL DEFAULT 'new',        -- new | in_progress | done
     created_by INTEGER NOT NULL REFERENCES accounts(id),
     assignee_id INTEGER REFERENCES accounts(id),
     created_at TEXT NOT NULL,
     done_at TEXT,
-    done_by INTEGER REFERENCES accounts(id)
+    done_by INTEGER REFERENCES accounts(id),
+    deleted_at TEXT NOT NULL DEFAULT '',
+    deleted_by INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS supply_categories (
@@ -153,7 +282,18 @@ CREATE TABLE IF NOT EXISTS supply_items (
     name TEXT NOT NULL,
     unit TEXT NOT NULL DEFAULT 'pcs',
     par_level INTEGER NOT NULL DEFAULT 0,
+    stock INTEGER NOT NULL DEFAULT 0,
     active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS supply_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    item_id INTEGER NOT NULL REFERENCES supply_items(id),
+    delta INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',           -- restock | use | adjust
+    actor_id INTEGER NOT NULL REFERENCES accounts(id),
+    at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS laundry_records (
@@ -161,8 +301,10 @@ CREATE TABLE IF NOT EXISTS laundry_records (
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     date TEXT NOT NULL,
     performer_id INTEGER NOT NULL REFERENCES accounts(id),
+    item TEXT NOT NULL DEFAULT '',
     loads INTEGER NOT NULL DEFAULT 0,
-    minutes INTEGER NOT NULL DEFAULT 0
+    minutes INTEGER NOT NULL DEFAULT 0,
+    recorded_by INTEGER REFERENCES accounts(id)
 );
 
 CREATE TABLE IF NOT EXISTS public_area_records (
@@ -171,14 +313,16 @@ CREATE TABLE IF NOT EXISTS public_area_records (
     date TEXT NOT NULL,
     zone TEXT NOT NULL,
     performer_id INTEGER NOT NULL REFERENCES accounts(id),
-    minutes INTEGER NOT NULL DEFAULT 0
+    minutes INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'done',
+    recorded_by INTEGER REFERENCES accounts(id)
 );
 
--- Full day journal: who did what, which room, start and end.
 CREATE TABLE IF NOT EXISTS day_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     date TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT '',
     actor_id INTEGER NOT NULL REFERENCES accounts(id),
     action TEXT NOT NULL,
     room_number TEXT NOT NULL DEFAULT '',
@@ -186,6 +330,7 @@ CREATE TABLE IF NOT EXISTS day_log (
     finished_at TEXT,
     details TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS ix_day_log_day ON day_log(hotel_id, date);
 
 CREATE TABLE IF NOT EXISTS handover_comments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -196,7 +341,6 @@ CREATE TABLE IF NOT EXISTS handover_comments (
     created_at TEXT NOT NULL
 );
 
--- Random spot-check tasks: created at trigger time, room picked then.
 CREATE TABLE IF NOT EXISTS spot_check_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
@@ -204,20 +348,19 @@ CREATE TABLE IF NOT EXISTS spot_check_tasks (
     trigger_at TEXT NOT NULL,
     room_id INTEGER REFERENCES rooms(id),
     assignee_id INTEGER REFERENCES accounts(id),
-    status TEXT NOT NULL DEFAULT 'pending',       -- pending | done | missed
+    status TEXT NOT NULL DEFAULT 'pending',    -- pending | done | missed
     photo_id INTEGER REFERENCES clean_photos(id),
     completed_at TEXT,
+    completed_by INTEGER REFERENCES accounts(id),
     reminded_at TEXT
 );
 
--- Report templates: GM uploads a sample, the system learns the fields,
--- assigns the template to roles, roles generate with live data.
 CREATE TABLE IF NOT EXISTS report_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     name TEXT NOT NULL,
     source_name TEXT NOT NULL DEFAULT '',
-    fields TEXT NOT NULL DEFAULT '[]',            -- JSON list of metrics
+    layout TEXT NOT NULL DEFAULT '[]',         -- JSON rows: label + metric
     active INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL REFERENCES accounts(id),
     created_at TEXT NOT NULL
@@ -236,16 +379,36 @@ CREATE TABLE IF NOT EXISTS report_runs (
     generated_by INTEGER NOT NULL REFERENCES accounts(id),
     period_from TEXT NOT NULL,
     period_to TEXT NOT NULL,
-    body TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '[]',           -- JSON rows: label, value
+    stored_name TEXT NOT NULL DEFAULT '',      -- generated .xlsx
     created_at TEXT NOT NULL
+);
+
+-- A report sent up the pyramid lands in the superior's inbox.
+CREATE TABLE IF NOT EXISTS report_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    run_id INTEGER NOT NULL REFERENCES report_runs(id),
+    to_role TEXT NOT NULL,
+    sent_by INTEGER NOT NULL REFERENCES accounts(id),
+    sent_at TEXT NOT NULL,
+    read_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS announcements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     author_id INTEGER NOT NULL REFERENCES accounts(id),
+    audience TEXT NOT NULL DEFAULT 'all',      -- all | role key
     text TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS announcement_acks (
+    announcement_id INTEGER NOT NULL REFERENCES announcements(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    acked_at TEXT NOT NULL,
+    PRIMARY KEY (announcement_id, account_id)
 );
 
 CREATE TABLE IF NOT EXISTS lost_found (
@@ -253,34 +416,237 @@ CREATE TABLE IF NOT EXISTS lost_found (
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     room_id INTEGER REFERENCES rooms(id),
     description TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'stored',        -- stored | returned
+    status TEXT NOT NULL DEFAULT 'stored',     -- stored | returned | disposed
+    note TEXT NOT NULL DEFAULT '',
     created_by INTEGER NOT NULL REFERENCES accounts(id),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    updated_by INTEGER REFERENCES accounts(id),
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
--- Hotel cleaning standards: rows the hotel staff manage themselves.
 CREATE TABLE IF NOT EXISTS hotel_standards (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     name TEXT NOT NULL,
     minutes INTEGER NOT NULL DEFAULT 0,
-    kind TEXT NOT NULL DEFAULT 'checkout'
+    kind TEXT NOT NULL DEFAULT 'checkout',
+    building TEXT NOT NULL DEFAULT '',         -- '' = every building
+    active INTEGER NOT NULL DEFAULT 1
 );
 
-CREATE TABLE IF NOT EXISTS access_log (
+-- Work shifts for the timesheet / payroll (GM only).
+CREATE TABLE IF NOT EXISTS shifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER,
-    action TEXT NOT NULL,
-    detail TEXT NOT NULL DEFAULT '',
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    date TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    break_minutes INTEGER NOT NULL DEFAULT 0,
+    recorded_by INTEGER REFERENCES accounts(id)
+);
+
+-- GM vacation windows (delegation to the nearest enabled step below).
+CREATE TABLE IF NOT EXISTS vacation_windows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    cancelled_at TEXT NOT NULL DEFAULT '',
+    cancelled_by INTEGER
+);
+
+-- PMS connections: one per hotel; a profile maps the PMS export onto
+-- BellmanBoard fields, so a new PMS is configuration, not code.
+CREATE TABLE IF NOT EXISTS pms_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL UNIQUE REFERENCES hotels(id),
+    system TEXT NOT NULL DEFAULT 'HotelKey',
+    source TEXT NOT NULL DEFAULT 'upload',     -- upload | url | folder
+    location TEXT NOT NULL DEFAULT '',         -- URL or folder path
+    secret TEXT NOT NULL DEFAULT '',           -- auth header value
+    format TEXT NOT NULL DEFAULT 'csv',        -- csv | json
+    mapping TEXT NOT NULL DEFAULT '{}',        -- JSON profile
+    interval_minutes INTEGER NOT NULL DEFAULT 60,
+    active INTEGER NOT NULL DEFAULT 1,
+    last_sync_at TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_detail TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS pms_sync_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    at TEXT NOT NULL,
+    trigger TEXT NOT NULL,                     -- schedule | manual | upload
+    status TEXT NOT NULL,                      -- ok | error
+    rows_read INTEGER NOT NULL DEFAULT 0,
+    rooms_updated INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT ''
+);
+
+-- Preventive maintenance.
+CREATE TABLE IF NOT EXISTS pm_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    room_id INTEGER REFERENCES rooms(id),
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS pm_schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    asset_id INTEGER NOT NULL REFERENCES pm_assets(id),
+    task TEXT NOT NULL,
+    interval_days INTEGER NOT NULL,
+    next_due TEXT NOT NULL,
+    last_done TEXT NOT NULL DEFAULT '',
+    open_ticket_id INTEGER REFERENCES tickets(id),
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+-- Incidents (glitch log).
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    occurred_at TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other',
+    severity TEXT NOT NULL DEFAULT 'low',      -- low | medium | high
+    room_id INTEGER REFERENCES rooms(id),
+    location TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    action_taken TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',       -- open | resolved
+    reported_by INTEGER NOT NULL REFERENCES accounts(id),
+    resolved_by INTEGER REFERENCES accounts(id),
+    resolved_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Rounds: routes with checkpoints, and completed runs.
+CREATE TABLE IF NOT EXISTS round_routes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    checkpoints TEXT NOT NULL DEFAULT '[]',    -- JSON list of names
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS round_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    route_id INTEGER NOT NULL REFERENCES round_routes(id),
+    performed_by INTEGER NOT NULL REFERENCES accounts(id),
+    performed_at TEXT NOT NULL,
+    results TEXT NOT NULL DEFAULT '{}',        -- JSON checkpoint -> ok/issue
+    note TEXT NOT NULL DEFAULT ''
+);
+
+-- Minibar.
+CREATE TABLE IF NOT EXISTS minibar_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    price REAL NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS minibar_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    room_id INTEGER NOT NULL REFERENCES rooms(id),
+    date TEXT NOT NULL,
+    item_id INTEGER NOT NULL REFERENCES minibar_items(id),
+    quantity INTEGER NOT NULL,
+    recorded_by INTEGER NOT NULL REFERENCES accounts(id),
+    recorded_at TEXT NOT NULL
+);
+
+-- Read-only API keys (one hotel each).  Only the SHA-256 is stored.
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    prefix TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL DEFAULT '',
+    revoked_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Outgoing webhooks (signed with HMAC-SHA256).
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    url TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    events TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    webhook_id INTEGER NOT NULL REFERENCES webhooks(id),
+    event TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',    -- pending | sent | failed
+    last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_webhook_deliveries_status
+    ON webhook_deliveries(status, next_attempt_at);
+
+-- Single sign-on (OpenID Connect) per hotel.
+CREATE TABLE IF NOT EXISTS sso_configs (
+    hotel_id INTEGER PRIMARY KEY REFERENCES hotels(id),
+    issuer TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    client_secret TEXT NOT NULL,
+    authorize_url TEXT NOT NULL,
+    token_url TEXT NOT NULL,
+    jwks_url TEXT NOT NULL,
+    email_domain TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sso_states (
+    state TEXT PRIMARY KEY,
+    hotel_id INTEGER NOT NULL,
+    nonce TEXT NOT NULL,
+    verifier TEXT NOT NULL,
+    expires_at TEXT NOT NULL
 );
 """
 
+# Numbered migrations for databases installed by an older build.  Each
+# entry is (version, [sql, ...]).  Column additions are guarded by the
+# helper below (SQLite has no ADD COLUMN IF NOT EXISTS).
+SCHEMA_VERSION = 2
+MIGRATIONS = []
+
+
+def _columns(conn, table):
+    return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+
 
 def connect(path):
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass
     _migrate(conn)
     return conn
 
@@ -289,8 +655,15 @@ def _migrate(conn):
     conn.executescript(SCHEMA)
     row = conn.execute(
         "SELECT value FROM schema_meta WHERE key='version'").fetchone()
-    if row is None:
-        conn.execute(
-            "INSERT INTO schema_meta(key, value) VALUES ('version', ?)",
-            (str(SCHEMA_VERSION),))
+    current = int(row["value"]) if row else 0
+    for version, statements in MIGRATIONS:
+        if version <= current:
+            continue
+        for sql in statements:
+            conn.execute(sql)
+        current = version
+    conn.execute(
+        "INSERT INTO schema_meta(key, value) VALUES ('version', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(max(current, SCHEMA_VERSION)),))
     conn.commit()

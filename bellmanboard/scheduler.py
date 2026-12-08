@@ -1,0 +1,103 @@
+"""Background scheduler (a daemon thread inside the server process).
+
+Every minute it runs the due jobs; each job records its last run in
+`job_runs` so the Operator console shows whether it is alive:
+
+  spot_checks   -- fire random spot-check triggers (every minute)
+  day_close     -- yesterday's unfinished spot checks become MISSED
+  pms_sync      -- pull each hotel's PMS on its interval (default 60 min)
+  pm_tickets    -- preventive-maintenance tickets that fell due
+  webhooks      -- deliver queued webhook messages
+  housekeeping  -- purge expired sessions / challenges / reset links
+  backup        -- daily integrity-checked backup (rotation 14)
+
+A job that fails is recorded in the error log and the others go on.
+"""
+import threading
+import time
+from datetime import timedelta
+
+from . import auth, backup as backup_mod, clock, db, integrations
+from . import modules, opsconsole, pms, services
+
+
+def _mark(conn, job, status, detail=""):
+    now = clock.iso()
+    conn.execute(
+        "INSERT INTO job_runs(job, last_started_at, last_finished_at, "
+        "last_status, last_detail) VALUES (?,?,?,?,?) ON CONFLICT(job) DO "
+        "UPDATE SET last_finished_at=excluded.last_finished_at, "
+        "last_status=excluded.last_status, last_detail=excluded.last_detail",
+        (job, now, now, status, str(detail)[:300]))
+    conn.commit()
+
+
+def _last(conn, job):
+    row = conn.execute("SELECT last_finished_at FROM job_runs WHERE job=?",
+                       (job,)).fetchone()
+    return row["last_finished_at"] if row else ""
+
+
+def _older_than(conn, job, minutes):
+    last = _last(conn, job)
+    if not last:
+        return True
+    return last <= clock.iso(clock.now_utc() - timedelta(minutes=minutes))
+
+
+def run_once(db_path, backup_dir):
+    conn = db.connect(db_path)
+    try:
+        hotels = [r["id"] for r in conn.execute("SELECT id FROM hotels")]
+        jobs = [
+            ("spot_checks", 0, lambda: sum(
+                len(services.run_spot_check_triggers(conn, h))
+                for h in hotels)),
+            ("day_close", 30, lambda: sum(
+                services.close_day_spot_checks(
+                    conn, h, (clock.hotel_now(conn, h).date()
+                              - timedelta(days=1)).isoformat())
+                for h in hotels)),
+            ("pms_sync", 0, lambda: _pms_all(conn)),
+            ("pm_tickets", 60, lambda: sum(
+                modules.generate_due_tickets(conn, h) for h in hotels)),
+            ("webhooks", 0, lambda: integrations.deliver_pending(conn)),
+            ("housekeeping", 60, lambda: auth.purge_expired(conn) or 0),
+            ("backup", 24 * 60, lambda: backup_mod.make_backup(
+                db_path, backup_dir)),
+        ]
+        for name, every, fn in jobs:
+            if every and not _older_than(conn, name, every):
+                continue
+            try:
+                result = fn()
+                _mark(conn, name, "ok", result)
+            except Exception as exc:  # recorded, never kills the loop
+                opsconsole.record_error(conn, exc, path="job:" + name)
+                _mark(conn, name, "error", "%s: %s" % (
+                    type(exc).__name__, opsconsole.scrub(str(exc))[:200]))
+    finally:
+        conn.close()
+
+
+def _pms_all(conn):
+    done = 0
+    for c in conn.execute("SELECT * FROM pms_connections").fetchall():
+        if pms.due(conn, c):
+            pms.sync(conn, c["hotel_id"])
+            done += 1
+    return done
+
+
+def start(db_path, backup_dir, interval=60):
+    def loop():
+        while True:
+            try:
+                run_once(db_path, backup_dir)
+            except Exception:  # pragma: no cover
+                pass
+            time.sleep(interval)
+    thread = threading.Thread(target=loop, name="bb-scheduler",
+                              daemon=True)
+    thread.start()
+    return thread

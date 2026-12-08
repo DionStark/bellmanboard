@@ -1,49 +1,87 @@
-"""Business logic.  Every function re-checks, on the server:
+"""Core business logic.  Every function re-checks, on the server:
 
-- the account's capability for the action (roles.ROLE_CAPS),
+- the account's capability (roles + any active vacation grant),
 - hotel isolation (the record belongs to the account's hotel),
-- record-level ownership (e.g. a Maintenance worker sees and changes
-  only tasks assigned to them personally).
+- record-level rules (a technician works only tickets assigned to him;
+  cleaning moves only along pending -> in_progress -> awaiting_check ->
+  done, with a return to pending when an inspection fails).
 
 A check failure raises PermissionError; a missing record raises
-LookupError.  The web layer maps both to 403 / 404 without leaking
-which records exist in other hotels.
+LookupError; bad input raises ValueError.  The web layer maps them to
+403 / 404 / 400 without revealing records of other hotels.
+
+All dates a person sees are the hotel's local dates (clock module).
 """
 import hashlib
 import json
 import random
-from datetime import datetime, time, timedelta, timezone
+from datetime import date as date_cls, datetime, time, timedelta
 
-from . import roles as roles_mod
+from . import auth, clock, roles as roles_mod
 
-
-def _now():
-    return datetime.now(timezone.utc)
+ROOM_KINDS = ("checkout", "stayover", "stayover_full", "arrival",
+              "vacant_clean")
+KIND_LABEL = {
+    "checkout": "Check-out", "stayover": "Stayover",
+    "stayover_full": "Stayover, full service", "arrival": "Arrival",
+    "vacant_clean": "Vacant clean",
+}
+STATUSES = ("pending", "in_progress", "awaiting_check", "done")
 
 
 def _iso(dt=None):
-    return (dt or _now()).replace(microsecond=0).isoformat()
+    return clock.iso(dt)
 
 
-def today_str():
-    return _now().date().isoformat()
+def today(conn, account_or_hotel):
+    hid = account_or_hotel if isinstance(account_or_hotel, int) else \
+        account_or_hotel["hotel_id"]
+    return clock.hotel_today(conn, hid)
+
+
+def _date(value):
+    try:
+        return date_cls.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        raise ValueError("bad date: %s" % value)
+
+
+def _text(value, limit, field="text", required=True):
+    value = (value or "").strip()
+    if required and not value:
+        raise ValueError("%s is required" % field)
+    return value[:limit]
 
 
 # ---------------------------------------------------------------- guards
 
+def effective_caps(conn, account):
+    """Role capabilities plus the vacation grant when this account is
+    the hotel's deputy inside an active GM vacation window."""
+    caps = set(roles_mod.caps_for(account["role"]))
+    if account["hotel_id"] and account["role"] in roles_mod.VACATION_ORDER:
+        if vacation_deputy(conn, account["hotel_id"]) == account["role"]:
+            caps |= roles_mod.VACATION_CAPS
+    return caps
+
+
 def require_cap(account, cap):
-    if not roles_mod.has_cap(account["role"], cap):
+    if not roles_mod.has_cap(account, cap):
         raise PermissionError("role %s lacks %s" % (account["role"], cap))
 
 
-def require_hotel(account, hotel_id):
-    if account["hotel_id"] is None:
-        return  # platform roles are checked by capability instead
-    if int(account["hotel_id"]) != int(hotel_id):
-        raise PermissionError("record belongs to another hotel")
+def require_hotel_account(account):
+    if not account["hotel_id"]:
+        raise PermissionError("hotel-scoped action")
 
 
 def _row(conn, table, row_id, hotel_id):
+    try:
+        row_id = int(row_id)
+    except (TypeError, ValueError):
+        raise LookupError("not found")
+    if not hotel_id:
+        raise LookupError("not found")
     row = conn.execute(
         "SELECT * FROM %s WHERE id=?" % table, (row_id,)).fetchone()
     if row is None or int(row["hotel_id"]) != int(hotel_id):
@@ -51,171 +89,13 @@ def _row(conn, table, row_id, hotel_id):
     return row
 
 
-# ---------------------------------------------------------------- hotels
-
-def create_hotel(conn, account, name, enabled_roles):
-    require_cap(account, "hotels.manage")
-    cur = conn.execute(
-        "INSERT INTO hotels(name, created_at) VALUES (?,?)",
-        (name, _iso()))
-    hotel_id = cur.lastrowid
-    for role in enabled_roles:
-        if roles_mod.scope(role) != "hotel":
-            raise ValueError("not a hotel role: %s" % role)
-        conn.execute(
-            "INSERT INTO hotel_roles(hotel_id, role) VALUES (?,?)",
-            (hotel_id, role))
-    conn.commit()
-    return hotel_id
-
-
-def set_hotel_role_enabled(conn, account, hotel_id, role, enabled):
-    require_cap(account, "hotels.manage")
-    if enabled:
-        conn.execute(
-            "INSERT OR IGNORE INTO hotel_roles(hotel_id, role) VALUES (?,?)",
-            (hotel_id, role))
-    else:
-        conn.execute(
-            "DELETE FROM hotel_roles WHERE hotel_id=? AND role=?",
-            (hotel_id, role))
-    conn.commit()
-
-
-def hotel_enabled_roles(conn, hotel_id):
-    return [r["role"] for r in conn.execute(
-        "SELECT role FROM hotel_roles WHERE hotel_id=? ORDER BY role",
-        (hotel_id,))]
-
-
-# ------------------------------------------------------------- room stock
-
-def add_room(conn, account, number, building="", floor=""):
-    require_cap(account, "roomstock.manage")
-    hid = account["hotel_id"]
-    cur = conn.execute(
-        "INSERT INTO rooms(hotel_id, number, building, floor) "
-        "VALUES (?,?,?,?)", (hid, number, building, floor))
-    conn.commit()
-    return cur.lastrowid
-
-
-def add_room_range(conn, account, prefix, first, last, building="", floor=""):
-    ids = []
-    for n in range(int(first), int(last) + 1):
-        ids.append(add_room(conn, account, "%s%d" % (prefix, n),
-                            building, floor))
-    return ids
-
-
-def set_room_out_of_order(conn, account, room_id, flag):
-    require_cap(account, "roomstock.manage")
-    room = _row(conn, "rooms", room_id, account["hotel_id"])
-    conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
-                 (1 if flag else 0, room["id"]))
-    conn.commit()
-
-
-def list_rooms(conn, account):
-    require_cap(account, "rooms.view")
-    return conn.execute(
-        "SELECT * FROM rooms WHERE hotel_id=? ORDER BY building, floor, "
-        "number", (account["hotel_id"],)).fetchall()
-
-
-# --------------------------------------------------------------- day board
-
-def build_day(conn, account, date):
-    """Create the day's board rows for every in-service room."""
-    require_cap(account, "day.manage")
-    hid = account["hotel_id"]
-    rooms = conn.execute(
-        "SELECT * FROM rooms WHERE hotel_id=? AND out_of_order=0",
-        (hid,)).fetchall()
-    for room in rooms:
-        conn.execute(
-            "INSERT OR IGNORE INTO day_rooms(hotel_id, room_id, date) "
-            "VALUES (?,?,?)", (hid, room["id"], date))
-    conn.commit()
-    return len(rooms)
-
-
-def day_board(conn, account, date):
-    require_cap(account, "rooms.view")
-    rows = conn.execute(
-        "SELECT dr.*, r.number, r.building, r.floor, "
-        "a.full_name AS assignee_name, c.full_name AS checker_name "
-        "FROM day_rooms dr JOIN rooms r ON r.id = dr.room_id "
-        "LEFT JOIN accounts a ON a.id = dr.assignee_id "
-        "LEFT JOIN accounts c ON c.id = dr.checked_by "
-        "WHERE dr.hotel_id=? AND dr.date=? "
-        "ORDER BY r.building, r.floor, r.number",
-        (account["hotel_id"], date)).fetchall()
-    if account["role"] == "HOUSEKEEPER":
-        rows = [r for r in rows if r["assignee_id"] == account["id"]]
-    return rows
-
-
-def assign_room(conn, account, day_room_id, assignee_id):
-    require_cap(account, "day.manage")
-    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
-    target = conn.execute(
-        "SELECT * FROM accounts WHERE id=?", (assignee_id,)).fetchone()
-    if target is None or int(target["hotel_id"]) != int(account["hotel_id"]):
-        raise LookupError("assignee not found in this hotel")
-    conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=?",
-                 (assignee_id, dr["id"]))
-    conn.commit()
-
-
-def _day_room_for_actor(conn, account, day_room_id):
-    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
-    if account["role"] == "HOUSEKEEPER" and dr["assignee_id"] != account["id"]:
-        raise PermissionError("not your room")
-    return dr
-
-
-def start_clean(conn, account, day_room_id):
-    dr = _day_room_for_actor(conn, account, day_room_id)
-    conn.execute(
-        "UPDATE day_rooms SET status='in_progress', started_at=? WHERE id=?",
-        (_iso(), dr["id"]))
-    _log(conn, account, dr["date"], "clean_start", dr["room_id"],
-         started_at=_iso())
-    conn.commit()
-
-
-def finish_clean(conn, account, day_room_id):
-    dr = _day_room_for_actor(conn, account, day_room_id)
-    conn.execute(
-        "UPDATE day_rooms SET status='awaiting_check', finished_at=? "
-        "WHERE id=?", (_iso(), dr["id"]))
-    _log(conn, account, dr["date"], "clean_finish", dr["room_id"],
-         started_at=dr["started_at"], finished_at=_iso())
-    conn.commit()
-
-
-def check_room(conn, account, day_room_id):
-    require_cap(account, "inspections.perform")
-    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
-    conn.execute(
-        "UPDATE day_rooms SET status='done', checked_by=?, checked_at=? "
-        "WHERE id=?", (account["id"], _iso(), dr["id"]))
-    _log(conn, account, dr["date"], "room_checked", dr["room_id"])
-    conn.commit()
-
-
-def add_clean_photo(conn, account, day_room_id, phase, stored_name):
-    dr = _day_room_for_actor(conn, account, day_room_id) \
-        if account["role"] == "HOUSEKEEPER" else \
-        _row(conn, "day_rooms", day_room_id, account["hotel_id"])
-    cur = conn.execute(
-        "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
-        "stored_name, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)",
-        (account["hotel_id"], dr["id"], phase, stored_name,
-         account["id"], _iso()))
-    conn.commit()
-    return cur.lastrowid
+def _person(conn, account, person_id, roles=None):
+    row = _row(conn, "accounts", person_id, account["hotel_id"])
+    if not row["active"]:
+        raise ValueError("this person is deactivated")
+    if roles and row["role"] not in roles:
+        raise ValueError("this person cannot take this task")
+    return row
 
 
 def _log(conn, account, date, action, room_id=None, started_at=None,
@@ -226,64 +106,680 @@ def _log(conn, account, date, action, room_id=None, started_at=None,
                          (room_id,)).fetchone()
         number = r["number"] if r else ""
     conn.execute(
-        "INSERT INTO day_log(hotel_id, date, actor_id, action, "
+        "INSERT INTO day_log(hotel_id, date, at, actor_id, action, "
         "room_number, started_at, finished_at, details) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (account["hotel_id"], date, account["id"], action, number,
-         started_at, finished_at, details))
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (account["hotel_id"], date, _iso(), account["id"], action, number,
+         started_at, finished_at, (details or "")[:300]))
 
 
-def day_log(conn, account, date, person_id=None, time_from=None,
-            time_to=None):
-    require_cap(account, "daylog.view")
-    sql = ("SELECT dl.*, a.full_name AS actor_name, a.role AS actor_role "
-           "FROM day_log dl JOIN accounts a ON a.id = dl.actor_id "
-           "WHERE dl.hotel_id=? AND dl.date=?")
-    args = [account["hotel_id"], date]
-    if person_id:
-        sql += " AND dl.actor_id=?"
-        args.append(person_id)
-    if time_from:
-        sql += " AND substr(dl.started_at, 12, 5) >= ?"
-        args.append(time_from)
-    if time_to:
-        sql += " AND substr(dl.started_at, 12, 5) <= ?"
-        args.append(time_to)
-    sql += " ORDER BY dl.started_at, dl.id"
-    return conn.execute(sql, args).fetchall()
+def _emit(conn, hotel_id, event, data):
+    """Queue an integration event (webhooks); never fails the action."""
+    try:
+        from . import integrations
+        integrations.emit(conn, hotel_id, event, data)
+    except Exception:  # pragma: no cover - integrations must not block
+        pass
 
 
-# ---------------------------------------------------------------- tickets
+def _room_number(conn, room_id):
+    r = conn.execute("SELECT number FROM rooms WHERE id=?",
+                     (room_id,)).fetchone() if room_id else None
+    return r["number"] if r else None
 
-def create_ticket(conn, account, title, details="", urgency="normal",
-                  room_id=None):
-    require_cap(account, "tickets.create")
-    hid = account["hotel_id"]
-    if room_id is not None:
-        _row(conn, "rooms", room_id, hid)
+
+# ---------------------------------------------------------------- hotels
+
+def create_hotel(conn, account, name, enabled_roles, timezone_name=None):
+    require_cap(account, "hotels.manage")
+    name = _text(name, 120, "hotel name")
+    tz_name = timezone_name or clock.DEFAULT_TZ
+    if not clock.valid_tz(tz_name):
+        raise ValueError("unknown time zone")
+    roles = [r for r in enabled_roles if r]
+    for role in roles:
+        if role not in roles_mod.ROLES or roles_mod.scope(role) != "hotel":
+            raise ValueError("not a hotel role: %s" % role)
+    if "GM" not in roles:
+        roles.append("GM")
     cur = conn.execute(
-        "INSERT INTO tickets(hotel_id, room_id, title, details, urgency, "
-        "created_by, created_at) VALUES (?,?,?,?,?,?,?)",
-        (hid, room_id, title, details, urgency, account["id"], _iso()))
+        "INSERT INTO hotels(name, created_at, timezone) VALUES (?,?,?)",
+        (name, _iso(), tz_name))
+    hotel_id = cur.lastrowid
+    for role in roles:
+        conn.execute(
+            "INSERT OR IGNORE INTO hotel_roles(hotel_id, role) VALUES (?,?)",
+            (hotel_id, role))
+    conn.commit()
+    return hotel_id
+
+
+def set_hotel_role_enabled(conn, account, hotel_id, role, enabled):
+    """Owner toggles a role.  Switching a role off closes its accounts
+    at once (their sessions stop resolving)."""
+    require_cap(account, "hotels.manage")
+    if role not in roles_mod.ROLES or roles_mod.scope(role) != "hotel":
+        raise ValueError("not a hotel role")
+    if role == "GM" and not enabled:
+        raise ValueError("the General Manager role cannot be switched off")
+    if conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                    (hotel_id,)).fetchone() is None:
+        raise LookupError("not found")
+    if enabled:
+        conn.execute(
+            "INSERT OR IGNORE INTO hotel_roles(hotel_id, role) VALUES (?,?)",
+            (hotel_id, role))
+    else:
+        conn.execute("DELETE FROM hotel_roles WHERE hotel_id=? AND role=?",
+                     (hotel_id, role))
+        for acc in conn.execute(
+                "SELECT id FROM accounts WHERE hotel_id=? AND role=?",
+                (hotel_id, role)).fetchall():
+            conn.execute("DELETE FROM sessions WHERE account_id=?",
+                         (acc["id"],))
+            auth.bump_security_version(conn, acc["id"])
+    conn.commit()
+
+
+def set_hotel_timezone(conn, account, hotel_id, tz_name):
+    if not (roles_mod.has_cap(account, "hotels.manage") or (
+            roles_mod.has_cap(account, "settings.manage")
+            and account["hotel_id"] == int(hotel_id))):
+        raise PermissionError("not allowed")
+    if not clock.valid_tz(tz_name):
+        raise ValueError("unknown time zone")
+    conn.execute("UPDATE hotels SET timezone=? WHERE id=?",
+                 (tz_name, hotel_id))
+    conn.commit()
+
+
+def hotel_enabled_roles(conn, hotel_id):
+    return [r["role"] for r in conn.execute(
+        "SELECT role FROM hotel_roles WHERE hotel_id=? ORDER BY role",
+        (hotel_id,))]
+
+
+def list_hotels(conn, account):
+    if not (roles_mod.has_cap(account, "hotels.manage")
+            or roles_mod.has_cap(account, "platform.view_hotels")):
+        raise PermissionError("platform only")
+    return conn.execute("SELECT * FROM hotels ORDER BY name").fetchall()
+
+
+# ----------------------------------------------------------------- staff
+
+def hotel_staff(conn, account, include_inactive=True):
+    require_cap(account, "staff.view")
+    sql = ("SELECT id, email, phone, full_name, role, color, active, "
+           "hourly_rate, totp_enabled FROM accounts WHERE hotel_id=?")
+    if not include_inactive:
+        sql += " AND active=1"
+    return conn.execute(sql + " ORDER BY full_name",
+                        (account["hotel_id"],)).fetchall()
+
+
+def people_for_assignment(conn, account, roles):
+    """Active people of the hotel in the given roles -- for assignment
+    pickers.  Needs only the right to assign, not the staff list."""
+    if not (roles_mod.has_cap(account, "rooms.assign")
+            or roles_mod.has_cap(account, "tickets.manage")
+            or roles_mod.has_cap(account, "guest_requests.manage")
+            or roles_mod.has_cap(account, "laundry.manage")):
+        raise PermissionError("not allowed")
+    marks = ",".join("?" for _ in roles)
+    return conn.execute(
+        "SELECT id, full_name, role, color FROM accounts WHERE hotel_id=? "
+        "AND active=1 AND role IN (%s) ORDER BY full_name" % marks,
+        [account["hotel_id"]] + list(roles)).fetchall()
+
+
+def create_staff(conn, account, *, full_name, role, email="", phone="",
+                 password="", hourly_rate=0):
+    """Only the General Manager (staff.manage) creates people.  Login
+    roles get a temporary password that must be changed at first
+    sign-in; housekeepers get a WhatsApp number and no login."""
+    require_cap(account, "staff.manage")
+    require_hotel_account(account)
+    if role not in roles_mod.assignable_roles(account["role"]):
+        raise PermissionError("role cannot be assigned")
+    return auth.create_account(
+        conn, email=email, full_name=_text(full_name, 120, "name"),
+        role=role, password=password or None, hotel_id=account["hotel_id"],
+        created_by=account["id"], phone=phone,
+        must_change=role not in roles_mod.NO_WEB_LOGIN,
+        hourly_rate=hourly_rate, color=_person_colour(conn, account))
+
+
+_PALETTE = ["#2f5aa8", "#177a45", "#a8322a", "#64449b", "#9a6a08",
+            "#0f7c8c", "#c2410c", "#4d7c0f", "#be185d", "#1d4ed8"]
+
+
+def _person_colour(conn, account):
+    n = conn.execute("SELECT COUNT(*) AS n FROM accounts WHERE hotel_id=?",
+                     (account["hotel_id"],)).fetchone()["n"]
+    return _PALETTE[n % len(_PALETTE)]
+
+
+def _staff_target(conn, account, target_id):
+    require_cap(account, "staff.manage")
+    target = _row(conn, "accounts", target_id, account["hotel_id"])
+    if target["id"] == account["id"]:
+        raise ValueError("you cannot change your own account here")
+    return target
+
+
+def change_staff_role(conn, account, target_id, role):
+    target = _staff_target(conn, account, target_id)
+    if role not in roles_mod.assignable_roles(account["role"]):
+        raise PermissionError("role cannot be assigned")
+    auth.set_role(conn, target["id"], role, hotel_id=account["hotel_id"])
+
+
+def set_staff_active(conn, account, target_id, active):
+    target = _staff_target(conn, account, target_id)
+    auth.set_active(conn, target["id"], active)
+
+
+def reset_staff_password(conn, account, target_id, temp_password):
+    target = _staff_target(conn, account, target_id)
+    if target["role"] in roles_mod.NO_WEB_LOGIN:
+        raise ValueError("this person has no web sign-in")
+    auth.set_password(conn, target["id"], temp_password, must_change=True)
+
+
+def update_staff_details(conn, account, target_id, *, phone=None,
+                         hourly_rate=None):
+    require_cap(account, "staff.manage")
+    target = _row(conn, "accounts", target_id, account["hotel_id"])
+    if phone is not None:
+        conn.execute("UPDATE accounts SET phone=? WHERE id=?",
+                     (auth.normalise_phone(phone), target["id"]))
+    if hourly_rate is not None:
+        rate = float(hourly_rate)
+        if rate < 0 or rate > 1000:
+            raise ValueError("bad hourly rate")
+        conn.execute("UPDATE accounts SET hourly_rate=? WHERE id=?",
+                     (rate, target["id"]))
+    conn.commit()
+
+
+# ------------------------------------------------------------- vacation
+
+MAX_VACATION_DAYS = 62
+
+
+def vacation_deputy(conn, hotel_id, on_date=None):
+    on_date = on_date or clock.hotel_today(conn, hotel_id)
+    row = conn.execute(
+        "SELECT id FROM vacation_windows WHERE hotel_id=? AND "
+        "cancelled_at='' AND start_date<=? AND end_date>=?",
+        (hotel_id, on_date, on_date)).fetchone()
+    if row is None:
+        return None
+    return roles_mod.vacation_deputy_role(hotel_enabled_roles(conn, hotel_id))
+
+
+def create_vacation(conn, account, start, end, hotel_id=None):
+    """The GM sets his own vacation window; the platform Owner can set
+    one for any hotel."""
+    if roles_mod.has_cap(account, "hotels.manage") and hotel_id:
+        hid = int(hotel_id)
+    else:
+        require_cap(account, "vacation.manage")
+        if account["role"] != "GM":
+            raise PermissionError("only the General Manager")
+        hid = account["hotel_id"]
+    start, end = _date(start), _date(end)
+    if end < start:
+        raise ValueError("the end is before the start")
+    days = (date_cls.fromisoformat(end) - date_cls.fromisoformat(start)).days
+    if days + 1 > MAX_VACATION_DAYS:
+        raise ValueError("a vacation window is at most %d days"
+                         % MAX_VACATION_DAYS)
+    if roles_mod.vacation_deputy_role(hotel_enabled_roles(conn, hid)) is None:
+        raise ValueError("no deputy role is enabled in this hotel")
+    cur = conn.execute(
+        "INSERT INTO vacation_windows(hotel_id, start_date, end_date, "
+        "created_by, created_at) VALUES (?,?,?,?,?)",
+        (hid, start, end, account["id"], _iso()))
     conn.commit()
     return cur.lastrowid
 
 
-def _ticket_visible(conn, account, ticket):
-    role = account["role"]
-    if roles_mod.has_cap(role, "tickets.manage"):
+def cancel_vacation(conn, account, window_id):
+    row = conn.execute("SELECT * FROM vacation_windows WHERE id=?",
+                       (int(window_id),)).fetchone()
+    if row is None:
+        raise LookupError("not found")
+    if not roles_mod.has_cap(account, "hotels.manage"):
+        if account["role"] != "GM" or row["hotel_id"] != account["hotel_id"]:
+            raise PermissionError("not allowed")
+    conn.execute(
+        "UPDATE vacation_windows SET cancelled_at=?, cancelled_by=? "
+        "WHERE id=?", (_iso(), account["id"], row["id"]))
+    conn.commit()
+
+
+def list_vacations(conn, hotel_id):
+    return conn.execute(
+        "SELECT * FROM vacation_windows WHERE hotel_id=? ORDER BY "
+        "start_date DESC LIMIT 20", (hotel_id,)).fetchall()
+
+
+# ------------------------------------------------------------ room stock
+
+def add_room(conn, account, number, building="", floor="", room_type=""):
+    require_cap(account, "roomstock.manage")
+    require_hotel_account(account)
+    number = _text(number, 20, "room number")
+    try:
+        cur = conn.execute(
+            "INSERT INTO rooms(hotel_id, number, building, floor, "
+            "room_type) VALUES (?,?,?,?,?)",
+            (account["hotel_id"], number, (building or "")[:40],
+             (floor or "")[:10], (room_type or "")[:40]))
+    except Exception:
+        raise ValueError("room %s already exists" % number)
+    conn.commit()
+    return cur.lastrowid
+
+
+def add_room_range(conn, account, prefix, first, last, building="",
+                   floor="", room_type=""):
+    first, last = int(first), int(last)
+    if last < first or last - first > 500:
+        raise ValueError("bad range")
+    return [add_room(conn, account, "%s%d" % (prefix or "", n), building,
+                     floor, room_type) for n in range(first, last + 1)]
+
+
+def set_room_out_of_order(conn, account, room_id, flag):
+    require_cap(account, "roomstock.manage")
+    room = _row(conn, "rooms", room_id, account["hotel_id"])
+    conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
+                 (1 if flag else 0, room["id"]))
+    conn.commit()
+
+
+def set_room_position(conn, account, room_id, x, y):
+    require_cap(account, "roomstock.manage")
+    room = _row(conn, "rooms", room_id, account["hotel_id"])
+    conn.execute("UPDATE rooms SET grid_x=?, grid_y=? WHERE id=?",
+                 (int(x), int(y), room["id"]))
+    conn.commit()
+
+
+def list_rooms(conn, account):
+    require_cap(account, "rooms.view")
+    return conn.execute(
+        "SELECT * FROM rooms WHERE hotel_id=? ORDER BY building, floor, "
+        "number", (account["hotel_id"],)).fetchall()
+
+
+# ------------------------------------------------------------- day plan
+
+def load_day(conn, account, day, entries, source="manual", replace=False):
+    """Load the day's plan.  `entries` = [(room_number, kind, extra)]
+    where extra is a dict that may carry occupied/dnd/urgent/note.
+    Unknown room numbers are reported back, never created silently."""
+    require_cap(account, "day.manage")
+    require_hotel_account(account)
+    return _load_day(conn, account["hotel_id"], account, day, entries,
+                     source, replace)
+
+
+def _load_day(conn, hotel_id, actor, day, entries, source, replace):
+    day = _date(day)
+    rooms = {r["number"]: r for r in conn.execute(
+        "SELECT * FROM rooms WHERE hotel_id=?", (hotel_id,))}
+    unknown, updated = [], 0
+    for number, kind, extra in entries:
+        number = str(number).strip()
+        if not number:
+            continue
+        room = rooms.get(number)
+        if room is None:
+            unknown.append(number)
+            continue
+        kind = kind if kind in ROOM_KINDS else "checkout"
+        extra = extra or {}
+        existing = conn.execute(
+            "SELECT * FROM day_rooms WHERE hotel_id=? AND room_id=? AND "
+            "date=?", (hotel_id, room["id"], day)).fetchone()
+        status = "done" if kind == "vacant_clean" else "pending"
+        if existing is None:
+            conn.execute(
+                "INSERT INTO day_rooms(hotel_id, room_id, date, kind, status,"
+                " source, occupied, dnd, urgent, note) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (hotel_id, room["id"], day, kind, status, source,
+                 1 if extra.get("occupied") else 0,
+                 1 if extra.get("dnd") else 0,
+                 1 if extra.get("urgent") else 0,
+                 (extra.get("note") or "")[:200]))
+            updated += 1
+        elif existing["status"] == "pending" or replace:
+            # Work already started is never overwritten by a re-import.
+            if existing["status"] in ("pending", "done") and \
+                    existing["started_at"] is None:
+                conn.execute(
+                    "UPDATE day_rooms SET kind=?, status=?, source=?, "
+                    "occupied=? WHERE id=?",
+                    (kind, status, source,
+                     1 if extra.get("occupied") else existing["occupied"],
+                     existing["id"]))
+                updated += 1
+        else:
+            conn.execute("UPDATE day_rooms SET occupied=? WHERE id=?",
+                         (1 if extra.get("occupied") else
+                          existing["occupied"], existing["id"]))
+    if actor is not None:
+        _log(conn, actor, day, "day_loaded",
+             details="%s: %d rooms" % (source, updated))
+    conn.commit()
+    return {"updated": updated, "unknown": unknown}
+
+
+def parse_manual_day(text):
+    """Lines like '101 checkout', '102 stayover dnd', '103' (checkout).
+    Separators: spaces, commas, semicolons, tabs."""
+    entries = []
+    aliases = {"co": "checkout", "c/o": "checkout", "checkout": "checkout",
+               "departure": "checkout", "so": "stayover",
+               "stayover": "stayover", "full": "stayover_full",
+               "stayover_full": "stayover_full", "arrival": "arrival",
+               "arr": "arrival", "vacant": "vacant_clean",
+               "vacant_clean": "vacant_clean", "vc": "vacant_clean"}
+    for raw in (text or "").splitlines():
+        parts = [p for p in raw.replace(",", " ").replace(";", " ")
+                 .replace("\t", " ").split(" ") if p]
+        if not parts:
+            continue
+        kind = "checkout"
+        extra = {}
+        for p in parts[1:]:
+            low = p.lower()
+            if low in aliases:
+                kind = aliases[low]
+            elif low == "dnd":
+                extra["dnd"] = True
+            elif low in ("occ", "occupied"):
+                extra["occupied"] = True
+            elif low in ("urgent", "rush"):
+                extra["urgent"] = True
+        entries.append((parts[0], kind, extra))
+    return entries
+
+
+def add_all_rooms_to_day(conn, account, day, kind="stayover"):
+    require_cap(account, "day.manage")
+    rooms = conn.execute(
+        "SELECT number FROM rooms WHERE hotel_id=? AND out_of_order=0",
+        (account["hotel_id"],)).fetchall()
+    return load_day(conn, account, day,
+                    [(r["number"], kind, {}) for r in rooms])
+
+
+def day_board(conn, account, day):
+    require_cap(account, "rooms.view")
+    rows = conn.execute(
+        "SELECT dr.*, r.number, r.building, r.floor, r.room_type, "
+        "r.grid_x, r.grid_y, r.out_of_order, "
+        "a.full_name AS assignee_name, a.color AS assignee_color, "
+        "c.full_name AS checker_name, "
+        "(SELECT started_at FROM cleaning_sessions cs WHERE "
+        " cs.day_room_id = dr.id AND cs.finished_at IS NULL "
+        " ORDER BY cs.id DESC LIMIT 1) AS session_started "
+        "FROM day_rooms dr JOIN rooms r ON r.id = dr.room_id "
+        "LEFT JOIN accounts a ON a.id = dr.assignee_id "
+        "LEFT JOIN accounts c ON c.id = dr.checked_by "
+        "WHERE dr.hotel_id=? AND dr.date=? "
+        "ORDER BY r.building, r.floor, r.number",
+        (account["hotel_id"], _date(day))).fetchall()
+    return rows
+
+
+def assign_room(conn, account, day_room_id, assignee_id):
+    require_cap(account, "rooms.assign")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if assignee_id in ("", None, 0, "0"):
+        conn.execute("UPDATE day_rooms SET assignee_id=NULL WHERE id=?",
+                     (dr["id"],))
+    else:
+        target = _person(conn, account, assignee_id, ("HOUSEKEEPER",))
+        conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=?",
+                     (target["id"], dr["id"]))
+        _log(conn, account, dr["date"], "room_assigned", dr["room_id"],
+             details=target["full_name"])
+    conn.commit()
+
+
+def set_room_flag(conn, account, day_room_id, flag, value):
+    """DND / Occupied / Urgent flags from the board."""
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if flag == "dnd":
+        require_cap(account, "dnd.manage")
+    elif flag in ("occupied", "urgent"):
+        require_cap(account, "rooms.status")
+    else:
+        raise ValueError("unknown flag")
+    conn.execute("UPDATE day_rooms SET %s=? WHERE id=?" % flag,
+                 (1 if value else 0, dr["id"]))
+    _log(conn, account, dr["date"], "%s_%s" % (flag, "on" if value
+                                                  else "off"), dr["room_id"])
+    conn.commit()
+
+
+def set_room_kind(conn, account, day_room_id, kind):
+    require_cap(account, "day.manage")
+    if kind not in ROOM_KINDS:
+        raise ValueError("unknown kind")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if dr["status"] != "pending":
+        raise ValueError("cleaning already started")
+    conn.execute("UPDATE day_rooms SET kind=?, status=? WHERE id=?",
+                 (kind, "done" if kind == "vacant_clean" else "pending",
+                  dr["id"]))
+    conn.commit()
+
+
+# ------------------------------------------------- cleaning state machine
+
+def _transition(dr, allowed_from):
+    if dr["status"] not in allowed_from:
+        raise ValueError("room is %s; this step is not possible now"
+                         % dr["status"].replace("_", " "))
+
+
+def start_clean(conn, account, day_room_id):
+    require_cap(account, "rooms.clean")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    _transition(dr, ("pending",))
+    if dr["dnd"]:
+        raise ValueError("the room is marked Do not disturb")
+    now = _iso()
+    cur = conn.execute(
+        "UPDATE day_rooms SET status='in_progress', started_at=?, "
+        "finished_at=NULL WHERE id=? AND status='pending'", (now, dr["id"]))
+    if cur.rowcount != 1:
+        raise ValueError("somebody changed this room a moment ago")
+    conn.execute(
+        "INSERT INTO cleaning_sessions(hotel_id, day_room_id, cleaner_id, "
+        "recorded_by, started_at) VALUES (?,?,?,?,?)",
+        (account["hotel_id"], dr["id"], dr["assignee_id"], account["id"],
+         now))
+    _log(conn, account, dr["date"], "clean_start", dr["room_id"],
+         started_at=now)
+    _emit(conn, account["hotel_id"], "room.cleaning_started",
+          {"room": _room_number(conn, dr["room_id"]), "date": dr["date"]})
+    conn.commit()
+
+
+def finish_clean(conn, account, day_room_id):
+    require_cap(account, "rooms.clean")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    _transition(dr, ("in_progress",))
+    now = _iso()
+    cur = conn.execute(
+        "UPDATE day_rooms SET status='awaiting_check', finished_at=? "
+        "WHERE id=? AND status='in_progress'", (now, dr["id"]))
+    if cur.rowcount != 1:
+        raise ValueError("somebody changed this room a moment ago")
+    conn.execute(
+        "UPDATE cleaning_sessions SET finished_at=? WHERE day_room_id=? "
+        "AND finished_at IS NULL", (now, dr["id"]))
+    _log(conn, account, dr["date"], "clean_finish", dr["room_id"],
+         started_at=dr["started_at"], finished_at=now)
+    conn.commit()
+
+
+def check_room(conn, account, day_room_id, passed=True, note=""):
+    require_cap(account, "inspections.perform")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    _transition(dr, ("awaiting_check",))
+    if passed:
+        conn.execute(
+            "UPDATE day_rooms SET status='done', checked_by=?, checked_at=? "
+            "WHERE id=? AND status='awaiting_check'",
+            (account["id"], _iso(), dr["id"]))
+        _log(conn, account, dr["date"], "room_checked", dr["room_id"])
+        _emit(conn, account["hotel_id"], "room.ready",
+              {"room": _room_number(conn, dr["room_id"]),
+               "date": dr["date"]})
+    else:
+        conn.execute(
+            "UPDATE day_rooms SET status='pending', started_at=NULL, "
+            "finished_at=NULL, returned_count=returned_count+1 "
+            "WHERE id=? AND status='awaiting_check'", (dr["id"],))
+        _log(conn, account, dr["date"], "room_returned", dr["room_id"],
+             details=note)
+    conn.commit()
+
+
+# ---------------------------------------------------------------- photos
+
+ALLOWED_IMAGES = {b"\xff\xd8\xff": ("image/jpeg", ".jpg"),
+                  b"\x89PNG\r\n\x1a\n": ("image/png", ".png")}
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+
+def sniff_image(data):
+    if len(data) > MAX_PHOTO_BYTES:
+        raise ValueError("the photo is larger than 10 MB")
+    for magic, kind in ALLOWED_IMAGES.items():
+        if data.startswith(magic):
+            return kind
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ("image/webp", ".webp")
+    raise ValueError("only JPEG, PNG or WebP photos are accepted")
+
+
+def add_clean_photo(conn, account, day_room_id, phase, stored_name,
+                    content_type):
+    require_cap(account, "photos.upload")
+    if phase not in ("before", "after", "inspection"):
+        raise ValueError("bad phase")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    cur = conn.execute(
+        "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
+        "stored_name, content_type, uploaded_by, uploaded_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (account["hotel_id"], dr["id"], phase, stored_name, content_type,
+         account["id"], _iso()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def get_photo(conn, account, photo_id):
+    require_cap(account, "photos.view")
+    return _row(conn, "clean_photos", photo_id, account["hotel_id"])
+
+
+def list_photos(conn, account, day=None, room=None):
+    require_cap(account, "photos.view")
+    sql = ("SELECT p.*, r.number AS room_number, dr.date AS date, "
+           "a.full_name AS uploader_name FROM clean_photos p "
+           "JOIN day_rooms dr ON dr.id = p.day_room_id "
+           "JOIN rooms r ON r.id = dr.room_id "
+           "JOIN accounts a ON a.id = p.uploaded_by WHERE p.hotel_id=?")
+    args = [account["hotel_id"]]
+    if day:
+        sql += " AND dr.date=?"
+        args.append(_date(day))
+    if room:
+        sql += " AND r.number=?"
+        args.append(str(room)[:20])
+    sql += " ORDER BY dr.date DESC, r.number, p.uploaded_at LIMIT 300"
+    return conn.execute(sql, args).fetchall()
+
+
+# --------------------------------------------------------------- day log
+
+def day_log(conn, account, day, person_id=None, time_from=None,
+            time_to=None):
+    """Journal of a hotel-day; time filters are hotel-local HH:MM."""
+    require_cap(account, "daylog.view")
+    sql = ("SELECT dl.*, a.full_name AS actor_name, a.role AS actor_role "
+           "FROM day_log dl JOIN accounts a ON a.id = dl.actor_id "
+           "WHERE dl.hotel_id=? AND dl.date=?")
+    args = [account["hotel_id"], _date(day)]
+    if person_id:
+        sql += " AND dl.actor_id=?"
+        args.append(int(person_id))
+    rows = conn.execute(sql + " ORDER BY dl.at, dl.id", args).fetchall()
+    out = []
+    for r in rows:
+        hm = clock.local_hm(conn, account["hotel_id"], r["at"]
+                            or r["started_at"])
+        if time_from and hm and hm < time_from:
+            continue
+        if time_to and hm and hm > time_to:
+            continue
+        out.append((hm, r))
+    return out
+
+
+# --------------------------------------------------------------- tickets
+
+def create_ticket(conn, account, title, details="", urgency="normal",
+                  room_id=None, source="manual"):
+    require_cap(account, "tickets.create")
+    require_hotel_account(account)
+    if urgency not in ("low", "normal", "urgent"):
+        urgency = "normal"
+    if room_id:
+        _row(conn, "rooms", room_id, account["hotel_id"])
+    cur = conn.execute(
+        "INSERT INTO tickets(hotel_id, room_id, title, details, urgency, "
+        "source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (account["hotel_id"], int(room_id) if room_id else None,
+         _text(title, 200, "title"), (details or "")[:2000], urgency,
+         source, account["id"], _iso()))
+    _log(conn, account, today(conn, account), "ticket_created",
+         int(room_id) if room_id else None, details=title[:100])
+    _emit(conn, account["hotel_id"], "ticket.created",
+          {"id": cur.lastrowid, "title": title[:200], "urgency": urgency,
+           "room": _room_number(conn, int(room_id) if room_id else None)})
+    conn.commit()
+    return cur.lastrowid
+
+
+def _ticket_visible(account, ticket):
+    if ticket["deleted_at"]:
+        return False
+    if roles_mod.has_cap(account, "tickets.manage"):
         return True
-    if role == "MAINTENANCE":
-        # A technician sees only tasks assigned to them personally.
+    if roles_mod.has_cap(account, "tickets.work") and \
+            not roles_mod.has_cap(account, "tickets.manage"):
         return ticket["assignee_id"] == account["id"]
-    if roles_mod.has_cap(role, "tickets.view"):
+    if roles_mod.has_cap(account, "tickets.view"):
         return True
     return ticket["created_by"] == account["id"]
 
 
 def get_ticket(conn, account, ticket_id):
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
-    if not _ticket_visible(conn, account, ticket):
+    if not _ticket_visible(account, ticket):
         raise PermissionError("not your task")
     return ticket
 
@@ -296,17 +792,19 @@ def list_tickets(conn, account, include_closed_today=True):
         "FROM tickets t LEFT JOIN rooms r ON r.id = t.room_id "
         "JOIN accounts c ON c.id = t.created_by "
         "LEFT JOIN accounts a ON a.id = t.assignee_id "
-        "WHERE t.hotel_id=? ORDER BY t.created_at DESC",
-        (account["hotel_id"],)).fetchall()
-    today = today_str()
+        "WHERE t.hotel_id=? AND t.deleted_at='' ORDER BY "
+        "CASE t.triage WHEN 'ooo' THEN 0 WHEN 'urgent' THEN 1 ELSE 2 END, "
+        "t.created_at DESC", (account["hotel_id"],)).fetchall()
+    day = today(conn, account)
     out = []
     for t in rows:
-        if not _ticket_visible(conn, account, t):
+        if not _ticket_visible(account, t):
             continue
         if t["status"] == "closed":
-            # Closed tickets stay visible until the end of their day.
-            if not include_closed_today or \
-                    (t["closed_at"] or "")[:10] != today:
+            closed_local = clock.to_local(conn, account["hotel_id"],
+                                          t["closed_at"])
+            if not include_closed_today or closed_local is None or \
+                    closed_local.date().isoformat() != day:
                 continue
         out.append(t)
     return out
@@ -315,44 +813,90 @@ def list_tickets(conn, account, include_closed_today=True):
 def assign_ticket(conn, account, ticket_id, assignee_id):
     require_cap(account, "tickets.manage")
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
-    target = conn.execute(
-        "SELECT * FROM accounts WHERE id=?", (assignee_id,)).fetchone()
-    if target is None or int(target["hotel_id"]) != int(account["hotel_id"]):
-        raise LookupError("assignee not found in this hotel")
+    target = _person(conn, account, assignee_id, ("MAINTENANCE",))
     conn.execute("UPDATE tickets SET assignee_id=? WHERE id=?",
-                 (assignee_id, ticket["id"]))
+                 (target["id"], ticket["id"]))
     conn.commit()
 
 
-def work_ticket(conn, account, ticket_id, new_status):
-    """Start or close a ticket.  Maintenance may only work tasks
-    assigned to them personally; managers (tickets.manage) any."""
+def triage_ticket(conn, account, ticket_id, triage):
+    """OOO takes the room out of order until the ticket is closed."""
+    require_cap(account, "tickets.manage")
+    if triage not in ("", "ooo", "urgent", "deferred"):
+        raise ValueError("bad triage")
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
-    if roles_mod.has_cap(account["role"], "tickets.manage"):
+    conn.execute("UPDATE tickets SET triage=? WHERE id=?",
+                 (triage, ticket["id"]))
+    if ticket["room_id"]:
+        _sync_room_ooo(conn, ticket["room_id"])
+    _log(conn, account, today(conn, account), "ticket_triage",
+         ticket["room_id"], details=triage or "cleared")
+    conn.commit()
+
+
+def _sync_room_ooo(conn, room_id):
+    open_ooo = conn.execute(
+        "SELECT 1 FROM tickets WHERE room_id=? AND triage='ooo' AND "
+        "status<>'closed' AND deleted_at='' LIMIT 1", (room_id,)).fetchone()
+    room = conn.execute("SELECT * FROM rooms WHERE id=?",
+                        (room_id,)).fetchone()
+    flag = 1 if open_ooo else 0
+    if room is not None and room["out_of_order"] != flag:
+        conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
+                     (flag, room_id))
+        _emit(conn, room["hotel_id"], "room.out_of_order",
+              {"room": room["number"], "out_of_order": bool(flag)})
+
+
+def work_ticket(conn, account, ticket_id, new_status):
+    """Start or close.  Maintenance works only tasks assigned to him
+    personally; managers (tickets.manage) any."""
+    ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
+    if ticket["deleted_at"]:
+        raise LookupError("not found")
+    if roles_mod.has_cap(account, "tickets.manage"):
         pass
-    elif roles_mod.has_cap(account["role"], "tickets.work"):
+    elif roles_mod.has_cap(account, "tickets.work"):
         if ticket["assignee_id"] != account["id"]:
             raise PermissionError("task is assigned to another person")
     else:
         raise PermissionError("role cannot work tickets")
     if new_status == "in_progress":
-        conn.execute("UPDATE tickets SET status='in_progress' WHERE id=?",
-                     (ticket["id"],))
+        if ticket["status"] != "open":
+            raise ValueError("the ticket is not open")
+        conn.execute("UPDATE tickets SET status='in_progress', started_at=? "
+                     "WHERE id=?", (_iso(), ticket["id"]))
     elif new_status == "closed":
+        if ticket["status"] == "closed":
+            raise ValueError("the ticket is already closed")
         conn.execute(
             "UPDATE tickets SET status='closed', closed_at=?, closed_by=? "
             "WHERE id=?", (_iso(), account["id"], ticket["id"]))
-        _log(conn, account, today_str(), "ticket_closed",
+        if ticket["room_id"]:
+            _sync_room_ooo(conn, ticket["room_id"])
+        conn.execute(
+            "UPDATE pm_schedules SET open_ticket_id=NULL, last_done=?, "
+            "next_due=date(?, '+' || interval_days || ' days') "
+            "WHERE open_ticket_id=?",
+            (today(conn, account), today(conn, account), ticket["id"]))
+        _log(conn, account, today(conn, account), "ticket_closed",
              ticket["room_id"], details=ticket["title"])
+        _emit(conn, account["hotel_id"], "ticket.closed",
+              {"id": ticket["id"],
+               "room": _room_number(conn, ticket["room_id"])})
     else:
         raise ValueError("bad status")
     conn.commit()
 
 
 def delete_ticket(conn, account, ticket_id):
+    """Soft delete: the record stays for the audit trail."""
     require_cap(account, "tickets.manage")
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
-    conn.execute("DELETE FROM tickets WHERE id=?", (ticket["id"],))
+    conn.execute("UPDATE tickets SET deleted_at=?, deleted_by=? WHERE id=?",
+                 (_iso(), account["id"], ticket["id"]))
+    if ticket["room_id"]:
+        _sync_room_ooo(conn, ticket["room_id"])
     conn.commit()
 
 
@@ -360,56 +904,75 @@ def delete_ticket(conn, account, ticket_id):
 
 def create_guest_request(conn, account, text, room_id=None):
     require_cap(account, "guest_requests.create")
-    hid = account["hotel_id"]
-    if room_id is not None:
-        _row(conn, "rooms", room_id, hid)
+    require_hotel_account(account)
+    if room_id:
+        _row(conn, "rooms", room_id, account["hotel_id"])
     cur = conn.execute(
         "INSERT INTO guest_requests(hotel_id, room_id, text, created_by, "
         "created_at) VALUES (?,?,?,?,?)",
-        (hid, room_id, text, account["id"], _iso()))
+        (account["hotel_id"], int(room_id) if room_id else None,
+         _text(text, 1000), account["id"], _iso()))
     conn.commit()
     return cur.lastrowid
 
 
-def list_guest_requests(conn, account):
+def list_guest_requests(conn, account, show_done=False):
     require_cap(account, "guest_requests.view")
-    return conn.execute(
-        "SELECT g.*, r.number AS room_number, c.full_name AS creator_name, "
-        "a.full_name AS assignee_name FROM guest_requests g "
-        "LEFT JOIN rooms r ON r.id = g.room_id "
-        "JOIN accounts c ON c.id = g.created_by "
-        "LEFT JOIN accounts a ON a.id = g.assignee_id "
-        "WHERE g.hotel_id=? ORDER BY g.created_at DESC",
-        (account["hotel_id"],)).fetchall()
+    sql = ("SELECT g.*, r.number AS room_number, c.full_name AS "
+           "creator_name, a.full_name AS assignee_name FROM guest_requests g "
+           "LEFT JOIN rooms r ON r.id = g.room_id "
+           "JOIN accounts c ON c.id = g.created_by "
+           "LEFT JOIN accounts a ON a.id = g.assignee_id "
+           "WHERE g.hotel_id=? AND g.deleted_at=''")
+    if not show_done:
+        sql += " AND g.status<>'done'"
+    return conn.execute(sql + " ORDER BY g.created_at DESC LIMIT 300",
+                        (account["hotel_id"],)).fetchall()
 
 
 def set_guest_request_status(conn, account, request_id, status):
     require_cap(account, "guest_requests.manage")
+    if status not in ("new", "in_progress", "done"):
+        raise ValueError("bad status")
     req = _row(conn, "guest_requests", request_id, account["hotel_id"])
     if status == "done":
         conn.execute(
-            "UPDATE guest_requests SET status='done', done_at=?, "
-            "done_by=? WHERE id=?", (_iso(), account["id"], req["id"]))
+            "UPDATE guest_requests SET status='done', done_at=?, done_by=? "
+            "WHERE id=?", (_iso(), account["id"], req["id"]))
     else:
         conn.execute("UPDATE guest_requests SET status=? WHERE id=?",
                      (status, req["id"]))
     conn.commit()
 
 
-def delete_guest_request(conn, account, request_id):
+def assign_guest_request(conn, account, request_id, assignee_id):
     require_cap(account, "guest_requests.manage")
     req = _row(conn, "guest_requests", request_id, account["hotel_id"])
-    conn.execute("DELETE FROM guest_requests WHERE id=?", (req["id"],))
+    target = _person(conn, account, assignee_id)
+    if target["role"] in roles_mod.NO_WEB_LOGIN:
+        raise ValueError("pick a person with panel access")
+    conn.execute(
+        "UPDATE guest_requests SET assignee_id=?, status=CASE WHEN "
+        "status='new' THEN 'in_progress' ELSE status END WHERE id=?",
+        (target["id"], req["id"]))
     conn.commit()
 
 
-# ---------------------------------------------------------------- supplies
+def delete_guest_request(conn, account, request_id):
+    require_cap(account, "guest_requests.manage")
+    req = _row(conn, "guest_requests", request_id, account["hotel_id"])
+    conn.execute("UPDATE guest_requests SET deleted_at=?, deleted_by=? "
+                 "WHERE id=?", (_iso(), account["id"], req["id"]))
+    conn.commit()
+
+
+# --------------------------------------------------------------- supplies
 
 def add_supply_category(conn, account, name):
     require_cap(account, "supplies.manage")
     cur = conn.execute(
         "INSERT INTO supply_categories(hotel_id, name) VALUES (?,?)",
-        (account["hotel_id"], name))
+        (account["hotel_id"], _text(name, 80, "name")))
     conn.commit()
     return cur.lastrowid
 
@@ -419,23 +982,35 @@ def add_supply_subcategory(conn, account, category_id, name):
     _row(conn, "supply_categories", category_id, account["hotel_id"])
     cur = conn.execute(
         "INSERT INTO supply_subcategories(hotel_id, category_id, name) "
-        "VALUES (?,?,?)", (account["hotel_id"], category_id, name))
+        "VALUES (?,?,?)", (account["hotel_id"], int(category_id),
+                           _text(name, 80, "name")))
     conn.commit()
     return cur.lastrowid
 
 
+def _check_subcategory(conn, account, category_id, subcategory_id):
+    if subcategory_id:
+        sub = _row(conn, "supply_subcategories", subcategory_id,
+                   account["hotel_id"])
+        if category_id and int(sub["category_id"]) != int(category_id):
+            raise ValueError("subcategory belongs to another category")
+    if category_id:
+        _row(conn, "supply_categories", category_id, account["hotel_id"])
+
+
 def add_supply_item(conn, account, name, unit="pcs", par_level=0,
-                    category_id=None, subcategory_id=None):
+                    category_id=None, subcategory_id=None, stock=0):
     require_cap(account, "supplies.manage")
-    hid = account["hotel_id"]
-    if category_id is not None:
-        _row(conn, "supply_categories", category_id, hid)
-    if subcategory_id is not None:
-        _row(conn, "supply_subcategories", subcategory_id, hid)
+    _check_subcategory(conn, account, category_id, subcategory_id)
+    par, stock = int(par_level or 0), int(stock or 0)
+    if par < 0 or stock < 0:
+        raise ValueError("negative quantity")
     cur = conn.execute(
         "INSERT INTO supply_items(hotel_id, category_id, subcategory_id, "
-        "name, unit, par_level) VALUES (?,?,?,?,?,?)",
-        (hid, category_id, subcategory_id, name, unit, par_level))
+        "name, unit, par_level, stock) VALUES (?,?,?,?,?,?,?)",
+        (account["hotel_id"], int(category_id) if category_id else None,
+         int(subcategory_id) if subcategory_id else None,
+         _text(name, 80, "name"), (unit or "pcs")[:12], par, stock))
     conn.commit()
     return cur.lastrowid
 
@@ -445,15 +1020,17 @@ def update_supply_item(conn, account, item_id, *, name=None, unit=None,
                        subcategory_id=None):
     require_cap(account, "supplies.manage")
     item = _row(conn, "supply_items", item_id, account["hotel_id"])
+    _check_subcategory(conn, account, category_id, subcategory_id)
     conn.execute(
         "UPDATE supply_items SET name=?, unit=?, par_level=?, "
         "category_id=?, subcategory_id=? WHERE id=?",
-        (name if name is not None else item["name"],
-         unit if unit is not None else item["unit"],
-         par_level if par_level is not None else item["par_level"],
-         category_id if category_id is not None else item["category_id"],
-         subcategory_id if subcategory_id is not None
-         else item["subcategory_id"], item["id"]))
+        (_text(name, 80) if name else item["name"],
+         unit[:12] if unit else item["unit"],
+         max(0, int(par_level)) if par_level not in (None, "")
+         else item["par_level"],
+         int(category_id) if category_id else item["category_id"],
+         int(subcategory_id) if subcategory_id else item["subcategory_id"],
+         item["id"]))
     conn.commit()
 
 
@@ -462,6 +1039,27 @@ def set_supply_item_active(conn, account, item_id, active):
     item = _row(conn, "supply_items", item_id, account["hotel_id"])
     conn.execute("UPDATE supply_items SET active=? WHERE id=?",
                  (1 if active else 0, item["id"]))
+    conn.commit()
+
+
+def move_stock(conn, account, item_id, delta, reason):
+    """Restock (+), use (-) or adjust.  Stock never goes below zero."""
+    require_cap(account, "supplies.stock")
+    if reason not in ("restock", "use", "adjust"):
+        raise ValueError("bad reason")
+    delta = int(delta)
+    if delta == 0 or abs(delta) > 100000:
+        raise ValueError("bad quantity")
+    item = _row(conn, "supply_items", item_id, account["hotel_id"])
+    if item["stock"] + delta < 0:
+        raise ValueError("not enough in stock")
+    conn.execute("UPDATE supply_items SET stock=stock+? WHERE id=?",
+                 (delta, item["id"]))
+    conn.execute(
+        "INSERT INTO supply_movements(hotel_id, item_id, delta, reason, "
+        "actor_id, at) VALUES (?,?,?,?,?,?)",
+        (account["hotel_id"], item["id"], delta, reason, account["id"],
+         _iso()))
     conn.commit()
 
 
@@ -479,145 +1077,186 @@ def list_supplies(conn, account, include_inactive=False):
     return conn.execute(sql, (account["hotel_id"],)).fetchall()
 
 
-# ------------------------------------------------------- laundry and areas
+# ----------------------------------------------------- laundry and areas
 
-def add_laundry(conn, account, performer_id, loads, minutes, date=None):
+def add_laundry(conn, account, performer_id, loads, minutes, day=None,
+                item=""):
     require_cap(account, "laundry.manage")
-    _person_in_hotel(conn, account, performer_id)
+    person = _person(conn, account, performer_id)
+    loads, minutes = int(loads), int(minutes)
+    if loads < 0 or minutes < 0 or minutes > 1440:
+        raise ValueError("bad numbers")
     conn.execute(
-        "INSERT INTO laundry_records(hotel_id, date, performer_id, "
-        "loads, minutes) VALUES (?,?,?,?,?)",
-        (account["hotel_id"], date or today_str(), performer_id,
-         loads, minutes))
+        "INSERT INTO laundry_records(hotel_id, date, performer_id, item, "
+        "loads, minutes, recorded_by) VALUES (?,?,?,?,?,?,?)",
+        (account["hotel_id"], _date(day or today(conn, account)),
+         person["id"], (item or "")[:60], loads, minutes, account["id"]))
     conn.commit()
 
 
-def add_public_area(conn, account, performer_id, zone, minutes, date=None):
+def add_public_area(conn, account, performer_id, zone, minutes, day=None):
     require_cap(account, "laundry.manage")
-    _person_in_hotel(conn, account, performer_id)
+    person = _person(conn, account, performer_id)
+    minutes = int(minutes)
+    if minutes < 0 or minutes > 1440:
+        raise ValueError("bad minutes")
     conn.execute(
         "INSERT INTO public_area_records(hotel_id, date, zone, "
-        "performer_id, minutes) VALUES (?,?,?,?,?)",
-        (account["hotel_id"], date or today_str(), zone, performer_id,
-         minutes))
+        "performer_id, minutes, recorded_by) VALUES (?,?,?,?,?,?)",
+        (account["hotel_id"], _date(day or today(conn, account)),
+         _text(zone, 60, "zone"), person["id"], minutes, account["id"]))
     conn.commit()
 
 
-def _person_in_hotel(conn, account, person_id):
-    row = conn.execute("SELECT * FROM accounts WHERE id=?",
-                       (person_id,)).fetchone()
-    if row is None or int(row["hotel_id"] or 0) != int(account["hotel_id"]):
-        raise LookupError("person not found in this hotel")
-    return row
+def day_laundry(conn, account, day):
+    require_cap(account, "laundry.view")
+    return conn.execute(
+        "SELECT l.*, a.full_name FROM laundry_records l JOIN accounts a "
+        "ON a.id=l.performer_id WHERE l.hotel_id=? AND l.date=? "
+        "ORDER BY l.id", (account["hotel_id"], _date(day))).fetchall()
+
+
+def day_areas(conn, account, day):
+    require_cap(account, "laundry.view")
+    return conn.execute(
+        "SELECT p.*, a.full_name FROM public_area_records p JOIN accounts a "
+        "ON a.id=p.performer_id WHERE p.hotel_id=? AND p.date=? "
+        "ORDER BY p.id", (account["hotel_id"], _date(day))).fetchall()
 
 
 # --------------------------------------------------------------- handover
 
-def add_handover_comment(conn, account, text, date=None):
+def add_handover_comment(conn, account, text, day=None):
     require_cap(account, "handover.comment")
     cur = conn.execute(
         "INSERT INTO handover_comments(hotel_id, date, author_id, text, "
         "created_at) VALUES (?,?,?,?,?)",
-        (account["hotel_id"], date or today_str(), account["id"], text,
-         _iso()))
+        (account["hotel_id"], _date(day or today(conn, account)),
+         account["id"], _text(text, 2000), _iso()))
     conn.commit()
     return cur.lastrowid
 
 
-def handover_comments(conn, account, date):
+def handover_comments(conn, account, day):
     require_cap(account, "handover.view")
     return conn.execute(
         "SELECT hc.*, a.full_name AS author_name, a.role AS author_role "
         "FROM handover_comments hc JOIN accounts a ON a.id = hc.author_id "
         "WHERE hc.hotel_id=? AND hc.date=? ORDER BY hc.created_at",
-        (account["hotel_id"], date)).fetchall()
+        (account["hotel_id"], _date(day))).fetchall()
 
 
-def missed_spot_checks(conn, account, date):
+def handover_open_items(conn, account, day):
+    """Open obligations of the day for the next shift."""
     require_cap(account, "handover.view")
-    return conn.execute(
-        "SELECT s.*, r.number AS room_number FROM spot_check_tasks s "
-        "LEFT JOIN rooms r ON r.id = s.room_id WHERE s.hotel_id=? "
-        "AND s.date=? AND s.status='missed'",
-        (account["hotel_id"], date)).fetchall()
+    hid = account["hotel_id"]
+    day = _date(day)
+    return {
+        "rooms_open": conn.execute(
+            "SELECT r.number, dr.status, dr.kind FROM day_rooms dr JOIN "
+            "rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? "
+            "AND dr.status<>'done' ORDER BY r.number", (hid, day)).fetchall(),
+        "tickets_open": conn.execute(
+            "SELECT t.title, r.number AS room_number, t.status, t.triage "
+            "FROM tickets t LEFT JOIN rooms r ON r.id=t.room_id WHERE "
+            "t.hotel_id=? AND t.status<>'closed' AND t.deleted_at='' "
+            "ORDER BY t.created_at", (hid,)).fetchall(),
+        "requests_open": conn.execute(
+            "SELECT g.text, r.number AS room_number, g.status FROM "
+            "guest_requests g LEFT JOIN rooms r ON r.id=g.room_id WHERE "
+            "g.hotel_id=? AND g.status<>'done' AND g.deleted_at=''",
+            (hid,)).fetchall(),
+        "missed_checks": missed_spot_checks(conn, account, day),
+    }
 
 
 # ------------------------------------------------------------ spot checks
 
-def _trigger_times(hotel, date):
-    """Deterministic-but-random trigger moments inside the hotel's
-    working window: seeded by hotel + date, so every process agrees
-    on the same schedule without storing it in advance."""
-    per_day = int(hotel["spot_checks_per_day"])
-    start = datetime.combine(
-        datetime.fromisoformat(date).date(),
-        time.fromisoformat(hotel["spot_window_start"]))
-    end = datetime.combine(
-        datetime.fromisoformat(date).date(),
-        time.fromisoformat(hotel["spot_window_end"]))
+def _trigger_times(hotel, day):
+    """Random-but-reproducible trigger moments inside the hotel's local
+    working window (seeded by hotel + date)."""
+    per_day = max(0, min(10, int(hotel["spot_checks_per_day"])))
+    tzinfo = clock.tz(hotel["timezone"])
+    d = date_cls.fromisoformat(day)
+    start = datetime.combine(d, time.fromisoformat(
+        hotel["spot_window_start"]), tzinfo)
+    end = datetime.combine(d, time.fromisoformat(
+        hotel["spot_window_end"]), tzinfo)
     span = max(1, int((end - start).total_seconds()))
-    seed = hashlib.sha256(
-        ("spot:%s:%s" % (hotel["id"], date)).encode()).hexdigest()
-    rng = random.Random(seed)
-    offsets = sorted(rng.randrange(span) for _ in range(per_day))
-    return [start + timedelta(seconds=o) for o in offsets]
+    rng = random.Random(hashlib.sha256(
+        ("spot:%s:%s" % (hotel["id"], day)).encode()).hexdigest())
+    return sorted(start + timedelta(seconds=rng.randrange(span))
+                  for _ in range(per_day))
+
+
+def _ready_room(conn, hotel_id, day, salt):
+    ready = conn.execute(
+        "SELECT dr.room_id FROM day_rooms dr WHERE dr.hotel_id=? AND "
+        "dr.date=? AND dr.status IN ('awaiting_check','done') AND "
+        "dr.kind<>'vacant_clean' AND dr.room_id NOT IN (SELECT room_id "
+        "FROM spot_check_tasks WHERE hotel_id=? AND date=? AND room_id IS "
+        "NOT NULL) ORDER BY dr.room_id", (hotel_id, day, hotel_id, day)
+    ).fetchall()
+    if not ready:
+        return None
+    rng = random.Random(hashlib.sha256(salt.encode()).hexdigest())
+    return ready[rng.randrange(len(ready))]["room_id"]
 
 
 def run_spot_check_triggers(conn, hotel_id, now=None):
-    """Fire every due trigger for today: the room is picked AT the
-    trigger moment from rooms ready for check right then; if none is
-    ready the task stays unassigned until the next trigger.
-
-    `now` is read on the product clock (UTC): a timezone-aware value
-    is converted to UTC, a naive value is taken as UTC already."""
-    if now is None:
-        now = _now().replace(tzinfo=None)
-    elif now.tzinfo is not None:
-        now = now.astimezone(timezone.utc).replace(tzinfo=None)
+    """Fire every due trigger of the hotel's current local day.  The
+    room is picked at trigger time from rooms ready right then; a task
+    that found no ready room picks one up on a later run.  Checkers
+    take turns."""
     hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
                          (hotel_id,)).fetchone()
     if hotel is None:
         return []
-    date = now.date().isoformat()
-    created = []
+    now = (now or clock.now_utc()).astimezone(clock.tz(hotel["timezone"]))
+    day = now.date().isoformat()
     existing = conn.execute(
-        "SELECT COUNT(*) AS n FROM spot_check_tasks WHERE hotel_id=? "
-        "AND date=?", (hotel_id, date)).fetchone()["n"]
-    triggers = _trigger_times(hotel, date)
-    for idx, moment in enumerate(triggers):
+        "SELECT COUNT(*) AS n FROM spot_check_tasks WHERE hotel_id=? AND "
+        "date=?", (hotel_id, day)).fetchone()["n"]
+    checkers = [r["id"] for r in conn.execute(
+        "SELECT id FROM accounts WHERE hotel_id=? AND role='CHECKER' AND "
+        "active=1 ORDER BY id", (hotel_id,))]
+    created = []
+    for idx, moment in enumerate(_trigger_times(hotel, day)):
         if idx < existing:
             continue
         if moment > now:
             break
-        ready = conn.execute(
-            "SELECT dr.* FROM day_rooms dr WHERE dr.hotel_id=? "
-            "AND dr.date=? AND dr.status IN ('awaiting_check','done') "
-            "AND dr.room_id NOT IN (SELECT room_id FROM "
-            "spot_check_tasks WHERE hotel_id=? AND date=? "
-            "AND room_id IS NOT NULL) "
-            "ORDER BY dr.finished_at", (hotel_id, date, hotel_id, date)
-            ).fetchall()
-        room_id = None
-        if ready:
-            rng = random.Random(
-                hashlib.sha256(("pick:%s:%s:%s" % (
-                    hotel_id, date, idx)).encode()).hexdigest())
-            room_id = ready[rng.randrange(len(ready))]["room_id"]
-        checker = conn.execute(
-            "SELECT a.id FROM accounts a WHERE a.hotel_id=? "
-            "AND a.role='CHECKER' AND a.active=1 ORDER BY a.id LIMIT 1",
-            (hotel_id,)).fetchone()
+        room_id = _ready_room(conn, hotel_id, day,
+                              "pick:%s:%s:%s" % (hotel_id, day, idx))
+        assignee = checkers[idx % len(checkers)] if checkers else None
         cur = conn.execute(
             "INSERT INTO spot_check_tasks(hotel_id, date, trigger_at, "
-            "room_id, assignee_id, status) VALUES (?,?,?,?,?, 'pending')",
-            (hotel_id, date, moment.isoformat(), room_id,
-             checker["id"] if checker else None))
+            "room_id, assignee_id, status) VALUES (?,?,?,?,?,'pending')",
+            (hotel_id, day, clock.iso(moment), room_id, assignee))
         created.append(cur.lastrowid)
+    for task in conn.execute(
+            "SELECT id FROM spot_check_tasks WHERE hotel_id=? AND date=? "
+            "AND status='pending' AND room_id IS NULL", (hotel_id, day)
+    ).fetchall():
+        room_id = _ready_room(conn, hotel_id, day, "late:%s" % task["id"])
+        if room_id:
+            conn.execute("UPDATE spot_check_tasks SET room_id=? WHERE id=?",
+                         (room_id, task["id"]))
     conn.commit()
     return created
 
 
-def list_spot_checks(conn, account, date):
+def close_day_spot_checks(conn, hotel_id, day):
+    """Unfinished checks of a past day become MISSED (shown on Room
+    Inspections and in the Handover)."""
+    cur = conn.execute(
+        "UPDATE spot_check_tasks SET status='missed' WHERE hotel_id=? AND "
+        "date<=? AND status='pending'", (hotel_id, day))
+    conn.commit()
+    return cur.rowcount
+
+
+def list_spot_checks(conn, account, day):
     require_cap(account, "inspections.view")
     return conn.execute(
         "SELECT s.*, r.number AS room_number, a.full_name AS "
@@ -625,125 +1264,109 @@ def list_spot_checks(conn, account, date):
         "LEFT JOIN rooms r ON r.id = s.room_id "
         "LEFT JOIN accounts a ON a.id = s.assignee_id "
         "WHERE s.hotel_id=? AND s.date=? ORDER BY s.trigger_at",
-        (account["hotel_id"], date)).fetchall()
+        (account["hotel_id"], _date(day))).fetchall()
 
 
-def complete_spot_check(conn, account, task_id, photo_stored_name):
+def missed_spot_checks(conn, account, day):
+    return conn.execute(
+        "SELECT s.*, r.number AS room_number FROM spot_check_tasks s "
+        "LEFT JOIN rooms r ON r.id = s.room_id WHERE s.hotel_id=? "
+        "AND s.date=? AND s.status='missed'",
+        (account["hotel_id"], _date(day))).fetchall()
+
+
+def complete_spot_check(conn, account, task_id, photo_stored_name,
+                        content_type):
     """A spot check counts only with a photo uploaded by the checker."""
     require_cap(account, "inspections.perform")
     task = _row(conn, "spot_check_tasks", task_id, account["hotel_id"])
+    if task["status"] != "pending":
+        raise ValueError("this check is already %s" % task["status"])
     if task["room_id"] is None:
-        raise ValueError("no room was ready at trigger time")
+        raise ValueError("no room was ready yet")
+    if not photo_stored_name:
+        raise ValueError("a photo is required")
     dr = conn.execute(
-        "SELECT * FROM day_rooms WHERE hotel_id=? AND room_id=? "
-        "AND date=?", (account["hotel_id"], task["room_id"],
-                       task["date"])).fetchone()
+        "SELECT * FROM day_rooms WHERE hotel_id=? AND room_id=? AND date=?",
+        (account["hotel_id"], task["room_id"], task["date"])).fetchone()
     cur = conn.execute(
         "INSERT INTO clean_photos(hotel_id, day_room_id, phase, "
-        "stored_name, uploaded_by, uploaded_at) VALUES (?,?, 'inspection',"
-        " ?, ?, ?)", (account["hotel_id"], dr["id"], photo_stored_name,
-                      account["id"], _iso()))
+        "stored_name, content_type, uploaded_by, uploaded_at) "
+        "VALUES (?,?, 'inspection', ?, ?, ?, ?)",
+        (account["hotel_id"], dr["id"], photo_stored_name, content_type,
+         account["id"], _iso()))
     conn.execute(
         "UPDATE spot_check_tasks SET status='done', photo_id=?, "
-        "completed_at=? WHERE id=?",
-        (cur.lastrowid, _iso(), task["id"]))
+        "completed_at=?, completed_by=? WHERE id=?",
+        (cur.lastrowid, _iso(), account["id"], task["id"]))
     conn.commit()
 
 
-def close_day_spot_checks(conn, hotel_id, date):
-    conn.execute(
-        "UPDATE spot_check_tasks SET status='missed' WHERE hotel_id=? "
-        "AND date=? AND status='pending'", (hotel_id, date))
-    conn.commit()
+# -------------------------------------------------------------- standards
 
-
-# ---------------------------------------------------------------- reports
-
-KNOWN_METRICS = [
-    "cleans_total", "cleans_checkout", "cleans_stayover",
-    "avg_clean_minutes", "within_standard_pct",
-    "tickets_open", "tickets_closed",
-    "guest_requests_total", "laundry_loads", "laundry_minutes",
-    "public_area_minutes", "spot_checks_done", "spot_checks_missed",
-]
-
-
-def learn_template_fields(sample_text):
-    """The template engine learns which known metrics a sample report
-    mentions (by {{metric}} markers or by metric name)."""
-    found = [m for m in KNOWN_METRICS
-             if ("{{%s}}" % m) in sample_text or m in sample_text]
-    return found or ["cleans_total"]
-
-
-def create_report_template(conn, account, name, source_name, sample_text):
-    require_cap(account, "reports.manage_templates")
-    fields = learn_template_fields(sample_text)
+def add_standard(conn, account, name, minutes, kind="checkout",
+                 building=""):
+    require_cap(account, "standards.manage")
+    if kind not in ROOM_KINDS:
+        raise ValueError("unknown kind")
+    minutes = int(minutes)
+    if not 1 <= minutes <= 600:
+        raise ValueError("minutes must be 1-600")
     cur = conn.execute(
-        "INSERT INTO report_templates(hotel_id, name, source_name, "
-        "fields, created_by, created_at) VALUES (?,?,?,?,?,?)",
-        (account["hotel_id"], name, source_name, json.dumps(fields),
-         account["id"], _iso()))
+        "INSERT INTO hotel_standards(hotel_id, name, minutes, kind, "
+        "building) VALUES (?,?,?,?,?)",
+        (account["hotel_id"], _text(name, 80, "name"), minutes, kind,
+         (building or "")[:40]))
     conn.commit()
     return cur.lastrowid
 
 
-def assign_template(conn, account, template_id, role):
-    require_cap(account, "reports.manage_templates")
-    tpl = _row(conn, "report_templates", template_id, account["hotel_id"])
-    if role not in hotel_enabled_roles(conn, account["hotel_id"]):
-        raise ValueError("role not enabled for this hotel")
-    conn.execute(
-        "INSERT OR IGNORE INTO report_template_roles(template_id, role) "
-        "VALUES (?,?)", (tpl["id"], role))
+def update_standard(conn, account, standard_id, minutes=None, active=None):
+    require_cap(account, "standards.manage")
+    row = _row(conn, "hotel_standards", standard_id, account["hotel_id"])
+    if minutes not in (None, ""):
+        minutes = int(minutes)
+        if not 1 <= minutes <= 600:
+            raise ValueError("minutes must be 1-600")
+        conn.execute("UPDATE hotel_standards SET minutes=? WHERE id=?",
+                     (minutes, row["id"]))
+    if active is not None:
+        conn.execute("UPDATE hotel_standards SET active=? WHERE id=?",
+                     (1 if active else 0, row["id"]))
     conn.commit()
 
 
-def visible_templates(conn, account):
-    require_cap(account, "reports.view")
-    if roles_mod.has_cap(account["role"], "reports.manage_templates"):
-        return conn.execute(
-            "SELECT * FROM report_templates WHERE hotel_id=? AND active=1 "
-            "ORDER BY name", (account["hotel_id"],)).fetchall()
+def list_standards(conn, account):
     return conn.execute(
-        "SELECT t.* FROM report_templates t JOIN report_template_roles r "
-        "ON r.template_id = t.id WHERE t.hotel_id=? AND t.active=1 "
-        "AND r.role=? ORDER BY t.name",
-        (account["hotel_id"], account["role"])).fetchall()
+        "SELECT * FROM hotel_standards WHERE hotel_id=? ORDER BY kind, "
+        "building, name", (account["hotel_id"],)).fetchall()
 
 
-def generate_report(conn, account, template_id, period_from, period_to):
-    tpl = None
-    for t in visible_templates(conn, account):
-        if t["id"] == int(template_id):
-            tpl = t
-            break
-    if tpl is None:
-        raise PermissionError("template is not assigned to your role")
-    from . import stats as stats_mod
-    values = stats_mod.metric_values(
-        conn, account["hotel_id"], period_from, period_to)
-    lines = ["%s — %s to %s" % (tpl["name"], period_from, period_to)]
-    for field in json.loads(tpl["fields"]):
-        lines.append("%s: %s" % (field, values.get(field, 0)))
-    body = "\n".join(lines)
-    cur = conn.execute(
-        "INSERT INTO report_runs(hotel_id, template_id, generated_by, "
-        "period_from, period_to, body, created_at) VALUES (?,?,?,?,?,?,?)",
-        (account["hotel_id"], tpl["id"], account["id"], period_from,
-         period_to, body, _iso()))
-    conn.commit()
-    return cur.lastrowid, body
+DEFAULT_STANDARDS = {"checkout": 30, "stayover": 15, "stayover_full": 30,
+                     "arrival": 10, "vacant_clean": 10}
 
 
-# ------------------------------------------------------------- misc blocks
+def standard_minutes(conn, hotel_id, kind, building=""):
+    """The active standard for the kind: a building-specific row wins
+    over a hotel-wide one; among equals the most recently added."""
+    row = conn.execute(
+        "SELECT minutes FROM hotel_standards WHERE hotel_id=? AND kind=? "
+        "AND active=1 AND building IN (?, '') ORDER BY building='' , id "
+        "DESC LIMIT 1", (hotel_id, kind, building or "")).fetchone()
+    return row["minutes"] if row else DEFAULT_STANDARDS.get(kind, 30)
 
-def add_announcement(conn, account, text):
+
+# ---------------------------------------------------------- announcements
+
+def add_announcement(conn, account, text, audience="all"):
     require_cap(account, "announcements.create")
+    if audience != "all" and audience not in roles_mod.ROLES:
+        raise ValueError("bad audience")
     cur = conn.execute(
-        "INSERT INTO announcements(hotel_id, author_id, text, created_at) "
-        "VALUES (?,?,?,?)", (account["hotel_id"], account["id"], text,
-                             _iso()))
+        "INSERT INTO announcements(hotel_id, author_id, audience, text, "
+        "created_at) VALUES (?,?,?,?,?)",
+        (account["hotel_id"], account["id"], audience, _text(text, 2000),
+         _iso()))
     conn.commit()
     return cur.lastrowid
 
@@ -751,79 +1374,104 @@ def add_announcement(conn, account, text):
 def list_announcements(conn, account):
     require_cap(account, "announcements.view")
     return conn.execute(
-        "SELECT an.*, a.full_name AS author_name FROM announcements an "
-        "JOIN accounts a ON a.id = an.author_id WHERE an.hotel_id=? "
-        "ORDER BY an.created_at DESC", (account["hotel_id"],)).fetchall()
+        "SELECT an.*, a.full_name AS author_name, "
+        "(SELECT COUNT(*) FROM announcement_acks k WHERE "
+        " k.announcement_id=an.id) AS acks, "
+        "(SELECT 1 FROM announcement_acks k WHERE k.announcement_id=an.id "
+        " AND k.account_id=?) AS mine "
+        "FROM announcements an JOIN accounts a ON a.id = an.author_id "
+        "WHERE an.hotel_id=? AND (an.audience='all' OR an.audience=? OR "
+        "an.author_id=?) ORDER BY an.created_at DESC LIMIT 100",
+        (account["id"], account["hotel_id"], account["role"],
+         account["id"])).fetchall()
 
+
+def ack_announcement(conn, account, announcement_id):
+    require_cap(account, "announcements.view")
+    row = _row(conn, "announcements", announcement_id, account["hotel_id"])
+    conn.execute(
+        "INSERT OR IGNORE INTO announcement_acks(announcement_id, "
+        "account_id, acked_at) VALUES (?,?,?)",
+        (row["id"], account["id"], _iso()))
+    conn.commit()
+
+
+# ---------------------------------------------------------- lost & found
 
 def add_lost_found(conn, account, description, room_id=None):
     require_cap(account, "lostfound.manage")
+    if room_id:
+        _row(conn, "rooms", room_id, account["hotel_id"])
     cur = conn.execute(
         "INSERT INTO lost_found(hotel_id, room_id, description, "
         "created_by, created_at) VALUES (?,?,?,?,?)",
-        (account["hotel_id"], room_id, description, account["id"], _iso()))
+        (account["hotel_id"], int(room_id) if room_id else None,
+         _text(description, 500, "description"), account["id"], _iso()))
     conn.commit()
     return cur.lastrowid
 
 
-def list_lost_found(conn, account):
+def set_lost_found_status(conn, account, item_id, status, note=""):
+    require_cap(account, "lostfound.manage")
+    if status not in ("stored", "returned", "disposed"):
+        raise ValueError("bad status")
+    row = _row(conn, "lost_found", item_id, account["hotel_id"])
+    conn.execute(
+        "UPDATE lost_found SET status=?, note=?, updated_by=?, updated_at=? "
+        "WHERE id=?", (status, (note or "")[:300], account["id"], _iso(),
+                       row["id"]))
+    conn.commit()
+
+
+def list_lost_found(conn, account, query=""):
     require_cap(account, "lostfound.view")
-    return conn.execute(
-        "SELECT lf.*, r.number AS room_number FROM lost_found lf "
-        "LEFT JOIN rooms r ON r.id = lf.room_id WHERE lf.hotel_id=? "
-        "ORDER BY lf.created_at DESC", (account["hotel_id"],)).fetchall()
-
-
-def add_standard(conn, account, name, minutes, kind="checkout"):
-    require_cap(account, "standards.manage")
-    cur = conn.execute(
-        "INSERT INTO hotel_standards(hotel_id, name, minutes, kind) "
-        "VALUES (?,?,?,?)", (account["hotel_id"], name, minutes, kind))
-    conn.commit()
-    return cur.lastrowid
-
-
-def list_standards(conn, account):
-    return conn.execute(
-        "SELECT * FROM hotel_standards WHERE hotel_id=? ORDER BY kind, "
-        "name", (account["hotel_id"],)).fetchall()
-
-
-def list_photos(conn, account, date=None):
-    require_cap(account, "photos.view")
-    sql = ("SELECT p.*, r.number AS room_number, dr.date AS date, "
-           "a.full_name AS uploader_name FROM clean_photos p "
-           "JOIN day_rooms dr ON dr.id = p.day_room_id "
-           "JOIN rooms r ON r.id = dr.room_id "
-           "JOIN accounts a ON a.id = p.uploaded_by "
-           "WHERE p.hotel_id=?")
+    sql = ("SELECT lf.*, r.number AS room_number FROM lost_found lf "
+           "LEFT JOIN rooms r ON r.id = lf.room_id WHERE lf.hotel_id=?")
     args = [account["hotel_id"]]
-    if date:
-        sql += " AND dr.date=?"
-        args.append(date)
-    sql += " ORDER BY p.uploaded_at DESC LIMIT 200"
-    return conn.execute(sql, args).fetchall()
+    if query:
+        sql += " AND (lf.description LIKE ? ESCAPE '\\' OR r.number=?)"
+        safe = query.replace("\\", "\\\\").replace("%", "\\%") \
+            .replace("_", "\\_")
+        args += ["%" + safe[:60] + "%", query[:20]]
+    return conn.execute(sql + " ORDER BY lf.created_at DESC LIMIT 300",
+                        args).fetchall()
 
+
+# ---------------------------------------------------------------- history
 
 def history_cleans(conn, account, date_from, date_to):
     """The archive: completed cleans for any past period (kept
     forever), with who cleaned and who checked."""
-    require_cap(account, "stats.view")
+    require_cap(account, "history.view")
     return conn.execute(
         "SELECT dr.date, r.number AS room_number, dr.kind, "
-        "dr.started_at, dr.finished_at, a.full_name AS cleaner_name, "
-        "c.full_name AS checker_name FROM day_rooms dr "
+        "a.full_name AS cleaner_name, c.full_name AS checker_name, "
+        "dr.returned_count FROM day_rooms dr "
         "JOIN rooms r ON r.id = dr.room_id "
         "LEFT JOIN accounts a ON a.id = dr.assignee_id "
         "LEFT JOIN accounts c ON c.id = dr.checked_by "
         "WHERE dr.hotel_id=? AND dr.date>=? AND dr.date<=? "
-        "AND dr.status='done' ORDER BY dr.date DESC, r.number",
-        (account["hotel_id"], date_from, date_to)).fetchall()
+        "AND dr.status='done' AND dr.kind<>'vacant_clean' "
+        "ORDER BY dr.date DESC, r.number LIMIT 5000",
+        (account["hotel_id"], _date(date_from), _date(date_to))).fetchall()
 
 
-def hotel_staff(conn, account):
-    require_cap(account, "staff.view")
-    return conn.execute(
-        "SELECT id, email, full_name, role, color, active FROM accounts "
-        "WHERE hotel_id=? ORDER BY full_name",
-        (account["hotel_id"],)).fetchall()
+# ----------------------------------------------------------------- alerts
+
+def day_alerts(conn, account, day):
+    """The day's event feed (derived from the journal and the board).
+    Roles without timers get no times in the feed."""
+    require_cap(account, "alerts.view")
+    show_time = roles_mod.sees_timers(account)
+    out = []
+    for hm, r in day_log(conn, dict(account, _caps=set(
+            roles_mod._caps_of(account)) | {"daylog.view"}), day):
+        out.append({"time": hm if show_time else "",
+                    "text": "%s — %s %s" % (r["actor_name"],
+                                            r["action"].replace("_", " "),
+                                            r["room_number"])})
+    return list(reversed(out))[:100]
+
+
+def json_dumps(value):
+    return json.dumps(value, ensure_ascii=False)

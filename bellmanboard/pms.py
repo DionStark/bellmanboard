@@ -1,0 +1,354 @@
+"""PMS connector: any PMS by configuration, not by code.
+
+A hotel has one connection.  The connection says WHERE the data comes
+from and a PROFILE says HOW to read it:
+
+  source   upload  -- a person uploads the PMS export file
+           url     -- BellmanBoard fetches an HTTPS address (with an
+                      optional Authorization header) on schedule
+           folder  -- the PMS drops files into a folder on the server
+                      (inside BB_PMS_DROP_DIR); the newest file is read
+  format   csv | json
+  profile  which column holds the room number, which holds the room's
+           state, and how each state value maps onto BellmanBoard's
+           day kinds (check-out, stayover, arrival, vacant clean),
+           plus optional occupied / DND columns.
+
+Built-in presets (HotelKey, Opera, Generic) fill the profile; every
+field stays editable on the screen, so a new PMS is a new profile.
+The scheduler pulls every `interval_minutes` (default 60).  A pull
+never overwrites a room whose cleaning has already started.
+"""
+import csv
+import io
+import json
+import os
+import urllib.error
+import urllib.request
+
+from . import clock, services
+
+PRESETS = {
+    # Column names follow HotelKey's housekeeping/room-status export.
+    # Confirm them against the pilot hotel's real file in the preview
+    # before switching the schedule on.
+    "HotelKey": {
+        "records_path": "",
+        "room_field": "Room",
+        "kind_field": "Reservation Status",
+        "kind_values": {
+            "Departure": "checkout", "Due Out": "checkout",
+            "Checked Out": "checkout", "Stayover": "stayover",
+            "Stay Over": "stayover", "In House": "stayover",
+            "Arrival": "arrival", "Due In": "arrival",
+            "Vacant": "vacant_clean",
+        },
+        "default_kind": "",
+        "occupied_field": "Front Desk Status",
+        "occupied_values": ["Occupied", "OCC"],
+        "dnd_field": "DND",
+        "dnd_values": ["Yes", "Y", "true", "1"],
+        "skip_values": ["Out of Order", "OOO"],
+    },
+    "Opera": {
+        "records_path": "",
+        "room_field": "ROOM",
+        "kind_field": "RESV_STATUS",
+        "kind_values": {"DUE OUT": "checkout", "DEPARTED": "checkout",
+                        "STAYOVER": "stayover", "DUE IN": "arrival",
+                        "VACANT": "vacant_clean"},
+        "default_kind": "",
+        "occupied_field": "FO_STATUS",
+        "occupied_values": ["OCC"],
+        "dnd_field": "",
+        "dnd_values": [],
+        "skip_values": ["OOO", "OOS"],
+    },
+    "Generic": {
+        "records_path": "",
+        "room_field": "room",
+        "kind_field": "kind",
+        "kind_values": {"checkout": "checkout", "stayover": "stayover",
+                        "arrival": "arrival", "vacant": "vacant_clean"},
+        "default_kind": "",
+        "occupied_field": "",
+        "occupied_values": [],
+        "dnd_field": "",
+        "dnd_values": [],
+        "skip_values": [],
+    },
+}
+
+MAX_BYTES = 5 * 1024 * 1024
+
+
+def get_connection(conn, hotel_id):
+    return conn.execute("SELECT * FROM pms_connections WHERE hotel_id=?",
+                        (hotel_id,)).fetchone()
+
+
+def profile_of(connection):
+    if connection is None:
+        return dict(PRESETS["HotelKey"])
+    try:
+        prof = json.loads(connection["mapping"] or "{}")
+    except json.JSONDecodeError:
+        prof = {}
+    base = dict(PRESETS.get(connection["system"], PRESETS["Generic"]))
+    base.update(prof)
+    return base
+
+
+def save_connection(conn, account, hotel_id, *, system, source, location,
+                    secret, fmt, interval_minutes, active, profile):
+    """Owner (pms.manage) or the hotel's GM contour (settings.manage for
+    its own hotel) configures the connection."""
+    allowed = services.roles_mod.has_cap(account, "pms.manage") or (
+        services.roles_mod.has_cap(account, "settings.manage")
+        and account["hotel_id"] == int(hotel_id))
+    if not allowed:
+        raise PermissionError("not allowed")
+    if source not in ("upload", "url", "folder"):
+        raise ValueError("bad source")
+    if fmt not in ("csv", "json"):
+        raise ValueError("bad format")
+    if source == "url" and not (location or "").startswith("https://"):
+        raise ValueError("the PMS address must start with https://")
+    if source == "folder":
+        _drop_dir_path(location)
+    interval = int(interval_minutes or 60)
+    if not 15 <= interval <= 1440:
+        raise ValueError("interval must be 15-1440 minutes")
+    clean = _clean_profile(profile, system)
+    existing = get_connection(conn, int(hotel_id))
+    conn.execute(
+        "INSERT INTO pms_connections(hotel_id, system, source, location, "
+        "secret, format, mapping, interval_minutes, active) "
+        "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(hotel_id) DO UPDATE SET "
+        "system=excluded.system, source=excluded.source, "
+        "location=excluded.location, secret=CASE WHEN excluded.secret<>'' "
+        "THEN excluded.secret ELSE pms_connections.secret END, "
+        "format=excluded.format, mapping=excluded.mapping, "
+        "interval_minutes=excluded.interval_minutes, active=excluded.active",
+        (int(hotel_id), system[:40], source, (location or "")[:500],
+         (secret or "")[:500] if secret else
+         (existing["secret"] if existing else ""), fmt,
+         json.dumps(clean), interval, 1 if active else 0))
+    conn.commit()
+
+
+def _clean_profile(profile, system):
+    base = dict(PRESETS.get(system, PRESETS["Generic"]))
+    for key in ("records_path", "room_field", "kind_field", "default_kind",
+                "occupied_field", "dnd_field"):
+        if key in profile:
+            base[key] = str(profile[key] or "")[:80]
+    for key in ("occupied_values", "dnd_values", "skip_values"):
+        if key in profile:
+            vals = profile[key]
+            if isinstance(vals, str):
+                vals = [v.strip() for v in vals.split(",") if v.strip()]
+            base[key] = [str(v)[:40] for v in vals][:50]
+    if "kind_values" in profile:
+        kv = profile["kind_values"]
+        if isinstance(kv, str):
+            pairs = {}
+            for line in kv.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    if v.strip() in services.ROOM_KINDS:
+                        pairs[k.strip()[:40]] = v.strip()
+            kv = pairs
+        base["kind_values"] = {str(k)[:40]: v for k, v in kv.items()
+                               if v in services.ROOM_KINDS}
+    if base.get("default_kind") and \
+            base["default_kind"] not in services.ROOM_KINDS:
+        base["default_kind"] = ""
+    return base
+
+
+def _drop_dir_path(location):
+    base = os.path.realpath(os.environ.get("BB_PMS_DROP_DIR", "")
+                            or "/nonexistent-drop-dir")
+    target = os.path.realpath(os.path.join(base, location or ""))
+    if not (target == base or target.startswith(base + os.sep)):
+        raise ValueError("the folder must be inside the PMS drop folder")
+    return target
+
+
+# ------------------------------------------------------------- parsing
+
+def _records(data, fmt, profile):
+    if len(data) > MAX_BYTES:
+        raise ValueError("the PMS file is larger than 5 MB")
+    text = data.decode("utf-8-sig", "replace")
+    if fmt == "json":
+        obj = json.loads(text)
+        for part in [p for p in (profile.get("records_path") or "")
+                     .split(".") if p]:
+            obj = obj.get(part, []) if isinstance(obj, dict) else []
+        if not isinstance(obj, list):
+            raise ValueError("records_path does not point to a list")
+        return [r for r in obj if isinstance(r, dict)]
+    sample = text[:2048]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    return list(csv.DictReader(io.StringIO(text), dialect=dialect))
+
+
+def _get(record, field):
+    if not field:
+        return ""
+    if field in record:
+        return str(record[field] or "").strip()
+    low = {str(k).strip().lower(): v for k, v in record.items()}
+    return str(low.get(field.strip().lower(), "") or "").strip()
+
+
+def _match(value, options):
+    v = value.strip().lower()
+    return any(v == str(o).strip().lower() for o in options)
+
+
+def map_records(records, profile):
+    """Turn PMS records into day entries.  Returns (entries, problems)."""
+    entries, problems = [], []
+    kinds = {str(k).strip().lower(): v
+             for k, v in profile.get("kind_values", {}).items()}
+    for i, rec in enumerate(records, start=1):
+        room = _get(rec, profile.get("room_field"))
+        if not room:
+            problems.append("row %d: no room number" % i)
+            continue
+        state = _get(rec, profile.get("kind_field"))
+        if state and _match(state, profile.get("skip_values", [])):
+            continue
+        kind = kinds.get(state.lower()) or profile.get("default_kind")
+        if not kind:
+            problems.append("room %s: unknown state '%s'" % (room, state))
+            continue
+        extra = {}
+        occ = _get(rec, profile.get("occupied_field"))
+        if occ and _match(occ, profile.get("occupied_values", [])):
+            extra["occupied"] = True
+        dnd = _get(rec, profile.get("dnd_field"))
+        if dnd and _match(dnd, profile.get("dnd_values", [])):
+            extra["dnd"] = True
+        entries.append((room, kind, extra))
+    return entries, problems
+
+
+def preview(data, fmt, profile, limit=15):
+    records = _records(data, fmt, profile)
+    entries, problems = map_records(records, profile)
+    columns = list(records[0].keys()) if records else []
+    return {"columns": columns, "rows": len(records),
+            "entries": entries[:limit], "mapped": len(entries),
+            "problems": problems[:20]}
+
+
+# --------------------------------------------------------------- import
+
+def import_data(conn, hotel_id, data, fmt, profile, trigger, actor=None):
+    try:
+        records = _records(data, fmt, profile)
+        entries, problems = map_records(records, profile)
+        day = clock.hotel_today(conn, hotel_id)
+        result = services._load_day(conn, hotel_id, actor, day, entries,
+                                    "pms", False)
+        detail = "%d mapped, %d updated" % (len(entries), result["updated"])
+        if result["unknown"]:
+            detail += "; rooms not in the room stock: %s" % ", ".join(
+                result["unknown"][:15])
+        if problems:
+            detail += "; %d rows skipped (%s)" % (len(problems), problems[0])
+        status = "ok"
+        rows, updated = len(records), result["updated"]
+    except (ValueError, json.JSONDecodeError, csv.Error) as exc:
+        status, detail, rows, updated = "error", str(exc)[:500], 0, 0
+    conn.execute(
+        "INSERT INTO pms_sync_log(hotel_id, at, trigger, status, rows_read, "
+        "rooms_updated, detail) VALUES (?,?,?,?,?,?,?)",
+        (hotel_id, clock.iso(), trigger, status, rows, updated, detail))
+    conn.execute(
+        "UPDATE pms_connections SET last_sync_at=?, last_status=?, "
+        "last_detail=? WHERE hotel_id=?",
+        (clock.iso(), status, detail, hotel_id))
+    conn.commit()
+    return status, detail
+
+
+def upload(conn, account, data):
+    services.require_cap(account, "day.manage")
+    connection = get_connection(conn, account["hotel_id"])
+    profile = profile_of(connection)
+    fmt = connection["format"] if connection else "csv"
+    return import_data(conn, account["hotel_id"], data, fmt, profile,
+                       "upload", actor=account)
+
+
+def _fetch(connection):
+    if connection["source"] == "url":
+        from .integrations import _NoRedirect, _public_host
+        _public_host(connection["location"])
+        headers = {"User-Agent": "BellmanBoard-PMS/1"}
+        if connection["secret"]:
+            headers["Authorization"] = connection["secret"]
+        req = urllib.request.Request(connection["location"],
+                                     headers=headers)
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(req, timeout=20) as resp:
+            return resp.read(MAX_BYTES + 1)
+    if connection["source"] == "folder":
+        folder = _drop_dir_path(connection["location"])
+        files = [os.path.join(folder, f) for f in os.listdir(folder)
+                 if f.lower().endswith((".csv", ".json", ".txt"))]
+        if not files:
+            raise ValueError("no PMS file in the folder yet")
+        newest = max(files, key=os.path.getmtime)
+        with open(newest, "rb") as fh:
+            return fh.read(MAX_BYTES + 1)
+    raise ValueError("this connection is filled by upload")
+
+
+def sync(conn, hotel_id, trigger="schedule"):
+    connection = get_connection(conn, hotel_id)
+    if connection is None or not connection["active"]:
+        return None
+    if connection["source"] == "upload":
+        return None
+    try:
+        data = _fetch(connection)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        detail = "could not read the PMS: %s" % str(exc)[:300]
+        conn.execute(
+            "INSERT INTO pms_sync_log(hotel_id, at, trigger, status, detail)"
+            " VALUES (?,?,?,?,?)",
+            (hotel_id, clock.iso(), trigger, "error", detail))
+        conn.execute(
+            "UPDATE pms_connections SET last_sync_at=?, last_status='error',"
+            " last_detail=? WHERE hotel_id=?",
+            (clock.iso(), detail, hotel_id))
+        conn.commit()
+        return ("error", detail)
+    return import_data(conn, hotel_id, data, connection["format"],
+                       profile_of(connection), trigger)
+
+
+def due(conn, connection):
+    if not connection["active"] or connection["source"] == "upload":
+        return False
+    if not connection["last_sync_at"]:
+        return True
+    last = clock.to_local(conn, connection["hotel_id"],
+                          connection["last_sync_at"])
+    age = (clock.now_utc() - last).total_seconds() / 60.0
+    return age >= connection["interval_minutes"]
+
+
+def sync_log(conn, hotel_id, limit=20):
+    return conn.execute(
+        "SELECT * FROM pms_sync_log WHERE hotel_id=? ORDER BY id DESC "
+        "LIMIT ?", (hotel_id, int(limit))).fetchall()
