@@ -1,0 +1,1440 @@
+"""Sign-in, profile, staff, settings, room stock, platform administration,
+the Operator console and the read-only API."""
+import json
+import os
+import urllib.parse
+
+from . import auth, clock, integrations, opsconsole, pms, services
+from . import roles as roles_mod
+from .i18n import _
+from .web import (Redirect, Response, auth_card, card, csrf_field, esc,
+                  field, home_for, options, pill, post_button, table,
+                  SESSION_COOKIE, CHALLENGE_COOKIE)
+
+TIMEZONES = ["America/Vancouver", "America/Edmonton", "America/Regina",
+             "America/Winnipeg", "America/Toronto", "America/Halifax",
+             "America/St_Johns", "America/Los_Angeles", "America/Denver",
+             "America/Chicago", "America/New_York", "Europe/London",
+             "Europe/Paris", "UTC"]
+
+
+# ------------------------------------------------------------- sign-in
+
+def _lang_links():
+    return ('<div class="sub mt"><a href="?lang=en">English</a> · '
+            '<a href="?lang=fr">Français</a></div>')
+
+
+def page_login(req):
+    if req.account:
+        raise Redirect(home_for(req.account))
+    error = _("Wrong email or password, or the account is not active.") \
+        if req.query.get("error") else None
+    note = req.query.get("ok")
+    sso_hotels = req.conn.execute(
+        "SELECT h.id, h.name FROM hotels h JOIN sso_configs c ON "
+        "c.hotel_id=h.id WHERE h.sso_enabled=1 AND c.active=1").fetchall()
+    sso = "".join('<a class="btn wide mt" href="/sso/start?hotel=%d">%s %s'
+                  '</a>' % (h["id"], esc(_("Company sign-in:")),
+                            esc(h["name"])) for h in sso_hotels)
+    inner = ('<form method="post" action="/login">%s%s<button class="btn '
+             'gold wide" type="submit">%s</button></form>%s<div class="sub '
+             'mt"><a href="/forgot">%s</a></div>%s'
+             % (field(_("Email"), '<input name="email" type="email" '
+                      'autocomplete="username" required>'),
+                field(_("Password"), '<input name="password" type="password"'
+                      ' autocomplete="current-password" required>'),
+                esc(_("Sign in")), sso, esc(_("Forgot your password?")),
+                _lang_links()))
+    return auth_card(_("Sign in"), inner, error, note)
+
+
+def _start_session(req, account):
+    token = auth.create_session(req.conn, account["id"], req.ip)
+    auth.audit(req.conn, account, "login", ip=req.ip)
+    app = req.h.server.app
+    raise Redirect("/", cookies=[
+        app.cookie(SESSION_COOKIE, token),
+        app.cookie(CHALLENGE_COOKIE, "", 0)])
+
+
+def act_login(req):
+    email = req.f("email")
+    account = auth.authenticate(req.conn, email, req.f("password"), req.ip)
+    if account is None:
+        auth.audit(req.conn, None, "login_failed", target=email[:120],
+                   ip=req.ip)
+        raise Redirect("/login?error=1")
+    app = req.h.server.app
+    if account["totp_enabled"]:
+        token = auth.create_challenge(req.conn, account["id"], "verify")
+        raise Redirect("/login/2fa", cookies=[
+            app.cookie(CHALLENGE_COOKIE, token, 600)])
+    if auth.requires_2fa_enrolment(account):
+        token = auth.create_challenge(req.conn, account["id"], "setup")
+        raise Redirect("/login/2fa", cookies=[
+            app.cookie(CHALLENGE_COOKIE, token, 600)])
+    _start_session(req, account)
+
+
+def _challenge(req):
+    token = req.h._cookie(CHALLENGE_COOKIE)
+    row = auth.get_challenge(req.conn, token)
+    if row is None:
+        raise Redirect("/login")
+    account = req.conn.execute("SELECT * FROM accounts WHERE id=?",
+                               (row["account_id"],)).fetchone()
+    if account is None or not account["active"]:
+        raise Redirect("/login")
+    return token, row, account
+
+
+def page_2fa(req):
+    token, row, account = _challenge(req)
+    error = _("The code is not correct.") if req.query.get("error") else None
+    if row["purpose"] == "setup":
+        secret = account["totp_secret"] or auth.new_totp_secret()
+        if not account["totp_secret"]:
+            req.conn.execute("UPDATE accounts SET totp_secret=? WHERE id=?",
+                             (secret, account["id"]))
+            req.conn.commit()
+        inner = ('<p>%s</p><p class="mono" style="word-break:break-all">%s'
+                 '</p><p class="sub">%s</p>'
+                 % (esc(_("Your role requires two-factor sign-in. Add this "
+                          "key to an authenticator app:")), esc(secret),
+                    esc(auth.totp_uri(account, secret))))
+    else:
+        inner = '<p>%s</p>' % esc(_("Enter the 6-digit code from your "
+                                    "authenticator app."))
+    inner += ('<form method="post" action="/login/2fa">%s<button class="btn '
+              'gold wide" type="submit">%s</button></form>'
+              % (field(_("Code"), '<input name="code" inputmode="numeric" '
+                       'autocomplete="one-time-code" maxlength="6" required>'),
+                 esc(_("Continue"))))
+    return auth_card(_("Two-factor sign-in"), inner, error)
+
+
+def act_2fa(req):
+    token, row, account = _challenge(req)
+    if auth.is_locked(req.conn, account["email"], req.ip):
+        raise Redirect("/login?error=1")
+    if not auth.verify_totp(req.conn, account["id"], req.f("code")):
+        auth._record_failure(req.conn, "email:" + account["email"],
+                             auth.LOCK_EMAIL_AFTER)
+        req.conn.commit()
+        raise Redirect("/login/2fa?error=1")
+    if row["purpose"] == "setup":
+        req.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
+                         (account["id"],))
+        req.conn.commit()
+        auth.audit(req.conn, account, "2fa_enabled", ip=req.ip)
+    auth.drop_challenge(req.conn, token)
+    _start_session(req, account)
+
+
+def act_logout(req):
+    token = req.h._cookie(SESSION_COOKIE)
+    if req.account:
+        auth.audit(req.conn, req.account, "logout", ip=req.ip)
+    auth.destroy_session(req.conn, token)
+    raise Redirect("/login", cookies=[
+        req.h.server.app.cookie(SESSION_COOKIE, "", 0)])
+
+
+def page_forgot(req):
+    note = _("If the address belongs to an account, a reset link was "
+             "sent.") if req.query.get("sent") else None
+    inner = ('<form method="post" action="/forgot">%s<button class="btn '
+             'navy wide" type="submit">%s</button></form><div class="sub mt">'
+             '<a href="/login">%s</a></div>'
+             % (field(_("Email"), '<input name="email" type="email" '
+                      'required>'), esc(_("Send reset link")),
+                esc(_("Back to sign-in"))))
+    return auth_card(_("Reset your password"), inner, note=note)
+
+
+def act_forgot(req):
+    key = "forgot:" + req.ip
+    if not auth.is_locked(req.conn, "", req.ip) and \
+            not _forgot_locked(req.conn, key):
+        auth._record_failure(req.conn, key, 10)
+        token = auth.create_password_reset(req.conn, req.f("email"))
+        if token:
+            base = req.h.server.app.public_origin or (
+                "http://" + req.h.headers.get("Host", "localhost"))
+            req.conn.execute(
+                "INSERT INTO mail_outbox(to_addr, subject, body, created_at) "
+                "VALUES (?,?,?,?)",
+                (req.f("email").strip().lower(), "BellmanBoard password reset",
+                 "Open this link within one hour to choose a new password:\n"
+                 "%s/reset?token=%s\nIf you did not ask for it, ignore this "
+                 "message." % (base, token), clock.iso()))
+        req.conn.commit()
+    raise Redirect("/forgot?sent=1")
+
+
+def _forgot_locked(conn, key):
+    row = conn.execute("SELECT locked_until FROM login_attempts WHERE key=?",
+                       (key,)).fetchone()
+    return bool(row and row["locked_until"] and
+                row["locked_until"] > clock.iso())
+
+
+def page_reset(req):
+    token = req.query.get("token", "")[:100]
+    error = req.query.get("err")
+    inner = ('<form method="post" action="/reset">%s<input type="hidden" '
+             'name="token" value="%s">%s<button class="btn gold wide" '
+             'type="submit">%s</button></form>'
+             % ("", esc(token), field(_("New password"),
+                                      '<input type="password" name="password'
+                                      '" autocomplete="new-password" '
+                                      'minlength="10" required>',
+                                      _("At least 10 characters.")),
+                esc(_("Save password"))))
+    return auth_card(_("Choose a new password"), inner, error)
+
+
+def act_reset(req):
+    token = req.f("token")
+    try:
+        account_id = auth.consume_password_reset(req.conn, token,
+                                                 req.f("password"))
+    except (PermissionError, ValueError) as exc:
+        raise Redirect("/reset?token=%s&err=%s" % (
+            urllib.parse.quote(token), urllib.parse.quote(str(exc))))
+    row = req.conn.execute("SELECT * FROM accounts WHERE id=?",
+                           (account_id,)).fetchone()
+    auth.audit(req.conn, row, "password_reset", ip=req.ip)
+    raise Redirect("/login?ok=" + urllib.parse.quote(
+        _("Password changed. Sign in with the new password.")))
+
+
+def act_sso_start(req):
+    try:
+        hotel_id = int(req.query.get("hotel", "0"))
+    except ValueError:
+        raise LookupError("not found")
+    url = integrations.sso_start(req.conn, hotel_id, _sso_redirect(req))
+    raise _ExternalRedirect(url)
+
+
+class _ExternalRedirect(Exception):
+    def __init__(self, url):
+        super().__init__(url)
+        self.url = url
+
+
+def _sso_redirect(req):
+    base = req.h.server.app.public_origin or (
+        "http://" + req.h.headers.get("Host", "localhost"))
+    return base + "/sso/callback"
+
+
+def sso_start_raw(req):
+    try:
+        act_sso_start(req)
+    except _ExternalRedirect as r:
+        req.h._send("", 303, headers={"Location": r.url})
+    except PermissionError:
+        req.h._redirect("/login?error=1")
+
+
+def sso_callback(req):
+    try:
+        account = integrations.sso_finish(req.conn, req.query.get("state"),
+                                          req.query.get("code"),
+                                          _sso_redirect(req))
+    except (PermissionError, ValueError, OSError) as exc:
+        auth.audit(req.conn, None, "sso_failed", detail=str(exc)[:200],
+                   ip=req.ip)
+        raise Redirect("/login?error=1")
+    _start_session(req, account)
+
+
+# --------------------------------------------------------------- profile
+
+def page_profile(req):
+    acc = req.account
+    twofa = ""
+    if acc["totp_enabled"]:
+        twofa = '<p>%s</p>%s' % (pill(_("On"), "green"), post_button(
+            acc, "/profile/2fa-off", {}, _("Turn off"), "btn small danger"))
+    else:
+        secret = acc["totp_secret"] or auth.new_totp_secret()
+        if not acc["totp_secret"]:
+            req.conn.execute("UPDATE accounts SET totp_secret=? WHERE id=?",
+                             (secret, acc["id"]))
+            req.conn.commit()
+        twofa = ('<p class="sub">%s</p><p class="mono" style="word-break:'
+                 'break-all">%s</p><form method="post" action="/profile/2fa-on"'
+                 '>%s%s<button class="btn navy" type="submit">%s</button>'
+                 '</form>' % (esc(_("Add this key to an authenticator app, "
+                                    "then enter the code it shows.")),
+                              esc(secret), csrf_field(acc), field(
+                                  _("Code"), '<input name="code" maxlength="6"'
+                                  ' inputmode="numeric" required>'),
+                              esc(_("Turn on"))))
+    body = (card('<div class="sub">%s · %s · %s</div>' % (
+        esc(roles_mod.title(acc["role"])), esc(acc["email"]),
+        esc(acc["hotel_name"] or _("Platform"))), acc["full_name"]) +
+        '<div class="grid grid-2">%s%s</div>' % (
+            card('<form method="post" action="/profile/password">%s%s%s'
+                 '<button class="btn navy" type="submit">%s</button></form>'
+                 % (csrf_field(acc), field(
+                     _("Current password"), '<input type="password" '
+                     'name="current" autocomplete="current-password" '
+                     'required>'), field(
+                     _("New password"), '<input type="password" name="new" '
+                     'autocomplete="new-password" minlength="10" required>',
+                     _("At least 10 characters. You will sign in again.")),
+                    esc(_("Change password"))), _("Change password")),
+            card('<form method="post" action="/profile/lang">%s%s<button '
+                 'class="btn navy" type="submit">%s</button></form>'
+                 % (csrf_field(acc), field(_("Interface language"),
+                                           '<select name="lang">%s</select>'
+                                           % options([("en", "English"),
+                                                      ("fr", "Français")],
+                                                     acc["lang"])),
+                    esc(_("Save"))), _("Interface language"))) +
+        card(twofa, _("Two-factor sign-in")))
+    return req.page(_("Profile"), body)
+
+
+def page_first_password(req):
+    acc = req.account
+    return req.page(_("Choose your password"), card(
+        '<p>%s</p><form method="post" action="/profile/first-password">%s%s%s'
+        '<button class="btn gold" type="submit">%s</button></form>'
+        % (esc(_("Your account was created with a temporary password. "
+                 "Choose your own before you continue.")), csrf_field(acc),
+           field(_("Temporary password"), '<input type="password" '
+                 'name="current" required>'),
+           field(_("New password"), '<input type="password" name="new" '
+                 'minlength="10" required>', _("At least 10 characters.")),
+           esc(_("Save password")))), active="/profile")
+
+
+def act_password(req):
+    try:
+        auth.change_own_password(req.conn, req.account, req.f("current"),
+                                 req.f("new"))
+    except PermissionError:
+        raise ValueError(_("The current password is not correct."))
+    auth.audit(req.conn, req.account, "password_changed", ip=req.ip)
+    raise Redirect("/login?ok=" + urllib.parse.quote(
+        _("Password changed. Sign in with the new password.")), cookies=[
+        req.h.server.app.cookie(SESSION_COOKIE, "", 0)])
+
+
+def act_lang(req):
+    lang = req.f("lang")
+    if lang in ("en", "fr"):
+        req.conn.execute("UPDATE accounts SET lang=? WHERE id=?",
+                         (lang, req.account["id"]))
+        req.conn.commit()
+    raise Redirect("/profile")
+
+
+def act_2fa_on(req):
+    if not auth.verify_totp(req.conn, req.account["id"], req.f("code")):
+        raise ValueError(_("The code is not correct."))
+    req.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
+                     (req.account["id"],))
+    req.conn.commit()
+    req.audit("2fa_enabled")
+    raise Redirect("/profile", ("ok", _("Two-factor sign-in is on.")))
+
+
+def act_2fa_off(req):
+    if os.environ.get("BB_REQUIRE_2FA") == "1" and \
+            req.account["role"] in auth.TWOFA_ROLES:
+        raise ValueError(_("Your role requires two-factor sign-in."))
+    req.conn.execute("UPDATE accounts SET totp_enabled=0, totp_secret='' "
+                     "WHERE id=?", (req.account["id"],))
+    auth.bump_security_version(req.conn, req.account["id"])
+    req.conn.commit()
+    req.audit("2fa_disabled")
+    raise Redirect("/login")
+
+
+# ----------------------------------------------------------------- staff
+
+def page_staff(req):
+    acc, conn = req.account, req.conn
+    manage = roles_mod.has_cap(acc, "staff.manage")
+    people = services.hotel_staff(conn, acc)
+    enabled = services.hotel_enabled_roles(conn, acc["hotel_id"])
+    rows = []
+    for p in people:
+        acts = []
+        if manage and p["id"] != acc["id"]:
+            acts.append(
+                '<form method="post" action="/staff/role" class="inline">%s'
+                '<input type="hidden" name="id" value="%d"><select name="role"'
+                '>%s</select> <button class="btn small" type="submit">%s'
+                '</button></form>' % (csrf_field(acc), p["id"], options(
+                    [(r, roles_mod.title(r)) for r in enabled], p["role"]),
+                    esc(_("Save"))))
+            acts.append(post_button(acc, "/staff/active", {
+                "id": p["id"], "active": "0" if p["active"] else "1"},
+                _("Deactivate") if p["active"] else _("Activate"),
+                "btn small danger" if p["active"] else "btn small"))
+            if p["role"] not in roles_mod.NO_WEB_LOGIN:
+                acts.append(
+                    '<form method="post" action="/staff/password" '
+                    'class="inline">%s<input type="hidden" name="id" '
+                    'value="%d"><input type="password" name="password" '
+                    'placeholder="%s" minlength="10" style="width:140px"> '
+                    '<button class="btn small" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), p["id"],
+                                 esc(_("temporary password")),
+                                 esc(_("Reset"))))
+            acts.append(
+                '<form method="post" action="/staff/details" class="inline">'
+                '%s<input type="hidden" name="id" value="%d"><input '
+                'name="phone" value="%s" placeholder="WhatsApp" style="width:'
+                '130px"> <input type="number" step="0.01" min="0" name="rate" '
+                'value="%s" style="width:80px" title="%s"> <button class="btn '
+                'small" type="submit">%s</button></form>'
+                % (csrf_field(acc), p["id"], esc(p["phone"]),
+                   esc(p["hourly_rate"]), esc(_("hourly rate")),
+                   esc(_("Save"))))
+        rows.append(['<span class="pill" style="background:%s;color:#fff">'
+                     '&nbsp;</span> %s' % (esc(p["color"]),
+                                           esc(p["full_name"])),
+                     esc(roles_mod.title(p["role"])),
+                     esc(p["email"] or ("WhatsApp " + p["phone"])),
+                     pill(_("active") if p["active"] else _("blocked"),
+                          "green" if p["active"] else "gray"),
+                     pill("2FA", "green") if p["totp_enabled"] else "",
+                     "".join(acts)])
+    body = card(table([_("Name"), _("Role"), _("Sign-in"), _("Status"), "",
+                       ""], rows), _("People"))
+    if manage:
+        login_roles = [r for r in enabled
+                       if r not in roles_mod.NO_WEB_LOGIN]
+        body += '<div class="grid grid-2">%s%s</div>' % (
+            card('<form method="post" action="/staff/create">%s%s%s%s%s%s'
+                 '<button class="btn gold" type="submit">%s</button></form>'
+                 % (csrf_field(acc),
+                    field(_("Full name"), '<input name="name" required>'),
+                    field(_("Role"), '<select name="role">%s</select>'
+                          % options([(r, roles_mod.title(r))
+                                     for r in login_roles])),
+                    field(_("Email"), '<input type="email" name="email" '
+                          'required>'),
+                    field(_("Temporary password"), '<input type="password" '
+                          'name="password" minlength="10" required>',
+                          _("The person changes it at first sign-in.")),
+                    field(_("Hourly rate"), '<input type="number" '
+                          'step="0.01" min="0" name="rate" value="0">'),
+                    esc(_("Create account"))), _("Panel account")),
+            card('<form method="post" action="/staff/create">%s<input '
+                 'type="hidden" name="role" value="HOUSEKEEPER">%s%s%s'
+                 '<button class="btn gold" type="submit">%s</button></form>'
+                 % (csrf_field(acc),
+                    field(_("Full name"), '<input name="name" required>'),
+                    field(_("Phone (WhatsApp)"), '<input name="phone" '
+                          'inputmode="tel" required placeholder="+1 403 555 '
+                          '0100">', _("Housekeepers work through the "
+                                      "WhatsApp bot and have no panel "
+                                      "sign-in.")),
+                    field(_("Hourly rate"), '<input type="number" '
+                          'step="0.01" min="0" name="rate" value="0">'),
+                    esc(_("Add housekeeper"))), _("Housekeeper"))
+            if "HOUSEKEEPER" in enabled else "")
+    return req.page(_("Staff"), body)
+
+
+def act_staff_create(req):
+    services.create_staff(req.conn, req.account, full_name=req.f("name"),
+                          role=req.f("role"), email=req.f("email"),
+                          phone=req.f("phone"), password=req.f("password"),
+                          hourly_rate=req.f("rate") or 0)
+    req.audit("staff_created", target=req.f("email") or req.f("phone"),
+              detail=req.f("role"))
+    raise Redirect("/staff", ("ok", _("Saved.")))
+
+
+def act_staff_role(req):
+    services.change_staff_role(req.conn, req.account, req.f("id"),
+                               req.f("role"))
+    req.audit("role_changed", target=req.f("id"), detail=req.f("role"))
+    raise Redirect("/staff", ("ok", _("Role changed. Open sessions of that "
+                                      "person were closed.")))
+
+
+def act_staff_active(req):
+    services.set_staff_active(req.conn, req.account, req.f("id"),
+                              req.f("active") == "1")
+    req.audit("account_active" if req.f("active") == "1"
+              else "account_blocked", target=req.f("id"))
+    raise Redirect("/staff")
+
+
+def act_staff_password(req):
+    services.reset_staff_password(req.conn, req.account, req.f("id"),
+                                  req.f("password"))
+    req.audit("password_reset_by_gm", target=req.f("id"))
+    raise Redirect("/staff", ("ok", _("Temporary password set.")))
+
+
+def act_staff_details(req):
+    services.update_staff_details(req.conn, req.account, req.f("id"),
+                                  phone=req.f("phone"),
+                                  hourly_rate=req.f("rate") or 0)
+    req.audit("staff_details", target=req.f("id"))
+    raise Redirect("/staff", ("ok", _("Saved.")))
+
+
+# -------------------------------------------------------------- settings
+
+def page_settings(req):
+    acc, conn = req.account, req.conn
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (acc["hotel_id"],)).fetchone()
+    blocks = []
+    if roles_mod.has_cap(acc, "settings.manage"):
+        blocks.append(card(
+            '<form method="post" action="/settings/hotel">%s%s%s%s%s<button '
+            'class="btn navy" type="submit">%s</button></form>'
+            % (csrf_field(acc), field(_("Time zone"), '<select name="tz">%s'
+                                      '</select>' % options(
+                                          [(z, z) for z in TIMEZONES],
+                                          hotel["timezone"])),
+               field(_("Random spot checks per day"), '<input type="number" '
+                     'name="spots" min="0" max="10" value="%d">'
+                     % hotel["spot_checks_per_day"]),
+               field(_("Spot-check window from"), '<input type="time" '
+                     'name="win_from" value="%s">'
+                     % esc(hotel["spot_window_start"])),
+               field(_("to"), '<input type="time" name="win_to" value="%s">'
+                     % esc(hotel["spot_window_end"])), esc(_("Save"))),
+            _("Hotel"), hotel["name"]))
+    if roles_mod.has_cap(acc, "standards.manage"):
+        std_rows = [[esc(s["name"]), esc(_(services.KIND_LABEL.get(
+            s["kind"], s["kind"]))), esc(s["building"] or _("all")), (
+            '<form method="post" action="/settings/standard-edit" '
+            'class="inline">%s<input type="hidden" name="id" value="%d">'
+            '<input type="number" name="minutes" value="%d" min="1" max="600"'
+            ' style="width:80px"> <button class="btn small" type="submit">%s'
+            '</button></form>' % (csrf_field(acc), s["id"], s["minutes"],
+                                  esc(_("Save")))),
+            post_button(acc, "/settings/standard-edit", {
+                "id": s["id"], "active": "0" if s["active"] else "1"},
+                _("Deactivate") if s["active"] else _("Activate"))]
+            for s in services.list_standards(conn, acc)]
+        blocks.append(card(table([_("Standard"), _("Type"), _("Building"),
+                                  _("Minutes"), ""], std_rows) +
+                           '<form method="post" action="/settings/standard" '
+                           'class="mt" style="display:flex;gap:10px;'
+                           'align-items:end;flex-wrap:wrap">%s%s%s%s%s'
+                           '<button class="btn gold" type="submit">%s'
+                           '</button></form>' % (
+                               csrf_field(acc),
+                               field(_("Name"), '<input name="name" '
+                                     'required>'),
+                               field(_("Type"), '<select name="kind">%s'
+                                     '</select>' % options(
+                                         [(k, _(services.KIND_LABEL[k]))
+                                          for k in services.ROOM_KINDS])),
+                               field(_("Building"), '<input name="building" '
+                                     'placeholder="%s">' % esc(_("all"))),
+                               field(_("Minutes"), '<input type="number" '
+                                     'name="minutes" value="30" min="1" '
+                                     'max="600">'), esc(_("Add standard"))),
+                           _("Cleaning standards"),
+                           _("A building-specific standard wins over a "
+                             "hotel-wide one.")))
+    if roles_mod.has_cap(acc, "vacation.manage") and acc["role"] == "GM":
+        deputy = roles_mod.vacation_deputy_role(
+            services.hotel_enabled_roles(conn, acc["hotel_id"]))
+        vrows = [[esc(v["start_date"]), esc(v["end_date"]),
+                  pill(_("cancelled"), "gray") if v["cancelled_at"] else
+                  post_button(acc, "/settings/vacation-cancel",
+                              {"id": v["id"]}, _("Cancel"))]
+                 for v in services.list_vacations(conn, acc["hotel_id"])]
+        blocks.append(card(
+            '<p class="sub">%s</p>%s<form method="post" action="/settings/'
+            'vacation" class="mt" style="display:flex;gap:10px;align-items:'
+            'end">%s%s%s<button class="btn navy" type="submit">%s</button>'
+            '</form>' % (esc(_("During the window %s receives your rights "
+                               "except staff management. Every use is "
+                               "logged.") % (roles_mod.title(deputy)
+                                             if deputy else _("nobody"))),
+                         table([_("From"), _("To"), ""], vrows),
+                         csrf_field(acc),
+                         field(_("From"), '<input type="date" name="from" '
+                               'required>'),
+                         field(_("To"), '<input type="date" name="to" '
+                               'required>'), esc(_("Set vacation"))),
+            _("Vacation")))
+    if roles_mod.has_cap(acc, "settings.manage"):
+        blocks.append(_pms_block(req, acc["hotel_id"], "/settings"))
+        blocks.append(_integrations_block(req, hotel))
+    return req.page(_("Settings"), "".join(blocks))
+
+
+def _pms_block(req, hotel_id, back):
+    conn, acc = req.conn, req.account
+    c = pms.get_connection(conn, hotel_id)
+    prof = pms.profile_of(c)
+    kv = "\n".join("%s=%s" % (k, v) for k, v in
+                   prof.get("kind_values", {}).items())
+    log = table([_("When"), _("Trigger"), _("Status"), _("Details")], [
+        [esc(r["at"][:16].replace("T", " ")), esc(r["trigger"]),
+         pill(r["status"], "green" if r["status"] == "ok" else "red"),
+         esc(r["detail"])] for r in pms.sync_log(conn, hotel_id, 8)])
+    form = (
+        '<form method="post" action="/pms/save">%s<input type="hidden" '
+        'name="hotel" value="%d"><input type="hidden" name="back" value="%s">'
+        '<div class="grid grid-3">%s%s%s%s%s%s</div><div class="grid grid-3">'
+        '%s%s%s%s%s%s</div>%s<label><input type="checkbox" name="active" '
+        'value="1"%s> %s</label> <button class="btn gold" type="submit">%s'
+        '</button></form>'
+        % (csrf_field(acc), hotel_id, esc(back),
+           field(_("PMS"), '<select name="system">%s</select>' % options(
+               [(k, k) for k in pms.PRESETS], c["system"] if c
+               else "HotelKey")),
+           field(_("Source"), '<select name="source">%s</select>' % options(
+               [("upload", _("File upload")), ("url", _("HTTPS address")),
+                ("folder", _("Drop folder"))], c["source"] if c
+               else "upload")),
+           field(_("Address or folder"), '<input name="location" value="%s">'
+                 % esc(c["location"] if c else "")),
+           field(_("Authorization header"), '<input type="password" '
+                 'name="secret" placeholder="%s">' % esc(
+                     _("unchanged") if c and c["secret"] else "")),
+           field(_("Format"), '<select name="format">%s</select>' % options(
+               [("csv", "CSV"), ("json", "JSON")], c["format"] if c
+               else "csv")),
+           field(_("Every (minutes)"), '<input type="number" name="interval"'
+                 ' min="15" max="1440" value="%d">' % (
+                     c["interval_minutes"] if c else 60)),
+           field(_("Room column"), '<input name="room_field" value="%s">'
+                 % esc(prof["room_field"])),
+           field(_("State column"), '<input name="kind_field" value="%s">'
+                 % esc(prof["kind_field"])),
+           field(_("Occupied column"), '<input name="occupied_field" '
+                 'value="%s">' % esc(prof["occupied_field"])),
+           field(_("Occupied values"), '<input name="occupied_values" '
+                 'value="%s">' % esc(", ".join(prof["occupied_values"]))),
+           field(_("DND column"), '<input name="dnd_field" value="%s">'
+                 % esc(prof["dnd_field"])),
+           field(_("Skip values (out of order)"), '<input name="skip_values"'
+                 ' value="%s">' % esc(", ".join(prof["skip_values"]))),
+           field(_("State values → day type, one per line"),
+                 '<textarea name="kind_values" rows="6">%s</textarea>'
+                 % esc(kv), _("Types: %s") % ", ".join(services.ROOM_KINDS)),
+           " checked" if (c is None or c["active"]) else "",
+           esc(_("Pull on schedule")), esc(_("Save"))))
+    preview = ('<form method="post" action="/pms/preview" enctype="multipart/'
+               'form-data" class="mt">%s<input type="hidden" name="hotel" '
+               'value="%d">%s<button class="btn" type="submit">%s</button> '
+               '</form>' % (csrf_field(acc), hotel_id, field(
+                   _("Try a PMS file against this profile"),
+                   '<input type="file" name="file" required>'),
+                   esc(_("Preview"))))
+    sync = post_button(acc, "/pms/sync", {"hotel": hotel_id, "back": back},
+                       _("Pull now")) if c and c["source"] != "upload" else ""
+    return card(form + preview + '<div class="mt">%s</div>' % sync + log,
+                _("PMS connection"),
+                _("Last: %s") % ((c["last_sync_at"][:16].replace("T", " ")
+                                  + " · " + c["last_detail"]) if c and
+                                 c["last_sync_at"] else _("never")))
+
+
+def _integrations_block(req, hotel):
+    acc, conn = req.account, req.conn
+    parts = []
+    if hotel["api_enabled"]:
+        rows = [[esc(t["name"]), esc(t["prefix"]) + "…",
+                 esc(t["last_used_at"][:16] or "—"),
+                 pill(_("revoked"), "gray") if t["revoked_at"] else
+                 post_button(acc, "/integrations/token-revoke",
+                             {"id": t["id"]}, _("Revoke"),
+                             "btn small danger")]
+                for t in integrations.list_api_tokens(conn, acc)]
+        new = req.query.get("token", "")
+        shown = ('<div class="flash ok">%s <span class="mono">%s</span>'
+                 '</div>' % (esc(_("Copy the key now, it is shown once:")),
+                             esc(new))) if new.startswith("bbk_") else ""
+        parts.append(card(shown + table([_("Name"), _("Key"), _("Last used"),
+                                         ""], rows) +
+                          '<form method="post" action="/integrations/token" '
+                          'class="mt" style="display:flex;gap:10px;align-items'
+                          ':end">%s%s<button class="btn navy" type="submit">'
+                          '%s</button></form>' % (
+                              csrf_field(acc), field(_("Name"), '<input '
+                                                     'name="name" required>'),
+                              esc(_("Create key"))),
+                          _("API keys"), _("Read-only access for the chain's "
+                                           "own systems: /api/v1/rooms, "
+                                           "/api/v1/tickets, /api/v1/stats")))
+    if hotel["webhooks_enabled"]:
+        rows = [[esc(w["url"]), esc(", ".join(json.loads(w["events"]))),
+                 pill(_("%d failed") % w["failed"], "red") if w["failed"]
+                 else "", post_button(acc, "/integrations/webhook-toggle", {
+                     "id": w["id"], "active": "0" if w["active"] else "1"},
+                     _("Pause") if w["active"] else _("Resume"))]
+                for w in integrations.list_webhooks(conn, acc)]
+        secret = req.query.get("whsecret", "")
+        shown = ('<div class="flash ok">%s <span class="mono">%s</span></div>'
+                 % (esc(_("Signing secret, shown once:")), esc(secret))
+                 if len(secret) == 64 else "")
+        checks = "".join('<label style="display:block"><input type="checkbox"'
+                         ' name="events" value="%s"> %s</label>'
+                         % (esc(k), esc(_(v)))
+                         for k, v in integrations.EVENTS.items())
+        parts.append(card(shown + table([_("Address"), _("Events"), "", ""],
+                                        rows) +
+                          '<form method="post" action="/integrations/webhook"'
+                          ' class="mt">%s%s%s<button class="btn navy" '
+                          'type="submit">%s</button></form>' % (
+                              csrf_field(acc), field(
+                                  _("HTTPS address"), '<input name="url" '
+                                  'required placeholder="https://">'),
+                              checks, esc(_("Add webhook"))),
+                          _("Webhooks"), _("Signed with HMAC-SHA256 in the "
+                                           "X-BellmanBoard-Signature header.")))
+    return "".join(parts)
+
+
+def act_settings_hotel(req):
+    acc = req.account
+    services.set_hotel_timezone(req.conn, acc, acc["hotel_id"],
+                                req.f("tz"))
+    spots = int(req.f("spots") or 2)
+    if not 0 <= spots <= 10:
+        raise ValueError(_("Spot checks per day must be 0-10."))
+    w_from, w_to = req.f("win_from") or "09:00", req.f("win_to") or "17:00"
+    if w_from >= w_to:
+        raise ValueError(_("The window must start before it ends."))
+    req.conn.execute(
+        "UPDATE hotels SET spot_checks_per_day=?, spot_window_start=?, "
+        "spot_window_end=? WHERE id=?", (spots, w_from[:5], w_to[:5],
+                                         acc["hotel_id"]))
+    req.conn.commit()
+    req.audit("hotel_settings")
+    raise Redirect("/settings", ("ok", _("Saved.")))
+
+
+def act_standard_add(req):
+    services.add_standard(req.conn, req.account, req.f("name"),
+                          req.f("minutes"), req.f("kind"),
+                          req.f("building"))
+    raise Redirect("/settings", ("ok", _("Saved.")))
+
+
+def act_standard_edit(req):
+    active = None
+    if "active" in req.form:
+        active = req.f("active") == "1"
+    services.update_standard(req.conn, req.account, req.f("id"),
+                             req.f("minutes") or None, active)
+    raise Redirect("/settings", ("ok", _("Saved.")))
+
+
+def act_vacation(req):
+    services.create_vacation(req.conn, req.account, req.f("from"),
+                             req.f("to"), req.f("hotel") or None)
+    req.audit("vacation_set", detail="%s..%s" % (req.f("from"), req.f("to")))
+    raise Redirect(req.f("back") or "/settings", ("ok", _("Saved.")))
+
+
+def act_vacation_cancel(req):
+    services.cancel_vacation(req.conn, req.account, req.f("id"))
+    req.audit("vacation_cancelled", target=req.f("id"))
+    raise Redirect(req.f("back") or "/settings")
+
+
+def _profile_from_form(req):
+    return {"room_field": req.f("room_field"),
+            "kind_field": req.f("kind_field"),
+            "occupied_field": req.f("occupied_field"),
+            "occupied_values": req.f("occupied_values"),
+            "dnd_field": req.f("dnd_field"),
+            "skip_values": req.f("skip_values"),
+            "kind_values": req.f("kind_values")}
+
+
+def act_pms_save(req):
+    hotel_id = int(req.f("hotel") or 0)
+    pms.save_connection(req.conn, req.account, hotel_id,
+                        system=req.f("system") or "HotelKey",
+                        source=req.f("source"), location=req.f("location"),
+                        secret=req.f("secret"), fmt=req.f("format"),
+                        interval_minutes=req.f("interval") or 60,
+                        active=req.f("active") == "1",
+                        profile=_profile_from_form(req))
+    req.audit("pms_saved", target=hotel_id)
+    raise Redirect(_safe_back(req.f("back")), ("ok", _("Saved.")))
+
+
+def _safe_back(back):
+    return back if back in ("/settings",) or \
+        (back or "").startswith("/admin/hotels") else "/settings"
+
+
+def act_pms_preview(req):
+    hotel_id = int(req.f("hotel") or 0)
+    if not (roles_mod.has_cap(req.account, "pms.manage") or
+            req.account["hotel_id"] == hotel_id):
+        raise PermissionError("not allowed")
+    c = pms.get_connection(req.conn, hotel_id)
+    if "file" not in req.files:
+        raise ValueError(_("Choose a file."))
+    try:
+        res = pms.preview(req.files["file"][1], c["format"] if c else "csv",
+                          pms.profile_of(c))
+    except ValueError as exc:
+        raise ValueError(_("The file could not be read: %s") % exc)
+    rows = [[esc(n), esc(_(services.KIND_LABEL.get(k, k))),
+             esc(", ".join(x for x, on in e.items() if on))]
+            for n, k, e in res["entries"]]
+    body = card('<p class="sub">%s</p><p class="sub">%s</p>%s%s' % (
+        esc(_("Columns in the file: %s") % ", ".join(res["columns"])),
+        esc(_("%d rows read, %d understood") % (res["rows"], res["mapped"])),
+        table([_("Room"), _("Day type"), _("Flags")], rows),
+        "".join('<div class="flash err">%s</div>' % esc(p)
+                for p in res["problems"])), _("Preview of the PMS file"))
+    return req.page(_("PMS preview"), body + '<a class="btn" href="%s">%s</a>'
+                    % ("/settings" if req.account["hotel_id"] else
+                       "/admin/hotels", esc(_("Back"))),
+                    active="/settings")
+
+
+def act_pms_sync(req):
+    hotel_id = int(req.f("hotel") or 0)
+    if not (roles_mod.has_cap(req.account, "pms.manage") or
+            req.account["hotel_id"] == hotel_id):
+        raise PermissionError("not allowed")
+    res = pms.sync(req.conn, hotel_id, "manual")
+    if res is None:
+        raise ValueError(_("This connection is filled by file upload."))
+    raise Redirect(_safe_back(req.f("back")),
+                   ("ok" if res[0] == "ok" else "err", res[1]))
+
+
+def act_token_create(req):
+    token = integrations.create_api_token(req.conn, req.account,
+                                          req.f("name"))
+    req.audit("api_token_created", detail=req.f("name"))
+    raise Redirect("/settings?token=" + urllib.parse.quote(token))
+
+
+def act_token_revoke(req):
+    integrations.revoke_api_token(req.conn, req.account, req.f("id"))
+    req.audit("api_token_revoked", target=req.f("id"))
+    raise Redirect("/settings")
+
+
+def act_webhook_create(req):
+    secret = integrations.create_webhook(req.conn, req.account, req.f("url"),
+                                         req.multi("events"))
+    req.audit("webhook_created", detail=req.f("url")[:120])
+    raise Redirect("/settings?whsecret=" + secret)
+
+
+def act_webhook_toggle(req):
+    integrations.set_webhook_active(req.conn, req.account, req.f("id"),
+                                    req.f("active") == "1")
+    raise Redirect("/settings")
+
+
+# ------------------------------------------------------------ room stock
+
+def page_room_stock(req):
+    acc, conn = req.account, req.conn
+    rooms = services.list_rooms(conn, acc)
+    rows = [[esc(r["number"]), esc(r["building"]), esc(r["floor"]),
+             esc(r["room_type"]),
+             pill(_("Out of order"), "red") if r["out_of_order"] else "",
+             post_button(acc, "/room-stock/toggle", {
+                 "id": r["id"], "flag": "0" if r["out_of_order"] else "1"},
+                 _("Back in service") if r["out_of_order"]
+                 else _("Out of order"))] for r in rooms]
+    forms = '<div class="grid grid-2">%s%s</div>' % (
+        card('<form method="post" action="/room-stock/add">%s%s%s%s%s<button'
+             ' class="btn navy" type="submit">%s</button></form>'
+             % (csrf_field(acc), field(_("Room number"), '<input name="number"'
+                                       ' required maxlength="20">'),
+                field(_("Building"), '<input name="building" value="Main">'),
+                field(_("Floor"), '<input name="floor" value="1">'),
+                field(_("Room type"), '<input name="type">'),
+                esc(_("Add room"))), _("One room")),
+        card('<form method="post" action="/room-stock/range">%s%s%s%s%s%s'
+             '<button class="btn navy" type="submit">%s</button></form>'
+             % (csrf_field(acc), field(_("Prefix"), '<input name="prefix" '
+                                       'placeholder="WW-">'),
+                field(_("First"), '<input type="number" name="first" '
+                      'required>'),
+                field(_("Last"), '<input type="number" name="last" '
+                      'required>'),
+                field(_("Building"), '<input name="building" value="Main">'),
+                field(_("Floor"), '<input name="floor" value="1">'),
+                esc(_("Add range"))), _("A range of rooms")))
+    return req.page(_("Room stock"), forms + card(table(
+        [_("Room"), _("Building"), _("Floor"), _("Type"), "", ""], rows),
+        _("%d rooms") % len(rooms)))
+
+
+def act_room_add(req):
+    services.add_room(req.conn, req.account, req.f("number"),
+                      req.f("building"), req.f("floor"), req.f("type"))
+    raise Redirect("/room-stock", ("ok", _("Saved.")))
+
+
+def act_room_range(req):
+    ids = services.add_room_range(req.conn, req.account, req.f("prefix"),
+                                  req.f("first"), req.f("last"),
+                                  req.f("building"), req.f("floor"))
+    raise Redirect("/room-stock", ("ok", _("%d rooms added.") % len(ids)))
+
+
+def act_room_toggle(req):
+    services.set_room_out_of_order(req.conn, req.account, req.f("id"),
+                                   req.f("flag") == "1")
+    raise Redirect("/room-stock")
+
+
+# --------------------------------------------------------- platform: owner
+
+def page_admin_hotels(req):
+    acc, conn = req.account, req.conn
+    hotels = services.list_hotels(conn, acc)
+    blocks = []
+    for h in hotels:
+        enabled = services.hotel_enabled_roles(conn, h["id"])
+        toggles = " ".join(
+            post_button(acc, "/admin/hotels/role", {
+                "hotel": h["id"], "role": r,
+                "on": "0" if r in enabled else "1"},
+                ("✓ " if r in enabled else "+ ") + roles_mod.title(r),
+                "btn small navy" if r in enabled else "btn small")
+            for r in roles_mod.hotel_roles())
+        gms = conn.execute(
+            "SELECT full_name, email, active FROM accounts WHERE hotel_id=? "
+            "AND role='GM'", (h["id"],)).fetchall()
+        integ = " ".join(
+            post_button(acc, "/admin/hotels/integration", {
+                "hotel": h["id"], "kind": kind, "on": "0" if h[col] else "1"},
+                ("✓ " if h[col] else "+ ") + label,
+                "btn small navy" if h[col] else "btn small")
+            for kind, col, label in (("api", "api_enabled", "API"),
+                                     ("webhooks", "webhooks_enabled",
+                                      "Webhooks"),
+                                     ("sso", "sso_enabled", "SSO")))
+        vac = table([_("From"), _("To"), ""], [
+            [esc(v["start_date"]), esc(v["end_date"]),
+             pill(_("cancelled"), "gray") if v["cancelled_at"] else
+             post_button(acc, "/settings/vacation-cancel", {
+                 "id": v["id"], "back": "/admin/hotels"}, _("Cancel"))]
+            for v in services.list_vacations(conn, h["id"])])
+        sso_form = ""
+        if h["sso_enabled"]:
+            cfg = conn.execute("SELECT * FROM sso_configs WHERE hotel_id=?",
+                               (h["id"],)).fetchone()
+            g = (lambda k: esc(cfg[k]) if cfg else "")
+            sso_form = (
+                '<details class="mt"><summary>%s</summary><form method="post"'
+                ' action="/admin/hotels/sso">%s<input type="hidden" '
+                'name="hotel" value="%d"><div class="grid grid-2">%s%s%s%s%s'
+                '%s%s</div><button class="btn navy" type="submit">%s</button>'
+                '</form></details>'
+                % (esc(_("Single sign-on (OpenID Connect)")), csrf_field(acc),
+                   h["id"],
+                   field("Issuer", '<input name="issuer" value="%s">'
+                         % g("issuer")),
+                   field("Client ID", '<input name="client_id" value="%s">'
+                         % g("client_id")),
+                   field("Client secret", '<input type="password" '
+                         'name="client_secret" placeholder="%s">'
+                         % esc(_("unchanged") if cfg else "")),
+                   field("Authorize URL", '<input name="authorize_url" '
+                         'value="%s">' % g("authorize_url")),
+                   field("Token URL", '<input name="token_url" value="%s">'
+                         % g("token_url")),
+                   field("JWKS URL", '<input name="jwks_url" value="%s">'
+                         % g("jwks_url")),
+                   field(_("Allowed e-mail domain"), '<input '
+                         'name="email_domain" value="%s">'
+                         % g("email_domain")), esc(_("Save"))))
+        blocks.append(card(
+            '<div class="sub">%s: %s</div><div class="mt"><div class="side-'
+            'label">%s</div>%s</div><div class="mt"><div class="side-label">'
+            '%s</div>%s<div class="help">%s</div></div>%s<div class="mt"><div '
+            'class="side-label">%s</div>%s</div><form method="post" action="'
+            '/admin/hotels/gm" class="mt" style="display:flex;gap:10px;'
+            'align-items:end;flex-wrap:wrap">%s<input type="hidden" '
+            'name="hotel" value="%d">%s%s%s<button class="btn gold" '
+            'type="submit">%s</button></form><form method="post" action="'
+            '/settings/vacation" class="mt" style="display:flex;gap:10px;'
+            'align-items:end">%s<input type="hidden" name="hotel" value="%d">'
+            '<input type="hidden" name="back" value="/admin/hotels">%s%s'
+            '<button class="btn" type="submit">%s</button></form>%s'
+            % (esc(_("General Manager")), esc(", ".join(
+                "%s <%s>" % (g["full_name"], g["email"]) for g in gms)
+                or _("not invited yet")),
+               esc(_("Roles in this hotel")), toggles,
+               esc(_("Integrations")), integ,
+               esc(_("API: the chain pulls data into its own reporting. "
+                     "Webhooks: the chain's systems are told about events "
+                     "(room ready, new repair). SSO: staff sign in with the "
+                     "chain's company accounts. Switch on only when the "
+                     "client asks.")), sso_form,
+               esc(_("GM vacations")), vac, csrf_field(acc), h["id"],
+               field(_("GM name"), '<input name="name" required>'),
+               field(_("GM e-mail"), '<input type="email" name="email" '
+                     'required>'),
+               field(_("Temporary password"), '<input type="password" '
+                     'name="password" minlength="10" required>'),
+               esc(_("Invite General Manager")), csrf_field(acc), h["id"],
+               field(_("Vacation from"), '<input type="date" name="from" '
+                     'required>'),
+               field(_("to"), '<input type="date" name="to" required>'),
+               esc(_("Set GM vacation")),
+               _pms_block(req, h["id"], "/admin/hotels")),
+            h["name"], "%s · %s" % (h["timezone"], _("created %s")
+                                    % h["created_at"][:10])))
+    create = card(
+        '<form method="post" action="/admin/hotels/create">%s%s%s<div '
+        'class="field"><label>%s</label>%s</div><button class="btn gold" '
+        'type="submit">%s</button></form>'
+        % (csrf_field(acc), field(_("Hotel name"), '<input name="name" '
+                                  'required>'),
+           field(_("Time zone"), '<select name="tz">%s</select>' % options(
+               [(z, z) for z in TIMEZONES], "America/Edmonton")),
+           esc(_("Roles")), "".join(
+               '<label style="display:inline-block;margin:0 12px 6px 0">'
+               '<input type="checkbox" name="roles" value="%s" checked> %s'
+               '</label>' % (r, esc(roles_mod.title(r)))
+               for r in roles_mod.hotel_roles()),
+           esc(_("Connect hotel"))), _("Connect a hotel"))
+    return req.page(_("Our hotels"), create + "".join(blocks))
+
+
+def act_hotel_create(req):
+    hid = services.create_hotel(req.conn, req.account, req.f("name"),
+                                req.multi("roles"), req.f("tz"))
+    req.audit("hotel_created", target=hid, detail=req.f("name"))
+    raise Redirect("/admin/hotels", ("ok", _("Hotel connected.")))
+
+
+def act_hotel_role(req):
+    services.set_hotel_role_enabled(req.conn, req.account,
+                                    int(req.f("hotel")), req.f("role"),
+                                    req.f("on") == "1")
+    req.audit("hotel_role", target=req.f("hotel"),
+              detail="%s=%s" % (req.f("role"), req.f("on")))
+    raise Redirect("/admin/hotels")
+
+
+def act_hotel_integration(req):
+    integrations.set_hotel_integration(req.conn, req.account,
+                                       int(req.f("hotel")), req.f("kind"),
+                                       req.f("on") == "1")
+    req.audit("hotel_integration", target=req.f("hotel"),
+              detail="%s=%s" % (req.f("kind"), req.f("on")))
+    raise Redirect("/admin/hotels")
+
+
+def act_hotel_sso(req):
+    integrations.save_sso_config(
+        req.conn, req.account, int(req.f("hotel")), issuer=req.f("issuer"),
+        client_id=req.f("client_id"), client_secret=req.f("client_secret"),
+        authorize_url=req.f("authorize_url"), token_url=req.f("token_url"),
+        jwks_url=req.f("jwks_url"), email_domain=req.f("email_domain"))
+    req.audit("sso_saved", target=req.f("hotel"))
+    raise Redirect("/admin/hotels", ("ok", _("Saved.")))
+
+
+def act_hotel_gm(req):
+    hotel_id = int(req.f("hotel"))
+    if req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                        (hotel_id,)).fetchone() is None:
+        raise LookupError("not found")
+    auth.create_account(req.conn, email=req.f("email"),
+                        full_name=req.f("name"), role="GM",
+                        password=req.f("password"), hotel_id=hotel_id,
+                        created_by=req.account["id"], must_change=True)
+    req.audit("gm_invited", target=hotel_id, detail=req.f("email"))
+    raise Redirect("/admin/hotels", ("ok", _("General Manager account "
+                                             "created.")))
+
+
+def page_operators(req):
+    acc, conn = req.account, req.conn
+    ops = conn.execute("SELECT * FROM accounts WHERE role='OPERATOR' ORDER BY "
+                       "full_name").fetchall()
+    rows = [[esc(o["full_name"]), esc(o["email"]),
+             pill(_("active") if o["active"] else _("blocked"),
+                  "green" if o["active"] else "gray"),
+             pill("2FA", "green") if o["totp_enabled"] else "",
+             post_button(acc, "/admin/operators/active", {
+                 "id": o["id"], "active": "0" if o["active"] else "1"},
+                 _("Deactivate") if o["active"] else _("Activate"))]
+            for o in ops]
+    form = card('<form method="post" action="/admin/operators/create" style="'
+                'display:flex;gap:10px;align-items:end;flex-wrap:wrap">%s%s%s'
+                '%s<button class="btn gold" type="submit">%s</button></form>'
+                % (csrf_field(acc), field(_("Name"), '<input name="name" '
+                                          'required>'),
+                   field(_("Email"), '<input type="email" name="email" '
+                         'required>'),
+                   field(_("Temporary password"), '<input type="password" '
+                         'name="password" minlength="10" required>'),
+                   esc(_("Create operator"))), _("New operator"),
+                _("Operators run the system and support: health, errors, "
+                  "backups, PMS sync. They can read every hotel's data; each "
+                  "look is logged."))
+    return req.page(_("Operators"), form + card(table(
+        [_("Name"), _("Email"), _("Status"), "", ""], rows)))
+
+
+def act_operator_create(req):
+    auth.create_account(req.conn, email=req.f("email"),
+                        full_name=req.f("name"), role="OPERATOR",
+                        password=req.f("password"),
+                        created_by=req.account["id"], must_change=True)
+    req.audit("operator_created", detail=req.f("email"))
+    raise Redirect("/admin/operators", ("ok", _("Saved.")))
+
+
+def act_operator_active(req):
+    row = req.conn.execute("SELECT * FROM accounts WHERE id=? AND "
+                           "role='OPERATOR'",
+                           (int(req.f("id") or 0),)).fetchone()
+    if row is None:
+        raise LookupError("not found")
+    auth.set_active(req.conn, row["id"], req.f("active") == "1")
+    req.audit("operator_active", target=row["id"], detail=req.f("active"))
+    raise Redirect("/admin/operators")
+
+
+# ------------------------------------------------------ operator console
+
+def _app(req):
+    return req.h.server.app
+
+
+def page_operator(req):
+    app = _app(req)
+    checks = opsconsole.health(req.conn, app.db_path, app.backup_dir)
+    rows = [['<b class="lvl-%s">●</b> %s' % (c["level"], esc(c["title"])),
+             esc(c["detail"]), esc(c["action"])] for c in checks]
+    bad = sum(1 for c in checks if c["level"] == "bad")
+    warn = sum(1 for c in checks if c["level"] == "warn")
+    summary = '<div class="grid grid-4">%s</div>' % "".join(
+        '<div class="card kpi"><div class="k-label">%s</div><div class='
+        '"k-value">%s</div><div class="k-note">%s</div></div>' % x for x in [
+            (esc(_("Overall")), esc(_("OK")) if not bad and not warn else
+             esc(_("Attention")) if not bad else esc(_("Problem")),
+             esc(_("%d warnings, %d problems") % (warn, bad))),
+            (esc(_("Hotels")), req.conn.execute(
+                "SELECT COUNT(*) FROM hotels").fetchone()[0], ""),
+            (esc(_("Errors, 7 days")), sum(g["n"] for g in
+                                           opsconsole.error_groups(req.conn)),
+             esc(_("grouped by cause"))),
+            (esc(_("Server time (UTC)")), esc(clock.iso()[11:16]),
+             esc(clock.iso()[:10]))])
+    tools = ('<div class="q-actions">%s <a class="btn small" href="/operator/'
+             'bundle">%s</a> <a class="btn small" href="/operator/mail">%s</a>'
+             '</div><form method="get" action="/operator/request" class="mt" '
+             'style="display:flex;gap:10px;align-items:end">%s<button '
+             'class="btn navy" type="submit">%s</button></form>'
+             % (post_button(req.account, "/operator/backup", {},
+                            _("Back up now"), "btn small navy"),
+                esc(_("Download support bundle")), esc(_("Mail queue")),
+                field(_("Find by request ID"), '<input name="id" '
+                      'placeholder="e.g. 3f9a1c2b7d01">'), esc(_("Find"))))
+    return req.page(_("System"), summary + card(tools, _("Tools")) + card(
+        table([_("Check"), _("State"), _("What to do")], rows),
+        _("Health")))
+
+
+def page_operator_errors(req):
+    groups = opsconsole.error_groups(req.conn, days=int(
+        req.query.get("days", "7") or 7) if req.query.get(
+        "days", "7").isdigit() else 7)
+    out = []
+    for g in groups:
+        out.append(
+            '<div class="q-row"><span class="pill %s">×%d</span><div class='
+            '"q-main"><h4>%s</h4><p><b>%s</b> %s</p><p><b>%s</b> %s</p><p '
+            'class="sub">%s · %s · %s %s · %s %s</p></div><div '
+            'class="q-actions"><a class="btn small" href="/operator/error/%d">'
+            '%s</a>%s</div></div>'
+            % ("red" if g["open_n"] else "gray", g["n"], esc(g["title"]),
+               esc(_("Cause:")), esc(g["cause"]), esc(_("What to do:")),
+               esc(g["action"]), esc(g["kind"]), esc(g["path"]),
+               esc(_("last")), esc(g["last_at"][:16].replace("T", " ")),
+               esc(g["people"]), esc(_("people affected")), g["last_id"],
+               esc(_("Details")),
+               post_button(req.account, "/operator/resolve",
+                           {"fp": g["fingerprint"]}, _("Mark solved"))
+               if g["open_n"] else pill(_("solved"), "green")))
+    return req.page(_("Errors"), card("".join(out) or
+                                      '<div class="empty-note">%s</div>'
+                                      % esc(_("No errors in this period."))),
+                    subtitle=_("Grouped by cause, last 7 days"))
+
+
+def page_operator_error(req):
+    d = opsconsole.error_detail(req.conn, req.int_param("id"))
+    body = card('<p><b>%s</b> %s</p><p><b>%s</b> %s</p><p class="sub">%s · '
+                '%s %s · %s %s · %s %s</p><pre class="trace">%s</pre>'
+                % (esc(_("Cause:")), esc(d["cause"]), esc(_("What to do:")),
+                   esc(d["action"]), esc(d["at"]), esc(d["method"]),
+                   esc(d["path"]), esc(_("request")), esc(d["request_id"]),
+                   esc(_("hotel")), esc(d["hotel_id"] or "—"),
+                   esc(d["traceback"])), d["title"])
+    return req.page(_("Error details"), body, active="/operator/errors")
+
+
+def page_operator_request(req):
+    rows = opsconsole.find_by_request(req.conn, req.query.get("id", ""))
+    return req.page(_("Request"), card(table(
+        [_("When"), _("Error"), _("Path"), ""], [
+            [esc(r["at"]), esc(r["kind"]), esc(r["path"]),
+             '<a href="/operator/error/%d">%s</a>' % (r["id"],
+                                                      esc(_("Details")))]
+            for r in rows], _("No error was recorded for this request ID."))),
+        active="/operator")
+
+
+def act_operator_resolve(req):
+    opsconsole.resolve_group(req.conn, req.account, req.f("fp"))
+    req.audit("error_resolved", target=req.f("fp"))
+    raise Redirect("/operator/errors")
+
+
+def act_operator_backup(req):
+    from . import backup as backup_mod
+    target = backup_mod.make_backup(_app(req).db_path, _app(req).backup_dir)
+    req.audit("backup", detail=os.path.basename(target))
+    raise Redirect("/operator", ("ok", _("Backup written: %s")
+                                 % os.path.basename(target)))
+
+
+def operator_bundle(req):
+    app = _app(req)
+    text = opsconsole.support_bundle(req.conn, app.db_path, app.backup_dir)
+    req.audit("support_bundle")
+    return Response(text, 200, "text/plain; charset=utf-8", {
+        "Content-Disposition": 'attachment; filename="support-bundle.txt"'})
+
+
+def page_operator_mail(req):
+    rows = req.conn.execute("SELECT id, to_addr, subject, created_at, sent_at,"
+                            " error FROM mail_outbox ORDER BY id DESC LIMIT "
+                            "100").fetchall()
+    return req.page(_("Mail queue"), card(table(
+        [_("To"), _("Subject"), _("Queued"), _("Sent"), _("Error")], [
+            [esc(r["to_addr"]), esc(r["subject"]), esc(r["created_at"][:16]),
+             esc(r["sent_at"][:16] or "—"), esc(r["error"])] for r in rows]),
+        _("Outgoing mail"), _("Message bodies (they may hold reset links) "
+                              "are not shown here.")), active="/operator")
+
+
+def page_operator_hotels(req):
+    hotels = services.list_hotels(req.conn, req.account)
+    rows = [['<a href="/operator/hotel/%d">%s</a>' % (h["id"], esc(h["name"])),
+             esc(h["timezone"]), esc(h["created_at"][:10])] for h in hotels]
+    return req.page(_("Hotels"), card(table([_("Hotel"), _("Time zone"),
+                                             _("Connected")], rows),
+                                      _("Hotels"),
+                                      _("Opening a hotel is written to the "
+                                        "audit log.")))
+
+
+def page_operator_hotel(req):
+    hid = req.int_param("id")
+    snap = opsconsole.hotel_snapshot(req.conn, hid)
+    req.audit("operator_viewed_hotel", target=hid)
+    h = snap["hotel"]
+    board = ", ".join("%s: %d" % (_(b["status"].replace("_", " ")), b["n"])
+                      for b in snap["board"]) or _("no board today")
+    pms_c = snap["pms"]
+    body = (card('<div class="sub">%s</div><div class="sub">%s</div><div '
+                 'class="sub">%s</div>' % (
+                     esc(_("Roles: %s") % ", ".join(
+                         roles_mod.title(r) for r in snap["roles"])),
+                     esc(_("Today (%s): %s · rooms %s, out of order %s · open "
+                           "tickets %s") % (snap["day"], board,
+                                            snap["rooms"]["n"],
+                                            snap["rooms"]["ooo"] or 0,
+                                            snap["tickets_open"])),
+                     esc(_("PMS: %s") % ("%s via %s · %s · %s" % (
+                         pms_c["system"], pms_c["source"],
+                         pms_c["last_status"] or "—", pms_c["last_detail"])
+                         if pms_c else _("not connected")))),
+                 h["name"], h["timezone"]) +
+            card(table([_("Name"), _("Role"), _("Sign-in"), _("Status")], [
+                [esc(p["full_name"]), esc(roles_mod.title(p["role"])),
+                 esc(p["email"] or p["phone"]),
+                 pill(_("active") if p["active"] else _("blocked"),
+                      "green" if p["active"] else "gray")]
+                for p in snap["people"]]), _("People")) +
+            card(table([_("When"), _("Status"), _("Details")], [
+                [esc(r["at"][:16]), esc(r["status"]), esc(r["detail"])]
+                for r in snap["pms_log"]]), _("PMS sync")) +
+            card(table([_("When"), _("Error"), _("Path"), ""], [
+                [esc(e["at"][:16]), esc(e["kind"]), esc(e["path"]),
+                 '<a href="/operator/error/%d">%s</a>' % (
+                     e["id"], esc(_("Details")))] for e in snap["errors"]]),
+                _("Errors in this hotel")) +
+            card(table([_("When"), _("Who"), _("Action"), _("Target")], [
+                [esc(a["at"][:16]), esc(a["full_name"] or "—"),
+                 esc(a["action"]), esc(a["target"])] for a in snap["audit"]]),
+                _("Audit log")) +
+            card(table([_("Who"), _("Action"), _("Room"), _("Details")], [
+                [esc(j["full_name"]), esc(j["action"]),
+                 esc(j["room_number"]), esc(j["details"])]
+                for j in snap["journal"]]), _("Today's journal")))
+    return req.page(h["name"], body, active="/operator/hotels",
+                    subtitle=_("Read-only support view"))
+
+
+def page_operator_audit(req):
+    rows = opsconsole.audit_search(req.conn,
+                                   hotel_id=req.query.get("hotel") or None,
+                                   actor=req.query.get("who") or None,
+                                   action=req.query.get("action") or None)
+    form = ('<form method="get" action="/operator/audit" style="display:flex;'
+            'gap:10px;align-items:end;flex-wrap:wrap">%s%s<button class="btn '
+            'navy" type="submit">%s</button></form>'
+            % (field(_("Person"), '<input name="who" value="%s">'
+                     % esc(req.query.get("who", ""))),
+               field(_("Action"), '<input name="action" value="%s">'
+                     % esc(req.query.get("action", ""))), esc(_("Filter"))))
+    return req.page(_("Audit log"), card(form) + card(table(
+        [_("When"), _("Who"), _("Role"), _("Hotel"), _("Action"), _("Target"),
+         _("Details"), "IP"], [
+            [esc(r["at"][:19].replace("T", " ")), esc(r["full_name"] or "—"),
+             esc(r["actor_role"]), esc(r["hotel_name"] or "—"),
+             esc(r["action"]), esc(r["target"]), esc(r["detail"]),
+             esc(r["ip"])] for r in rows])))
+
+
+# ------------------------------------------------------------------- API
+
+def api_handler(req):
+    h = req.h
+    raw = (h.headers.get("Authorization") or "")
+    token = raw[7:].strip() if raw.lower().startswith("bearer ") else ""
+    row = integrations.resolve_api_token(req.conn, token)
+    if row is None:
+        return h._send(json.dumps({"error": "unauthorized"}), 401,
+                       "application/json", {"WWW-Authenticate": "Bearer"})
+    resource = req.params.get("resource", "")
+    try:
+        payload = integrations.api_payload(req.conn, row, resource,
+                                           req.query)
+    except LookupError:
+        return h._send(json.dumps({"error": "not found"}), 404,
+                       "application/json")
+    except ValueError as exc:
+        return h._send(json.dumps({"error": str(exc)}), 400,
+                       "application/json")
+    auth.audit(req.conn, None, "api_call", target=resource,
+               detail="key %s" % row["prefix"], hotel_id=row["hotel_id"],
+               ip=req.ip)
+    return h._send(json.dumps(payload, ensure_ascii=False), 200,
+                   "application/json; charset=utf-8")
+
+
+def root(req):
+    if req.account is None:
+        raise Redirect("/login")
+    raise Redirect(home_for(req.account))
+
+
+# ------------------------------------------------------------- register
+
+def register(app):
+    G, P = "GET", "POST"
+    app.add(G, "/", "AUTH", root, public=True)
+    app.add(G, "/login", "AUTH", page_login, public=True)
+    app.add(P, "/login", "AUTH", act_login, public=True)
+    app.add(G, "/login/2fa", "AUTH", page_2fa, public=True)
+    app.add(P, "/login/2fa", "AUTH", act_2fa, public=True)
+    app.add(G, "/forgot", "AUTH", page_forgot, public=True)
+    app.add(P, "/forgot", "AUTH", act_forgot, public=True)
+    app.add(G, "/reset", "AUTH", page_reset, public=True)
+    app.add(P, "/reset", "AUTH", act_reset, public=True)
+    app.add(G, "/sso/start", "AUTH", sso_start_raw, raw=True, public=True)
+    app.add(G, "/sso/callback", "AUTH", sso_callback, public=True)
+    app.add(P, "/logout", "AUTH", act_logout)
+    app.add(G, "/profile", "AUTH", page_profile)
+    app.add(G, "/profile/first-password", "AUTH", page_first_password)
+    app.add(P, "/profile/first-password", "AUTH", act_password)
+    app.add(P, "/profile/password", "AUTH", act_password)
+    app.add(P, "/profile/lang", "AUTH", act_lang)
+    app.add(P, "/profile/2fa-on", "AUTH", act_2fa_on)
+    app.add(P, "/profile/2fa-off", "AUTH", act_2fa_off)
+    app.add(G, "/staff", "HOTEL:staff.view", page_staff)
+    app.add(P, "/staff/create", "HOTEL:staff.manage", act_staff_create)
+    app.add(P, "/staff/role", "HOTEL:staff.manage", act_staff_role)
+    app.add(P, "/staff/active", "HOTEL:staff.manage", act_staff_active)
+    app.add(P, "/staff/password", "HOTEL:staff.manage", act_staff_password)
+    app.add(P, "/staff/details", "HOTEL:staff.manage", act_staff_details)
+    app.add(G, "/settings", ("settings.view", "standards.manage"),
+            page_settings)
+    app.add(P, "/settings/hotel", "HOTEL:settings.manage",
+            act_settings_hotel)
+    app.add(P, "/settings/standard", "HOTEL:standards.manage",
+            act_standard_add)
+    app.add(P, "/settings/standard-edit", "HOTEL:standards.manage",
+            act_standard_edit)
+    app.add(P, "/settings/vacation", ("vacation.manage", "hotels.manage"),
+            act_vacation)
+    app.add(P, "/settings/vacation-cancel",
+            ("vacation.manage", "hotels.manage"), act_vacation_cancel)
+    app.add(P, "/pms/save", ("pms.manage", "settings.manage"), act_pms_save)
+    app.add(P, "/pms/preview", ("pms.manage", "settings.manage"),
+            act_pms_preview)
+    app.add(P, "/pms/sync", ("pms.manage", "settings.manage"), act_pms_sync)
+    app.add(P, "/integrations/token", "HOTEL:integrations.manage",
+            act_token_create)
+    app.add(P, "/integrations/token-revoke", "HOTEL:integrations.manage",
+            act_token_revoke)
+    app.add(P, "/integrations/webhook", "HOTEL:integrations.manage",
+            act_webhook_create)
+    app.add(P, "/integrations/webhook-toggle", "HOTEL:integrations.manage",
+            act_webhook_toggle)
+    app.add(G, "/room-stock", "HOTEL:roomstock.manage", page_room_stock)
+    app.add(P, "/room-stock/add", "HOTEL:roomstock.manage", act_room_add)
+    app.add(P, "/room-stock/range", "HOTEL:roomstock.manage",
+            act_room_range)
+    app.add(P, "/room-stock/toggle", "HOTEL:roomstock.manage",
+            act_room_toggle)
+    app.add(G, "/admin/hotels", "hotels.manage", page_admin_hotels)
+    app.add(P, "/admin/hotels/create", "hotels.manage", act_hotel_create)
+    app.add(P, "/admin/hotels/role", "hotels.manage", act_hotel_role)
+    app.add(P, "/admin/hotels/integration", "hotels.manage",
+            act_hotel_integration)
+    app.add(P, "/admin/hotels/sso", "hotels.manage", act_hotel_sso)
+    app.add(P, "/admin/hotels/gm", "hotels.manage", act_hotel_gm)
+    app.add(G, "/admin/operators", "hotels.manage", page_operators)
+    app.add(P, "/admin/operators/create", "hotels.manage",
+            act_operator_create)
+    app.add(P, "/admin/operators/active", "hotels.manage",
+            act_operator_active)
+    app.add(G, "/operator", "platform.tech", page_operator)
+    app.add(G, "/operator/errors", "platform.tech", page_operator_errors)
+    app.add(G, r"/operator/error/(?P<id>\d+)", "platform.tech",
+            page_operator_error)
+    app.add(G, "/operator/request", "platform.tech", page_operator_request)
+    app.add(P, "/operator/resolve", "platform.tech", act_operator_resolve)
+    app.add(P, "/operator/backup", "platform.tech", act_operator_backup)
+    app.add(G, "/operator/bundle", "platform.tech", operator_bundle)
+    app.add(G, "/operator/mail", "platform.tech", page_operator_mail)
+    app.add(G, "/operator/hotels", "platform.view_hotels",
+            page_operator_hotels)
+    app.add(G, r"/operator/hotel/(?P<id>\d+)", "platform.view_hotels",
+            page_operator_hotel)
+    app.add(G, "/operator/audit", "platform.tech", page_operator_audit)
+    app.add(G, r"/api/v1/(?P<resource>[a-z]+)", "AUTH", api_handler,
+            raw=True, public=True)

@@ -1,0 +1,1788 @@
+"""Hotel workspace pages and actions.  Each route declares the capability
+it needs; the service layer re-checks capability, hotel and record
+rules."""
+import json
+import os
+from datetime import timedelta, date as date_cls
+
+from . import clock, modules, payroll, pms, reports, services, stats
+from . import roles as roles_mod
+from .i18n import _
+from .web import (Redirect, Response, bar_chart, card, csrf_field, donut,
+                  esc, field, line_chart, options, pill, post_button, seg,
+                  table, bare_page)
+
+# Board display (etalon status classes)
+def display_state(r):
+    if r["out_of_order"]:
+        return "oos", _("Out of sale"), "red"
+    if r["dnd"] and r["status"] != "done":
+        return "dnd", _("DND"), "gray"
+    if r["status"] == "done":
+        return "ready", _("Ready"), "green"
+    if r["status"] == "in_progress":
+        return "cleaning", _("Cleaning"), "blue"
+    if r["status"] == "awaiting_check":
+        return "stayover", _("Awaiting check"), "violet"
+    if r["kind"] in ("stayover", "stayover_full"):
+        return "stayover", _("Stayover"), "violet"
+    return "toclean", _("To clean"), "amber"
+
+
+TILE_ORDER = [("ready", "Ready", "available for check-in", "green"),
+              ("toclean", "To clean", "check-outs waiting", "amber"),
+              ("cleaning", "Cleaning", "in progress now", "blue"),
+              ("stayover", "Stayover", "stayovers and checks", "violet"),
+              ("dnd", "DND", "do not disturb", "gray"),
+              ("oos", "Out of sale", "blocked rooms", "red")]
+
+
+def _day(req):
+    value = req.query.get("date") or req.today()
+    return services._date(value)
+
+
+def _date_form(action, day, extra=""):
+    return ('<form method="get" action="%s" style="display:flex;gap:8px;'
+            'align-items:end;flex-wrap:wrap">%s%s<button class="btn navy" '
+            'type="submit">%s</button></form>'
+            % (action, field(_("Date"), '<input type="date" name="date" '
+                             'value="%s">' % esc(day)), extra,
+               esc(_("Show"))))
+
+
+def _elapsed(started):
+    mins = clock.minutes_between(started, clock.iso())
+    if mins is None:
+        return ""
+    mins = int(mins)
+    return "%dh %02dm" % (mins // 60, mins % 60) if mins >= 60 \
+        else "%d min" % mins
+
+
+# ------------------------------------------------------------------ rooms
+
+def page_rooms(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    rows = services.day_board(conn, acc, day)
+    b_filter = req.query.get("b", "all")
+    s_filter = req.query.get("s", "all")
+    counts = {k: 0 for k, *_r in TILE_ORDER}
+    for r in rows:
+        counts[display_state(r)[0]] += 1
+    tiles = "".join(
+        '<div class="card status-tile %s"><div class="n">%d</div>'
+        '<div class="l">%s</div><div class="d">%s</div></div>'
+        % (cls, counts[k], esc(_(label)), esc(_(desc)))
+        for k, label, desc, cls in TILE_ORDER)
+    buildings = sorted({r["building"] or "Main" for r in rows})
+    bseg = seg("/rooms", "b", [("all", _("All buildings"))] + [
+        (b, "%s · %d" % (b, sum(1 for r in rows
+                               if (r["building"] or "Main") == b)))
+        for b in buildings], b_filter, {"date": day, "s": s_filter})
+    sseg = seg("/rooms", "s", [("all", _("All statuses"))] + [
+        (k, _(label)) for k, label, _d, _c in TILE_ORDER], s_filter,
+        {"date": day, "b": b_filter})
+    shown = [r for r in rows
+             if (b_filter == "all" or (r["building"] or "Main") == b_filter)
+             and (s_filter == "all" or display_state(r)[0] == s_filter)]
+    sees_time = roles_mod.sees_timers(acc)
+    grid = []
+    for r in shown:
+        state, label, _c = display_state(r)
+        timer = ""
+        if sees_time and r["status"] == "in_progress" and \
+                r["session_started"]:
+            timer = '<div class="rt">⏱ %s</div>' % esc(
+                _elapsed(r["session_started"]))
+        bottom = r["assignee_name"] or _("Unassigned")
+        if r["status"] == "done" and r["checker_name"]:
+            bottom = r["checker_name"]
+        flags = []
+        if r["urgent"]:
+            flags.append("⚑")
+        if r["occupied"]:
+            flags.append("OCC")
+        grid.append(
+            '<div class="room st-%s"><div class="rn">%s %s</div><div '
+            'class="rs"><span class="dot"></span>%s</div><div class="rb">%s'
+            '</div>%s</div>'
+            % (state, esc(r["number"]), esc(" ".join(flags)), esc(label),
+               esc(bottom), timer))
+    count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
+    board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
+             'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
+             '<div class="card card-pad"><div class="room-grid">%s</div>'
+             '</div>' % (bseg, sseg, esc(count_label), "".join(grid) or
+                         '<div class="empty-note">%s</div>' % esc(
+                             _("No rooms on this day yet. Load the day on "
+                               "the Day page."))))
+    manage = _rooms_actions(req, shown, day)
+    actions = ""
+    if roles_mod.has_cap(acc, "tv.view"):
+        actions = '<a class="btn" href="/rooms/tv">%s</a>' % esc(_("TV mode"))
+    return req.page(_("Rooms"), _date_form("/rooms", day) +
+                    '<div class="grid grid-6 mt">%s</div>' % tiles + board
+                    + manage, subtitle="%s · %s" % (acc["hotel_name"], day),
+                    head_actions=actions)
+
+
+def _rooms_actions(req, rows, day):
+    acc, conn = req.account, req.conn
+    can_assign = roles_mod.has_cap(acc, "rooms.assign")
+    can_clean = roles_mod.has_cap(acc, "rooms.clean")
+    can_check = roles_mod.has_cap(acc, "inspections.perform")
+    can_status = roles_mod.has_cap(acc, "rooms.status")
+    can_dnd = roles_mod.has_cap(acc, "dnd.manage")
+    can_photo = roles_mod.has_cap(acc, "photos.upload")
+    if not any((can_assign, can_clean, can_check, can_status, can_dnd)):
+        return ""
+    keepers = services.people_for_assignment(conn, acc, ("HOUSEKEEPER",)) \
+        if can_assign else []
+    out = []
+    for r in rows:
+        acts = []
+        if can_clean and r["status"] == "pending" and not r["dnd"]:
+            acts.append(post_button(acc, "/rooms/start",
+                                    {"id": r["id"]}, _("Start")))
+        if can_clean and r["status"] == "in_progress":
+            acts.append(post_button(acc, "/rooms/finish",
+                                    {"id": r["id"]}, _("Finish"),
+                                    "btn small navy"))
+        if can_check and r["status"] == "awaiting_check":
+            acts.append(post_button(acc, "/rooms/check",
+                                    {"id": r["id"], "result": "pass"},
+                                    _("Pass"), "btn small navy"))
+            acts.append(post_button(acc, "/rooms/check",
+                                    {"id": r["id"], "result": "return"},
+                                    _("Return"), "btn small danger"))
+        if can_dnd and r["status"] != "done":
+            acts.append(post_button(acc, "/rooms/flag", {
+                "id": r["id"], "flag": "dnd", "value": "0" if r["dnd"]
+                else "1"}, _("DND off") if r["dnd"] else _("DND")))
+        if can_status:
+            acts.append(post_button(acc, "/rooms/flag", {
+                "id": r["id"], "flag": "urgent",
+                "value": "0" if r["urgent"] else "1"},
+                _("Not urgent") if r["urgent"] else _("Urgent")))
+            acts.append(post_button(acc, "/rooms/flag", {
+                "id": r["id"], "flag": "occupied",
+                "value": "0" if r["occupied"] else "1"},
+                _("Vacant") if r["occupied"] else _("Occupied")))
+        assign = ""
+        if can_assign and keepers:
+            assign = ('<form method="post" action="/rooms/assign" '
+                      'class="inline">%s<input type="hidden" name="id" '
+                      'value="%d"><select name="person">%s</select> '
+                      '<button class="btn small" type="submit">%s</button>'
+                      '</form>' % (csrf_field(acc), r["id"], options(
+                          [(k["id"], k["full_name"]) for k in keepers],
+                          r["assignee_id"], _("Unassigned")),
+                          esc(_("Assign"))))
+        photo = ""
+        if can_photo and r["status"] in ("in_progress", "awaiting_check",
+                                          "done"):
+            photo = ('<form method="post" action="/photos/upload" '
+                     'enctype="multipart/form-data" class="inline">%s'
+                     '<input type="hidden" name="id" value="%d">'
+                     '<select name="phase"><option value="before">%s</option>'
+                     '<option value="after" selected>%s</option></select> '
+                     '<input type="file" name="photo" accept="image/*" '
+                     'capture="environment" required> <button class="btn '
+                     'small" type="submit">%s</button></form>'
+                     % (csrf_field(acc), r["id"], esc(_("Before")),
+                        esc(_("After")), esc(_("Upload"))))
+        _st, label, colour = display_state(r)
+        out.append([esc(r["number"]), pill(label, colour),
+                    esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
+                    "".join(acts), assign, photo])
+    return card(table([_("Room"), _("Status"), _("Type"), _("Actions"),
+                       _("Assigned to"), _("Photo")], out),
+                _("Work on the board"))
+
+
+def act_room_start(req):
+    services.start_clean(req.conn, req.account, req.f("id"))
+    raise Redirect(req.h._back_target(req.path))
+
+
+def act_room_finish(req):
+    services.finish_clean(req.conn, req.account, req.f("id"))
+    raise Redirect(req.h._back_target(req.path))
+
+
+def act_room_check(req):
+    services.check_room(req.conn, req.account, req.f("id"),
+                        passed=req.f("result") == "pass",
+                        note=req.f("note"))
+    raise Redirect(req.h._back_target(req.path))
+
+
+def act_room_assign(req):
+    services.assign_room(req.conn, req.account, req.f("id"),
+                         req.f("person") or None)
+    raise Redirect(req.h._back_target(req.path))
+
+
+def act_room_flag(req):
+    services.set_room_flag(req.conn, req.account, req.f("id"),
+                           req.f("flag"), req.f("value") == "1")
+    raise Redirect(req.h._back_target(req.path))
+
+
+def page_tv(req):
+    """Lobby screen: statuses only, never times."""
+    acc, conn = req.account, req.conn
+    day = req.today()
+    rows = services.day_board(conn, acc, day)
+    counts = {k: 0 for k, *_r in TILE_ORDER}
+    tiles = []
+    for r in rows:
+        state, label, _c = display_state(r)
+        counts[state] += 1
+        tiles.append('<div class="room st-%s"><div class="rn">%s</div>'
+                     '<div class="rs"><span class="dot"></span>%s</div></div>'
+                     % (state, esc(r["number"]), esc(label)))
+    head = "".join('<div class="tv-count"><div class="n">%d</div><div '
+                   'class="l">%s</div></div>' % (counts[k], esc(_(label)))
+                   for k, label, _d, _c in TILE_ORDER)
+    body = ('<div class="tv-body"><div style="display:flex;justify-content:'
+            'space-between;align-items:center"><h1 style="color:#fff">%s</h1>'
+            '<a class="btn" href="/rooms">%s</a></div><div class="tv-counts" '
+            'style="display:flex;gap:12px;margin:12px 0">%s</div><div '
+            'class="room-grid">%s</div></div>'
+            % (esc(acc["hotel_name"]), esc(_("Exit")), head, "".join(tiles)))
+    return bare_page(_("TV board"), body, refresh=30)
+
+
+def page_floorplan(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    rows = services.day_board(conn, acc, day)
+    on_board = {r["room_id"]: r for r in rows}
+    rooms = services.list_rooms(conn, acc)
+    floors = {}
+    for room in rooms:
+        floors.setdefault((room["building"] or "Main", room["floor"] or "1"),
+                          []).append(room)
+    out = []
+    for (b, f), group in sorted(floors.items()):
+        cells = []
+        for room in sorted(group, key=lambda x: (x["grid_x"] or 0,
+                                                 x["number"])):
+            r = on_board.get(room["id"])
+            if r:
+                state, label, _c = display_state(r)
+            elif room["out_of_order"]:
+                state, label = "oos", _("Out of sale")
+            else:
+                state, label = "ready", _("No task today")
+            cells.append('<div class="room st-%s"><div class="rn">%s</div>'
+                         '<div class="rs"><span class="dot"></span>%s</div>'
+                         '<div class="rb">%s</div></div>'
+                         % (state, esc(room["number"]), esc(label),
+                            esc(room["room_type"])))
+        out.append(card('<div class="fp-grid">%s</div>' % "".join(cells),
+                        "%s — %s %s" % (b, _("Floor"), f)))
+    return req.page(_("Floor plan"), _date_form("/floorplan", day)
+                    + ("".join(out) or card(_("Add rooms in Room stock."))))
+
+
+# --------------------------------------------------------------------- day
+
+def page_day(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    board = services.day_board(conn, acc, day)
+    hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (acc["hotel_id"],)).fetchone()
+    connection = pms.get_connection(conn, acc["hotel_id"])
+    status = _("not connected")
+    if connection:
+        status = "%s · %s · %s" % (connection["system"],
+                                   connection["last_sync_at"][:16]
+                                   .replace("T", " ") or _("never"),
+                                   connection["last_detail"] or "")
+    summary = card(
+        '<div class="sub">%s</div><div class="sub">%s: %s</div>'
+        % (esc(_("%d rooms on the board · %d unassigned") % (
+            len(board), sum(1 for r in board if not r["assignee_id"]))),
+           esc(_("PMS")), esc(status)), _("Day %s") % day)
+    manual = card(
+        '<form method="post" action="/day/manual">%s<input type="hidden" '
+        'name="date" value="%s">%s<button class="btn gold" type="submit">'
+        '%s</button></form><div class="mt">%s</div>'
+        % (csrf_field(acc), esc(day), field(
+            _("Rooms, one per line"),
+            '<textarea name="lines" rows="8" placeholder="101 checkout&#10;'
+            '102 stayover&#10;103 arrival dnd"></textarea>',
+            _("After the room number: checkout, stayover, full, arrival or "
+              "vacant; optionally dnd, occupied, urgent.")),
+           esc(_("Load the day")),
+           post_button(acc, "/day/all", {"date": day, "kind": "stayover"},
+                       _("Put every room on the board as stayover"))),
+        _("Manual list"))
+    upload = card(
+        '<form method="post" action="/day/upload" enctype="multipart/'
+        'form-data">%s%s<button class="btn navy" type="submit">%s</button>'
+        '</form>' % (csrf_field(acc), field(
+            _("PMS export file (.csv or .json)"),
+            '<input type="file" name="file" accept=".csv,.json,.txt" '
+            'required>', _("Read with the hotel's PMS profile (Settings → "
+                           "PMS). Rooms already in work are not changed.")),
+            esc(_("Upload"))), _("PMS file"))
+    kinds = ""
+    if board:
+        rows = []
+        for r in board:
+            if r["status"] != "pending":
+                continue
+            rows.append([esc(r["number"]), (
+                '<form method="post" action="/day/kind" class="inline">%s'
+                '<input type="hidden" name="id" value="%d"><select name="kind">'
+                '%s</select> <button class="btn small" type="submit">%s'
+                '</button></form>' % (csrf_field(acc), r["id"], options(
+                    [(k, _(services.KIND_LABEL[k]))
+                     for k in services.ROOM_KINDS], r["kind"]),
+                    esc(_("Save"))))])
+        kinds = card(table([_("Room"), _("Type")], rows,
+                           _("Every room on the board is already in work.")),
+                     _("Room types for the day"))
+    laundry = ""
+    if roles_mod.has_cap(acc, "laundry.view"):
+        laundry = _laundry_block(req, day)
+    return req.page(_("Day"), _date_form("/day", day) + summary +
+                    '<div class="grid grid-2">%s%s</div>' % (manual, upload)
+                    + kinds + laundry, subtitle=hotel["timezone"])
+
+
+def _laundry_block(req, day):
+    acc, conn = req.account, req.conn
+    l_rows = [[esc(r["full_name"]), esc(r["item"]), esc(r["loads"]),
+               esc(r["minutes"])] for r in services.day_laundry(
+                   conn, acc, day)]
+    a_rows = [[esc(r["full_name"]), esc(r["zone"]), esc(r["minutes"])]
+              for r in services.day_areas(conn, acc, day)]
+    forms = ""
+    if roles_mod.has_cap(acc, "laundry.manage"):
+        people = services.people_for_assignment(
+            conn, acc, ("HOUSEKEEPER", "HKS", "EHK"))
+        popts = options([(p["id"], p["full_name"]) for p in people])
+        forms = (
+            '<div class="grid grid-2 mt"><form method="post" action='
+            '"/day/laundry">%s<input type="hidden" name="date" value="%s">'
+            '%s%s%s%s<button class="btn navy" type="submit">%s</button>'
+            '</form><form method="post" action="/day/area">%s<input '
+            'type="hidden" name="date" value="%s">%s%s%s<button class="btn '
+            'navy" type="submit">%s</button></form></div>'
+            % (csrf_field(acc), esc(day),
+               field(_("Who"), '<select name="person">%s</select>' % popts),
+               field(_("Item"), '<input name="item" placeholder="Towels">'),
+               field(_("Loads"), '<input type="number" name="loads" '
+                     'min="0" value="1">'),
+               field(_("Minutes"), '<input type="number" name="minutes" '
+                     'min="0" value="60">'), esc(_("Add laundry")),
+               csrf_field(acc), esc(day),
+               field(_("Who"), '<select name="person">%s</select>' % popts),
+               field(_("Zone"), '<input name="zone" placeholder="Lobby" '
+                     'required>'),
+               field(_("Minutes"), '<input type="number" name="minutes" '
+                     'min="0" value="30">'), esc(_("Add zone"))))
+    return card(table([_("Who"), _("Item"), _("Loads"), _("Minutes")],
+                      l_rows) + '<div class="mt"></div>' +
+                table([_("Who"), _("Zone"), _("Minutes")], a_rows) + forms,
+                _("Laundry and public areas"))
+
+
+def act_day_manual(req):
+    res = services.load_day(req.conn, req.account, req.f("date"),
+                            services.parse_manual_day(req.f("lines")))
+    _flash_load(res, "/day?date=" + req.f("date"))
+
+
+def _flash_load(res, back):
+    msg = _("%d rooms loaded.") % res["updated"]
+    if res["unknown"]:
+        msg += " " + _("Not in the room stock: %s") % ", ".join(
+            res["unknown"][:20])
+        raise Redirect(back, ("err", msg))
+    raise Redirect(back, ("ok", msg))
+
+
+def act_day_all(req):
+    res = services.add_all_rooms_to_day(req.conn, req.account, req.f("date"),
+                                        req.f("kind") or "stayover")
+    _flash_load(res, "/day?date=" + req.f("date"))
+
+
+def act_day_upload(req):
+    if "file" not in req.files:
+        raise ValueError(_("Choose a file."))
+    status, detail = pms.upload(req.conn, req.account, req.files["file"][1])
+    raise Redirect("/day", ("ok" if status == "ok" else "err", detail))
+
+
+def act_day_kind(req):
+    services.set_room_kind(req.conn, req.account, req.f("id"), req.f("kind"))
+    raise Redirect(req.h._back_target(req.path))
+
+
+def act_day_laundry(req):
+    services.add_laundry(req.conn, req.account, req.f("person"),
+                         req.f("loads") or 0, req.f("minutes") or 0,
+                         req.f("date"), req.f("item"))
+    raise Redirect("/day?date=" + req.f("date"), ("ok", _("Saved.")))
+
+
+def act_day_area(req):
+    services.add_public_area(req.conn, req.account, req.f("person"),
+                             req.f("zone"), req.f("minutes") or 0,
+                             req.f("date"))
+    raise Redirect("/day?date=" + req.f("date"), ("ok", _("Saved.")))
+
+
+# ---------------------------------------------------------------- tickets
+
+TRIAGE_LABEL = {"": "", "ooo": "Out of order", "urgent": "Urgent",
+                "deferred": "Deferred"}
+
+
+def page_tickets(req):
+    acc, conn = req.account, req.conn
+    rows = services.list_tickets(conn, acc)
+    can_manage = roles_mod.has_cap(acc, "tickets.manage")
+    techs = services.people_for_assignment(conn, acc, ("MAINTENANCE",)) \
+        if can_manage else []
+    cards = []
+    for t in rows:
+        acts = []
+        if can_manage:
+            acts.append(
+                '<form method="post" action="/tickets/assign" class="inline">'
+                '%s<input type="hidden" name="id" value="%d"><select '
+                'name="person">%s</select> <button class="btn small" '
+                'type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"], options(
+                    [(p["id"], p["full_name"]) for p in techs],
+                    t["assignee_id"], _("Nobody")), esc(_("Assign"))))
+            acts.append(
+                '<form method="post" action="/tickets/triage" class="inline">'
+                '%s<input type="hidden" name="id" value="%d"><select '
+                'name="triage">%s</select> <button class="btn small" '
+                'type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"], options(
+                    [(k, _(v) or _("No triage"))
+                     for k, v in TRIAGE_LABEL.items()], t["triage"]),
+                    esc(_("Triage"))))
+        mine = t["assignee_id"] == acc["id"] or can_manage
+        if t["status"] == "open" and mine:
+            acts.append(post_button(acc, "/tickets/start", {"id": t["id"]},
+                                    _("Start")))
+        if t["status"] in ("open", "in_progress") and mine:
+            acts.append(post_button(acc, "/tickets/close", {"id": t["id"]},
+                                    _("Close"), "btn small navy"))
+        if can_manage:
+            acts.append(post_button(acc, "/tickets/delete", {"id": t["id"]},
+                                    _("Delete"), "btn small danger"))
+        colour = {"urgent": "red", "normal": "amber", "low": "gray"}.get(
+            t["urgency"], "gray")
+        tri = pill(_(TRIAGE_LABEL[t["triage"]]), "red") if t["triage"] \
+            else ""
+        timer = ""
+        if roles_mod.sees_timers(acc) and t["status"] == "in_progress" and \
+                t["started_at"]:
+            timer = " · ⏱ " + esc(_elapsed(t["started_at"]))
+        cards.append(
+            '<div class="q-row"><span class="pill %s">%s</span>%s<div '
+            'class="q-main"><h4>%s</h4><p>%s %s · %s · %s · %s%s</p><p>%s</p>'
+            '</div><div class="q-actions">%s</div></div>'
+            % (colour, esc(_(t["urgency"].title())), tri, esc(t["title"]),
+               esc(_("Room")), esc(t["room_number"] or "—"),
+               esc(t["creator_name"]),
+               esc(t["assignee_name"] or _("nobody assigned")),
+               esc(_(t["status"].replace("_", " "))), timer,
+               esc(t["details"]), "".join(acts)))
+    create = ""
+    if roles_mod.has_cap(acc, "tickets.create"):
+        rooms = services.list_rooms(conn, acc)
+        create = card(
+            '<form method="post" action="/tickets/create">%s%s%s%s%s'
+            '<button class="btn gold" type="submit">%s</button></form>'
+            % (csrf_field(acc),
+               field(_("Title"), '<input name="title" required maxlength='
+                     '"200">'),
+               field(_("Details"), '<input name="details" maxlength="2000">'),
+               field(_("Room"), '<select name="room">%s</select>' % options(
+                   [(r["id"], r["number"]) for r in rooms], blank="—")),
+               field(_("Urgency"), '<select name="urgency">%s</select>'
+                     % options([("low", _("Low")), ("normal", _("Normal")),
+                                ("urgent", _("Urgent"))], "normal")),
+               esc(_("Create ticket"))), _("New repair ticket"))
+    body = ('<div class="card card-pad">%s</div>' % "".join(cards)
+            if cards else '<div class="empty-note">%s</div>'
+            % esc(_("No open repair tickets.")))
+    return req.page(_("Repair tickets"), body + create)
+
+
+def act_ticket_create(req):
+    services.create_ticket(req.conn, req.account, req.f("title"),
+                           req.f("details"), req.f("urgency") or "normal",
+                           req.f("room") or None)
+    raise Redirect("/tickets", ("ok", _("Ticket created.")))
+
+
+def act_ticket_assign(req):
+    services.assign_ticket(req.conn, req.account, req.f("id"),
+                           req.f("person"))
+    raise Redirect("/tickets")
+
+
+def act_ticket_triage(req):
+    services.triage_ticket(req.conn, req.account, req.f("id"),
+                           req.f("triage"))
+    raise Redirect("/tickets")
+
+
+def act_ticket_start(req):
+    services.work_ticket(req.conn, req.account, req.f("id"), "in_progress")
+    raise Redirect("/tickets")
+
+
+def act_ticket_close(req):
+    services.work_ticket(req.conn, req.account, req.f("id"), "closed")
+    raise Redirect("/tickets", ("ok", _("Ticket closed.")))
+
+
+def act_ticket_delete(req):
+    services.delete_ticket(req.conn, req.account, req.f("id"))
+    req.audit("ticket_deleted", target=req.f("id"))
+    raise Redirect("/tickets")
+
+
+# ---------------------------------------------------------- guest requests
+
+def page_guest_requests(req):
+    acc, conn = req.account, req.conn
+    show_done = req.query.get("all") == "1"
+    rows = services.list_guest_requests(conn, acc, show_done)
+    can_manage = roles_mod.has_cap(acc, "guest_requests.manage")
+    people = services.people_for_assignment(
+        conn, acc, [r for r in roles_mod.hotel_roles()
+                    if r not in roles_mod.NO_WEB_LOGIN]) if can_manage else []
+    out = []
+    for g in rows:
+        acts = []
+        if can_manage and g["status"] != "done":
+            acts.append(
+                '<form method="post" action="/guest-requests/assign" '
+                'class="inline">%s<input type="hidden" name="id" value="%d">'
+                '<select name="person">%s</select> <button class="btn small" '
+                'type="submit">%s</button></form>'
+                % (csrf_field(acc), g["id"], options(
+                    [(p["id"], "%s (%s)" % (p["full_name"],
+                                            roles_mod.title(p["role"])))
+                     for p in people], g["assignee_id"], _("Nobody")),
+                   esc(_("Assign"))))
+            acts.append(post_button(acc, "/guest-requests/status",
+                                    {"id": g["id"], "status": "done"},
+                                    _("Done"), "btn small navy"))
+            acts.append(post_button(acc, "/guest-requests/delete",
+                                    {"id": g["id"]}, _("Delete"),
+                                    "btn small danger"))
+        colour = {"new": "amber", "in_progress": "blue",
+                  "done": "green"}[g["status"]]
+        out.append('<div class="q-row">%s<div class="q-main"><h4>%s</h4>'
+                   '<p>%s %s · %s · %s</p></div><div class="q-actions">%s'
+                   '</div></div>'
+                   % (pill(_(g["status"].replace("_", " ")), colour),
+                      esc(g["text"]), esc(_("Room")),
+                      esc(g["room_number"] or "—"), esc(g["creator_name"]),
+                      esc(g["assignee_name"] or _("nobody assigned")),
+                      "".join(acts)))
+    create = ""
+    if roles_mod.has_cap(acc, "guest_requests.create"):
+        rooms = services.list_rooms(conn, acc)
+        create = card(
+            '<form method="post" action="/guest-requests/create">%s%s%s'
+            '<button class="btn gold" type="submit">%s</button></form>'
+            % (csrf_field(acc), field(_("Request"), '<input name="text" '
+                                      'required maxlength="1000">'),
+               field(_("Room"), '<select name="room">%s</select>' % options(
+                   [(r["id"], r["number"]) for r in rooms], blank="—")),
+               esc(_("Add request"))), _("New guest request"))
+    toggle = '<a class="btn small" href="/guest-requests%s">%s</a>' % (
+        "" if show_done else "?all=1",
+        esc(_("Hide done") if show_done else _("Show done")))
+    body = ('<div class="card card-pad">%s</div>' % "".join(out) if out
+            else '<div class="empty-note">%s</div>' % esc(
+                _("No open guest requests.")))
+    return req.page(_("Guest requests"), body + create, head_actions=toggle)
+
+
+def act_gr_create(req):
+    services.create_guest_request(req.conn, req.account, req.f("text"),
+                                  req.f("room") or None)
+    raise Redirect("/guest-requests", ("ok", _("Request added.")))
+
+
+def act_gr_assign(req):
+    services.assign_guest_request(req.conn, req.account, req.f("id"),
+                                  req.f("person"))
+    raise Redirect("/guest-requests")
+
+
+def act_gr_status(req):
+    services.set_guest_request_status(req.conn, req.account, req.f("id"),
+                                      req.f("status"))
+    raise Redirect("/guest-requests")
+
+
+def act_gr_delete(req):
+    services.delete_guest_request(req.conn, req.account, req.f("id"))
+    req.audit("guest_request_deleted", target=req.f("id"))
+    raise Redirect("/guest-requests")
+
+
+# ---------------------------------------------------------------- supplies
+
+def page_supplies(req):
+    acc, conn = req.account, req.conn
+    can_manage = roles_mod.has_cap(acc, "supplies.manage")
+    can_stock = roles_mod.has_cap(acc, "supplies.stock")
+    items = services.list_supplies(conn, acc, include_inactive=can_manage)
+    low = [i for i in items if i["active"] and i["stock"] < i["par_level"]]
+    rows = []
+    for it in items:
+        acts = []
+        if can_stock and it["active"]:
+            acts.append(
+                '<form method="post" action="/supplies/move" class="inline">'
+                '%s<input type="hidden" name="id" value="%d"><select '
+                'name="reason">%s</select><input type="number" name="qty" '
+                'value="1" min="1" style="width:70px"> <button class="btn '
+                'small" type="submit">%s</button></form>'
+                % (csrf_field(acc), it["id"], options(
+                    [("restock", _("Restock +")), ("use", _("Use −")),
+                     ("adjust", _("Correct −"))]), esc(_("Save"))))
+        if can_manage:
+            acts.append(post_button(acc, "/supplies/toggle", {
+                "id": it["id"], "active": "0" if it["active"] else "1"},
+                _("Deactivate") if it["active"] else _("Activate")))
+        state = pill(_("below par"), "red") if it in low else ""
+        if not it["active"]:
+            state = pill(_("inactive"), "gray")
+        rows.append([esc(it["category_name"] or "—"),
+                     esc(it["subcategory_name"] or ""), esc(it["name"]),
+                     "%s %s" % (esc(it["stock"]), esc(it["unit"])),
+                     esc(it["par_level"]), state, "".join(acts)])
+    body = card(table([_("Category"), _("Subcategory"), _("Item"),
+                       _("In stock"), _("Par"), "", ""], rows),
+                _("Stock"), _("%d items below par") % len(low))
+    if can_manage:
+        cats = conn.execute("SELECT * FROM supply_categories WHERE "
+                            "hotel_id=? ORDER BY name",
+                            (acc["hotel_id"],)).fetchall()
+        subs = conn.execute(
+            "SELECT s.*, c.name AS cat FROM supply_subcategories s JOIN "
+            "supply_categories c ON c.id=s.category_id WHERE s.hotel_id=? "
+            "ORDER BY c.name, s.name", (acc["hotel_id"],)).fetchall()
+        copts = options([(c["id"], c["name"]) for c in cats], blank="—")
+        sopts = options([(s["id"], "%s · %s" % (s["cat"], s["name"]))
+                         for s in subs], blank="—")
+        body += (
+            '<div class="grid grid-3">%s%s%s</div>'
+            % (card('<form method="post" action="/supplies/category">%s%s'
+                    '<button class="btn navy" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), field(
+                        _("Name"), '<input name="name" required>'),
+                        esc(_("Add category"))), _("Category")),
+               card('<form method="post" action="/supplies/subcategory">%s'
+                    '%s%s<button class="btn navy" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), field(
+                        _("Category"), '<select name="category" required>'
+                        '%s</select>' % copts), field(
+                        _("Name"), '<input name="name" required>'),
+                        esc(_("Add subcategory"))), _("Subcategory")),
+               card('<form method="post" action="/supplies/item">%s%s%s%s%s'
+                    '%s%s<button class="btn gold" type="submit">%s</button>'
+                    '</form>' % (
+                        csrf_field(acc),
+                        field(_("Item"), '<input name="name" required>'),
+                        field(_("Unit"), '<input name="unit" value="pcs">'),
+                        field(_("Par level"), '<input type="number" '
+                              'name="par" value="0" min="0">'),
+                        field(_("In stock"), '<input type="number" '
+                              'name="stock" value="0" min="0">'),
+                        field(_("Category"), '<select name="category">%s'
+                              '</select>' % copts),
+                        field(_("Subcategory"), '<select name="sub">%s'
+                              '</select>' % sopts), esc(_("Add item"))),
+                    _("Item"))))
+        edit_rows = [[esc(it["name"]), (
+            '<form method="post" action="/supplies/edit" class="inline">%s'
+            '<input type="hidden" name="id" value="%d"><input name="name" '
+            'value="%s" style="width:140px"> <input name="unit" value="%s" '
+            'style="width:60px"> <input type="number" name="par" value="%d" '
+            'min="0" style="width:70px"> <select name="sub">%s</select> '
+            '<button class="btn small" type="submit">%s</button></form>'
+            % (csrf_field(acc), it["id"], esc(it["name"]), esc(it["unit"]),
+               it["par_level"], options(
+                   [(s["id"], "%s · %s" % (s["cat"], s["name"]))
+                    for s in subs], it["subcategory_id"], "—"),
+               esc(_("Save"))))] for it in items]
+        body += card(table([_("Item"), _("Edit")], edit_rows),
+                     _("Edit items"))
+    return req.page(_("Supplies"), body)
+
+
+def act_sup_category(req):
+    services.add_supply_category(req.conn, req.account, req.f("name"))
+    raise Redirect("/supplies")
+
+
+def act_sup_subcategory(req):
+    services.add_supply_subcategory(req.conn, req.account,
+                                    req.f("category"), req.f("name"))
+    raise Redirect("/supplies")
+
+
+def act_sup_item(req):
+    sub = req.f("sub")
+    cat = req.f("category")
+    if sub and not cat:
+        row = services._row(req.conn, "supply_subcategories", sub,
+                            req.account["hotel_id"])
+        cat = row["category_id"]
+    services.add_supply_item(req.conn, req.account, req.f("name"),
+                             req.f("unit") or "pcs", req.f("par") or 0,
+                             cat or None, sub or None, req.f("stock") or 0)
+    raise Redirect("/supplies", ("ok", _("Item added.")))
+
+
+def act_sup_edit(req):
+    sub = req.f("sub")
+    cat = None
+    if sub:
+        cat = services._row(req.conn, "supply_subcategories", sub,
+                            req.account["hotel_id"])["category_id"]
+    services.update_supply_item(req.conn, req.account, req.f("id"),
+                                name=req.f("name"), unit=req.f("unit"),
+                                par_level=req.f("par"), category_id=cat,
+                                subcategory_id=sub or None)
+    raise Redirect("/supplies", ("ok", _("Saved.")))
+
+
+def act_sup_toggle(req):
+    services.set_supply_item_active(req.conn, req.account, req.f("id"),
+                                    req.f("active") == "1")
+    raise Redirect("/supplies")
+
+
+def act_sup_move(req):
+    qty = int(req.f("qty") or 0)
+    reason = req.f("reason")
+    services.move_stock(req.conn, req.account, req.f("id"),
+                        qty if reason == "restock" else -qty, reason)
+    raise Redirect("/supplies", ("ok", _("Stock updated.")))
+
+
+# ------------------------------------------------------- journal, handover
+
+def page_day_log(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    person = req.query.get("person", "")
+    t_from, t_to = req.query.get("from", ""), req.query.get("to", "")
+    rows = services.day_log(conn, acc, day,
+                            int(person) if person.isdigit() else None,
+                            t_from or None, t_to or None)
+    people = conn.execute(
+        "SELECT DISTINCT a.id, a.full_name FROM day_log d JOIN accounts a ON "
+        "a.id=d.actor_id WHERE d.hotel_id=? AND d.date=? ORDER BY "
+        "a.full_name", (acc["hotel_id"], day)).fetchall()
+    form = ('<form method="get" action="/day-log" style="display:flex;gap:'
+            '10px;flex-wrap:wrap;align-items:end">%s%s%s%s<button class="btn '
+            'navy" type="submit">%s</button> <a class="btn" href="/day-log">'
+            '%s</a></form>'
+            % (field(_("Date"), '<input type="date" name="date" value="%s">'
+                     % esc(day)),
+               field(_("Person"), '<select name="person">%s</select>'
+                     % options([(p["id"], p["full_name"]) for p in people],
+                               person, _("Everyone"))),
+               field(_("Time from"), '<input type="time" name="from" '
+                     'value="%s">' % esc(t_from)),
+               field(_("Time to"), '<input type="time" name="to" value="%s">'
+                     % esc(t_to)), esc(_("Filter")), esc(_("Reset"))))
+    lines = "".join(
+        '<div class="log-line"><span class="lt mono">%s</span><span>%s '
+        '<span class="sub">(%s)</span> — %s %s <span class="sub">%s</span>'
+        '</span></div>' % (esc(hm), esc(r["actor_name"]),
+                           esc(roles_mod.title(r["actor_role"])),
+                           esc(_(r["action"].replace("_", " "))),
+                           esc(r["room_number"]), esc(r["details"]))
+        for hm, r in rows)
+    return req.page(_("Day log"), card(form) + card(
+        lines or '<div class="empty-note">%s</div>' % esc(_("Nothing found."))
+    ))
+
+
+def page_handover(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    items = services.handover_open_items(conn, acc, day)
+    comments = services.handover_comments(conn, acc, day)
+    blocks = [
+        card(table([_("Room"), _("Status"), _("Type")], [
+            [esc(r["number"]), esc(_(r["status"].replace("_", " "))),
+             esc(_(services.KIND_LABEL.get(r["kind"], r["kind"])))]
+            for r in items["rooms_open"]], _("All rooms are done.")),
+            _("Rooms not finished")),
+        card(table([_("Ticket"), _("Room"), _("Status")], [
+            [esc(t["title"]), esc(t["room_number"] or "—"),
+             esc(_(t["status"].replace("_", " ")) + (
+                 " · " + _(TRIAGE_LABEL[t["triage"]]) if t["triage"]
+                 else ""))] for t in items["tickets_open"]],
+            _("No open repair tickets.")), _("Open repair tickets")),
+        card(table([_("Request"), _("Room"), _("Status")], [
+            [esc(g["text"]), esc(g["room_number"] or "—"),
+             esc(_(g["status"].replace("_", " ")))]
+            for g in items["requests_open"]], _("No open guest requests.")),
+            _("Open guest requests")),
+        card(table([_("Spot check"), _("Room")], [
+            [pill(_("Missed"), "red"), esc(m["room_number"] or "—")]
+            for m in items["missed_checks"]], _("No missed spot checks.")),
+            _("Missed spot checks")),
+    ]
+    clines = "".join(
+        '<div class="log-line"><span class="lt mono">%s</span><span><b>%s'
+        '</b> <span class="sub">(%s)</span> — %s</span></div>'
+        % (esc(clock.local_hm(conn, acc["hotel_id"], c["created_at"])),
+           esc(c["author_name"]), esc(roles_mod.title(c["author_role"])),
+           esc(c["text"])) for c in comments)
+    form = ""
+    if roles_mod.has_cap(acc, "handover.comment"):
+        form = ('<form method="post" action="/handover/comment" class="mt">'
+                '%s<input type="hidden" name="date" value="%s">%s<button '
+                'class="btn gold" type="submit">%s</button></form>'
+                % (csrf_field(acc), esc(day), field(
+                    _("Comment for the next shift"),
+                    '<textarea name="text" rows="3" required maxlength="2000">'
+                    '</textarea>'), esc(_("Add comment"))))
+    return req.page(_("Handover"), _date_form("/handover", day) +
+                    '<div class="grid grid-2">%s</div>' % "".join(blocks) +
+                    card((clines or '<div class="empty-note">%s</div>'
+                          % esc(_("No comments yet."))) + form,
+                         _("Shift comments")))
+
+
+def act_handover_comment(req):
+    services.add_handover_comment(req.conn, req.account, req.f("text"),
+                                  req.f("date") or None)
+    raise Redirect("/handover?date=" + (req.f("date") or req.today()))
+
+
+# ---------------------------------------------------- inspections, photos
+
+def page_inspections(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    if day == req.today():
+        services.run_spot_check_triggers(conn, acc["hotel_id"])
+    tasks = services.list_spot_checks(conn, acc, day)
+    can = roles_mod.has_cap(acc, "inspections.perform")
+    rows = []
+    for t in tasks:
+        colour = {"pending": "amber", "done": "green", "missed": "red"}[
+            t["status"]]
+        act = ""
+        if can and t["status"] == "pending" and t["room_id"]:
+            act = ('<form method="post" action="/room-inspections/complete" '
+                   'enctype="multipart/form-data" class="inline">%s<input '
+                   'type="hidden" name="id" value="%d"><input type="file" '
+                   'name="photo" accept="image/*" capture="environment" '
+                   'required> <button class="btn small navy" type="submit">'
+                   '%s</button></form>' % (csrf_field(acc), t["id"],
+                                           esc(_("Complete with photo"))))
+        rows.append([esc(clock.local_hm(conn, acc["hotel_id"],
+                                        t["trigger_at"])
+                         if roles_mod.sees_timers(acc) else ""),
+                     esc(t["room_number"] or _("waiting for a ready room")),
+                     esc(t["assignee_name"] or "—"),
+                     pill(_(t["status"].title()), colour), act])
+    awaiting = [r for r in services.day_board(conn, acc, day)
+                if r["status"] == "awaiting_check"]
+    checks = ""
+    if can and awaiting:
+        checks = card(table([_("Room"), _("Cleaned by"), ""], [
+            [esc(r["number"]), esc(r["assignee_name"] or "—"),
+             post_button(acc, "/rooms/check", {"id": r["id"],
+                                               "result": "pass"},
+                         _("Pass"), "btn small navy") +
+             post_button(acc, "/rooms/check", {"id": r["id"],
+                                               "result": "return"},
+                         _("Return"), "btn small danger")]
+            for r in awaiting]), _("Rooms waiting for a check"))
+    return req.page(_("Room Inspections"), _date_form(
+        "/room-inspections", day) + checks + card(
+        table([_("Time"), _("Room"), _("Checker"), _("Status"), ""], rows,
+              _("No spot checks yet today.")),
+        _("Random spot checks"),
+        _("A spot check counts only with a photo. Unfinished checks become "
+          "Missed at the end of the day and appear in the Handover.")))
+
+
+def act_inspection_complete(req):
+    stored, ctype = req.save_upload("photo")
+    if not stored:
+        raise ValueError(_("A photo is required."))
+    services.complete_spot_check(req.conn, req.account, req.f("id"), stored,
+                                 ctype)
+    raise Redirect("/room-inspections", ("ok", _("Spot check completed.")))
+
+
+def act_photo_upload(req):
+    stored, ctype = req.save_upload("photo")
+    if not stored:
+        raise ValueError(_("Choose a photo."))
+    services.add_clean_photo(req.conn, req.account, req.f("id"),
+                             req.f("phase") or "after", stored, ctype)
+    raise Redirect(req.h._back_target(req.path), ("ok", _("Photo saved.")))
+
+
+def page_photos(req):
+    acc, conn = req.account, req.conn
+    day = req.query.get("date") or req.today()
+    room = req.query.get("room", "")
+    rows = services.list_photos(conn, acc, day, room or None)
+    groups = {}
+    for p in rows:
+        groups.setdefault((p["date"], p["room_number"]), []).append(p)
+    out = []
+    for (d, number), group in groups.items():
+        imgs = "".join(
+            '<figure class="photo"><a href="/photos/file/%d"><img src="'
+            '/photos/file/%d" alt="%s" loading="lazy"></a><figcaption '
+            'class="sub">%s · %s</figcaption></figure>'
+            % (p["id"], p["id"], esc(p["phase"]), esc(_(p["phase"].title())),
+               esc(p["uploader_name"])) for p in group)
+        out.append(card('<div class="photo-grid grid grid-4">%s</div>' % imgs,
+                        "%s %s · %s" % (_("Room"), number, d)))
+    form = ('<form method="get" action="/photos" style="display:flex;gap:'
+            '10px;align-items:end;flex-wrap:wrap">%s%s<button class="btn '
+            'navy" type="submit">%s</button></form>'
+            % (field(_("Date"), '<input type="date" name="date" value="%s">'
+                     % esc(day)),
+               field(_("Room"), '<input name="room" value="%s" '
+                     'style="width:100px">' % esc(room)), esc(_("Show"))))
+    return req.page(_("Photos"), form + ("".join(out) or card(
+        '<div class="empty-note">%s</div>' % esc(_("No photos.")))))
+
+
+def photo_file(req):
+    photo = services.get_photo(req.conn, req.account,
+                               req.int_param("id"))
+    path = os.path.join(req.h.server.app.storage_dir,
+                        os.path.basename(photo["stored_name"]))
+    if not os.path.isfile(path):
+        raise LookupError("missing")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return Response(data, 200, photo["content_type"],
+                    {"Content-Disposition": "inline"})
+
+
+# ---------------------------------------------------------------- reports
+
+def page_reports(req):
+    acc, conn = req.account, req.conn
+    manage = roles_mod.has_cap(acc, "reports.manage_templates")
+    templates = reports.visible_templates(conn, acc)
+    today = req.today()
+    month_start = today[:8] + "01"
+    blocks = []
+    for t in templates:
+        layout_rows = json.loads(t["layout"])
+        gen = ('<form method="post" action="/reports/generate" style="display:'
+               'flex;gap:8px;align-items:end;flex-wrap:wrap">%s<input type='
+               '"hidden" name="id" value="%d">%s%s<button class="btn gold" '
+               'type="submit">%s</button></form>'
+               % (csrf_field(acc), t["id"],
+                  field(_("From"), '<input type="date" name="from" value="%s">'
+                        % esc(month_start)),
+                  field(_("To"), '<input type="date" name="to" value="%s">'
+                        % esc(today)), esc(_("Generate"))))
+        extra = ""
+        if manage:
+            assigned = reports.template_roles(conn, t["id"])
+            enabled = [r for r in services.hotel_enabled_roles(
+                conn, acc["hotel_id"]) if r not in roles_mod.NO_WEB_LOGIN
+                and r != "GM"]
+            role_btns = " ".join(
+                post_button(acc, "/reports/assign", {
+                    "id": t["id"], "role": r,
+                    "on": "0" if r in assigned else "1"},
+                    ("✓ " if r in assigned else "+ ") + roles_mod.title(r),
+                    "btn small navy" if r in assigned else "btn small")
+                for r in enabled)
+            mapping = table([_("Row"), _("Filled with")], [
+                [esc(row["label"]), (
+                    '<form method="post" action="/reports/map" class="inline">'
+                    '%s<input type="hidden" name="id" value="%d"><input '
+                    'type="hidden" name="row" value="%d"><select name="metric">'
+                    '%s</select> <button class="btn small" type="submit">%s'
+                    '</button></form>' % (csrf_field(acc), t["id"], i, options(
+                        sorted((k, _(v)) for k, v in
+                               stats.METRIC_LABELS.items()),
+                        row.get("metric"), _("Heading / no data")),
+                        esc(_("Save"))))]
+                for i, row in enumerate(layout_rows)])
+            extra = ('<div class="mt"><div class="sub">%s</div>%s</div>'
+                     '<details class="mt"><summary>%s</summary>%s</details>'
+                     % (esc(_("Who can generate it")), role_btns,
+                        esc(_("What fills each row")), mapping))
+        blocks.append(card(gen + extra, t["name"], _("%d rows · from %s")
+                           % (len(layout_rows), t["source_name"] or "—")))
+    upload = ""
+    if manage:
+        upload = card(
+            '<form method="post" action="/reports/upload" enctype="multipart/'
+            'form-data">%s%s%s<button class="btn navy" type="submit">%s'
+            '</button></form>' % (csrf_field(acc), field(
+                _("Template name"), '<input name="name" required>'), field(
+                _("Sample of a finished report (.xlsx, .csv or text)"),
+                '<input type="file" name="sample" accept=".xlsx,.csv,.txt,'
+                '.md" required>', _("The system learns the rows and matches "
+                                    "each to the hotel's data. Rows it "
+                                    "cannot fill say \"no data\".")),
+                esc(_("Upload template"))), _("New template"))
+    runs = reports.runs_for(conn, acc)
+    run_rows = []
+    for r in runs:
+        acts = '<a class="btn small" href="/reports/file/%d">%s</a>' % (
+            r["id"], esc(_("Download")))
+        if r["generated_by"] == acc["id"] and reports.recipients(conn, acc):
+            acts += post_button(acc, "/reports/send", {"id": r["id"]},
+                                _("Send to %s") % ", ".join(
+                                    roles_mod.title(x) for x in
+                                    reports.recipients(conn, acc)))
+        run_rows.append([esc(r["template_name"]),
+                         "%s — %s" % (esc(r["period_from"]),
+                                      esc(r["period_to"])),
+                         "%s (%s)" % (esc(r["author"]),
+                                      esc(roles_mod.title(r["author_role"]))),
+                         esc(r["created_at"][:16].replace("T", " ")), acts])
+    inbox = reports.inbox_count(conn, acc)
+    body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
+        _("No report templates are assigned to your role.")))
+    return req.page(_("Reports"), upload + body + card(
+        table([_("Report"), _("Period"), _("Author"), _("Created"), ""],
+              run_rows), _("Generated reports"),
+        _("%d new for you") % inbox if inbox else ""))
+
+
+def act_report_upload(req):
+    if "sample" not in req.files:
+        raise ValueError(_("Choose a file."))
+    filename, data = req.files["sample"]
+    reports.create_template(req.conn, req.account, req.f("name"), filename,
+                            data)
+    raise Redirect("/reports", ("ok", _("Template learned. Check the rows "
+                                        "and assign it to roles.")))
+
+
+def act_report_assign(req):
+    reports.assign_template(req.conn, req.account, req.f("id"),
+                            req.f("role"), req.f("on") == "1")
+    raise Redirect("/reports")
+
+
+def act_report_map(req):
+    reports.set_row_metric(req.conn, req.account, req.f("id"), req.f("row"),
+                           req.f("metric"))
+    raise Redirect("/reports")
+
+
+def act_report_generate(req):
+    reports.generate(req.conn, req.account, req.f("id"), req.f("from"),
+                     req.f("to"), req.h.server.app.storage_dir)
+    raise Redirect("/reports", ("ok", _("Report generated.")))
+
+
+def act_report_send(req):
+    targets = reports.send(req.conn, req.account, req.f("id"))
+    raise Redirect("/reports", ("ok", _("Sent to %s.") % ", ".join(
+        roles_mod.title(t) for t in targets)))
+
+
+def report_file(req):
+    run = reports.get_run_for_download(req.conn, req.account,
+                                       req.int_param("id"))
+    path = os.path.join(req.h.server.app.storage_dir,
+                        os.path.basename(run["stored_name"]))
+    with open(path, "rb") as fh:
+        data = fh.read()
+    name = "report-%s-%s.xlsx" % (run["period_from"], run["period_to"])
+    return Response(data, 200, "application/vnd.openxmlformats-"
+                    "officedocument.spreadsheetml.sheet",
+                    {"Content-Disposition": 'attachment; filename="%s"'
+                     % name})
+
+
+# ------------------------------------------------------------ statistics
+
+def _period(req):
+    today = req.today()
+    default_from = (date_cls.fromisoformat(today) - timedelta(days=29)) \
+        .isoformat()
+    d_from = services._date(req.query.get("from") or default_from)
+    d_to = services._date(req.query.get("to") or today)
+    if d_from > d_to:
+        raise ValueError(_("The start date is after the end date."))
+    return d_from, d_to
+
+
+def _period_form(action, d_from, d_to):
+    return ('<form method="get" action="%s" style="display:flex;gap:10px;'
+            'align-items:end;flex-wrap:wrap">%s%s<button class="btn navy" '
+            'type="submit">%s</button></form>'
+            % (action, field(_("From"), '<input type="date" name="from" '
+                             'value="%s">' % esc(d_from)),
+               field(_("To"), '<input type="date" name="to" value="%s">'
+                     % esc(d_to)), esc(_("Show"))))
+
+
+def page_stats(req):
+    acc, conn = req.account, req.conn
+    d_from, d_to = _period(req)
+    v = stats.metric_values(conn, acc["hotel_id"], d_from, d_to)
+    people = stats.per_person(conn, acc["hotel_id"], d_from, d_to)
+    team = stats.team_productivity(conn, acc["hotel_id"], d_from, d_to)
+    kpis = [
+        (_("Rooms cleaned"), v["cleans_total"], _("in the period")),
+        (_("Average clean"), "%s min" % v["avg_clean_minutes"],
+         _("per cleaning session")),
+        (_("Within standard"), "%s%%" % v["within_standard_pct"],
+         _("over standard: %s") % v["over_standard"]),
+        (_("Repair tickets"), v["tickets_closed"],
+         _("closed · %s opened") % v["tickets_opened"]),
+        (_("Laundry"), "%s h" % round(v["laundry_minutes"] / 60.0, 1),
+         _("%s loads") % v["laundry_loads"]),
+        (_("Public areas"), "%s h" % round(v["public_area_minutes"] / 60.0,
+                                           1), _("cleaning time")),
+        (_("Spot checks"), v["spot_checks_done"],
+         _("missed: %s") % v["spot_checks_missed"]),
+        (_("Returned rooms"), v["rooms_returned"], _("failed inspections")),
+    ]
+    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
+                       '<div class="k-value">%s</div><div class="k-note">%s'
+                       '</div></div>' % (esc(a), esc(b), esc(c))
+                       for a, b, c in kpis)
+    person_link = roles_mod.has_cap(acc, "stats.person")
+    rows = []
+    for p in people:
+        name = esc(p["name"])
+        if person_link:
+            name = '<a href="/stats/person/%d?from=%s&to=%s">%s</a>' % (
+                p["id"], esc(d_from), esc(d_to), name)
+        rows.append(['<span class="pill" style="background:%s;color:#fff">'
+                     '&nbsp;</span> %s' % (esc(p["color"]), name),
+                     esc(p["cleans"]), esc(p["hours"]), esc(p["avg"]),
+                     "%s%%" % esc(p["within_pct"]), esc(p["helping"]),
+                     esc(p["laundry_minutes"]), esc(p["area_minutes"])])
+    body = (_period_form("/stats", d_from, d_to) +
+            '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+            '<div class="grid grid-2">%s%s</div>' % (
+                card('<div class="chart-wrap">%s</div>' % line_chart(
+                    [(d["date"][5:], d["rooms_per_hour"]) for d in team],
+                    _("Rooms per hour")), _("Team productivity"),
+                    _("rooms per cleaning hour, by day")),
+                card(donut([
+                    (_("Check-out"), v["cleans_checkout"], "#d97316"),
+                    (_("Stayover"), v["cleans_stayover"], "#64449b"),
+                    (_("Arrival"), v["cleans_arrival"], "#2f5aa8")]),
+                    _("Cleans by type"))) +
+            card(bar_chart([(p["name"], p["cleans"], p["color"])
+                            for p in people], _("rooms")),
+                 _("Rooms cleaned per employee")) +
+            card(table([_("Employee"), _("Cleans"), _("Hours"),
+                        _("Avg, min"), _("Within standard"), _("Helping"),
+                        _("Laundry, min"), _("Areas, min")], rows),
+                 _("By employee")))
+    return req.page(_("Statistics"), body,
+                    subtitle="%s — %s" % (d_from, d_to))
+
+
+def page_stats_person(req):
+    acc, conn = req.account, req.conn
+    person = services._row(conn, "accounts", req.int_param("id"),
+                           acc["hotel_id"])
+    d_from, d_to = _period(req)
+    days = stats.person_days(conn, acc["hotel_id"], person["id"], d_from,
+                             d_to)
+    rows = [[esc(d["date"]), esc(d["cleans"]), esc(d["avg"]),
+             esc(d["within"])] for d in days]
+    return req.page("%s" % person["full_name"], _period_form(
+        "/stats/person/%d" % person["id"], d_from, d_to) + card(
+        line_chart([(d["date"][5:], d["avg"]) for d in days],
+                   _("Average clean, minutes")), _("Average clean by day"))
+        + card(table([_("Date"), _("Cleans"), _("Avg, min"),
+                      _("Within standard")], rows), _("Days")),
+        active="/stats", subtitle=roles_mod.title(person["role"]))
+
+
+def page_history(req):
+    acc, conn = req.account, req.conn
+    d_from, d_to = _period(req)
+    rows = services.history_cleans(conn, acc, d_from, d_to)
+    return req.page(_("History"), _period_form("/history", d_from, d_to) +
+                    card(table([_("Date"), _("Room"), _("Type"),
+                                _("Cleaned by"), _("Checked by"),
+                                _("Returned")], [
+                        [esc(r["date"]), esc(r["room_number"]),
+                         esc(_(services.KIND_LABEL.get(r["kind"],
+                                                       r["kind"]))),
+                         esc(r["cleaner_name"] or "—"),
+                         esc(r["checker_name"] or "—"),
+                         esc(r["returned_count"])] for r in rows])))
+
+
+def page_alerts(req):
+    day = req.today()
+    items = services.day_alerts(req.conn, req.account, day)
+    lines = "".join('<div class="log-line"><span class="lt mono">%s</span>'
+                    '<span>%s</span></div>' % (esc(i["time"]), esc(i["text"]))
+                    for i in items)
+    return req.page(_("Alerts"), card(lines or '<div class="empty-note">%s'
+                                      '</div>' % esc(_("Nothing yet today."))),
+                    subtitle=day)
+
+
+# -------------------------------------------------------- misc hotel pages
+
+def page_announcements(req):
+    acc, conn = req.account, req.conn
+    rows = services.list_announcements(conn, acc)
+    out = []
+    for a in rows:
+        ack = ""
+        if not a["mine"] and a["author_id"] != acc["id"]:
+            ack = post_button(acc, "/announcements/ack", {"id": a["id"]},
+                              _("Confirm"))
+        out.append('<div class="q-row"><div class="q-main"><h4>%s</h4><p>%s'
+                   ' · %s · %s</p></div><div class="q-actions">%s %s</div>'
+                   '</div>' % (esc(a["text"]), esc(a["author_name"]),
+                               esc(a["created_at"][:10]),
+                               esc(_("for everyone") if a["audience"] == "all"
+                                   else roles_mod.title(a["audience"])),
+                               pill(_("%d confirmed") % a["acks"], "green"),
+                               ack))
+    form = ""
+    if roles_mod.has_cap(acc, "announcements.create"):
+        roles = [r for r in services.hotel_enabled_roles(conn,
+                                                          acc["hotel_id"])]
+        form = card('<form method="post" action="/announcements/create">%s%s'
+                    '%s<button class="btn gold" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), field(
+                        _("Text"), '<textarea name="text" rows="3" required '
+                        'maxlength="2000"></textarea>'), field(
+                        _("For"), '<select name="audience">%s</select>'
+                        % options([("all", _("Everyone"))] + [
+                            (r, roles_mod.title(r)) for r in roles])),
+                        esc(_("Publish"))), _("New announcement"))
+    return req.page(_("Announcements"), form + card("".join(out) or
+                    '<div class="empty-note">%s</div>' % esc(
+                        _("No announcements."))))
+
+
+def act_ann_create(req):
+    services.add_announcement(req.conn, req.account, req.f("text"),
+                              req.f("audience") or "all")
+    raise Redirect("/announcements", ("ok", _("Published.")))
+
+
+def act_ann_ack(req):
+    services.ack_announcement(req.conn, req.account, req.f("id"))
+    raise Redirect("/announcements")
+
+
+def page_lost_found(req):
+    acc, conn = req.account, req.conn
+    q = req.query.get("q", "")[:60]
+    rows = services.list_lost_found(conn, acc, q)
+    can = roles_mod.has_cap(acc, "lostfound.manage")
+    out = []
+    for r in rows:
+        act = ""
+        if can:
+            act = ('<form method="post" action="/lost-found/status" '
+                   'class="inline">%s<input type="hidden" name="id" value="%d">'
+                   '<select name="status">%s</select> <input name="note" '
+                   'placeholder="%s" value="%s" style="width:140px"> <button '
+                   'class="btn small" type="submit">%s</button></form>'
+                   % (csrf_field(acc), r["id"], options(
+                       [("stored", _("Stored")), ("returned", _("Returned")),
+                        ("disposed", _("Disposed"))], r["status"]),
+                      esc(_("note")), esc(r["note"]), esc(_("Save"))))
+        out.append([esc(r["created_at"][:10]), esc(r["room_number"] or "—"),
+                    esc(r["description"]), pill(_(r["status"].title()), {
+                        "stored": "amber", "returned": "green",
+                        "disposed": "gray"}[r["status"]]), act])
+    form = ""
+    if can:
+        rooms = services.list_rooms(conn, acc)
+        form = card('<form method="post" action="/lost-found/create">%s%s%s'
+                    '<button class="btn gold" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), field(
+                        _("What was found"), '<input name="description" '
+                        'required maxlength="500">'), field(
+                        _("Room"), '<select name="room">%s</select>'
+                        % options([(r["id"], r["number"]) for r in rooms],
+                                  blank="—")), esc(_("Add"))), _("New item"))
+    search = ('<form method="get" action="/lost-found" style="display:flex;'
+              'gap:8px;align-items:end">%s<button class="btn navy" '
+              'type="submit">%s</button></form>' % (field(
+                  _("Search"), '<input name="q" value="%s">' % esc(q)),
+                  esc(_("Search"))))
+    return req.page(_("Lost & found"), search + form + card(table(
+        [_("Date"), _("Room"), _("Item"), _("Status"), ""], out)))
+
+
+def act_lf_create(req):
+    services.add_lost_found(req.conn, req.account, req.f("description"),
+                            req.f("room") or None)
+    raise Redirect("/lost-found", ("ok", _("Item added.")))
+
+
+def act_lf_status(req):
+    services.set_lost_found_status(req.conn, req.account, req.f("id"),
+                                   req.f("status"), req.f("note"))
+    raise Redirect("/lost-found")
+
+
+# --------------------------------------------------------------- modules
+
+def page_pm(req):
+    acc, conn = req.account, req.conn
+    schedules = modules.list_schedules(conn, acc)
+    can = roles_mod.has_cap(acc, "pm.manage")
+    today = req.today()
+    rows = []
+    for s in schedules:
+        overdue = s["active"] and s["next_due"] < today
+        state = pill(_("overdue"), "red") if overdue else (
+            pill(_("ticket open"), "blue") if s["open_ticket_id"] else "")
+        act = ""
+        if can:
+            act = post_button(acc, "/maintenance-plan/toggle", {
+                "id": s["id"], "active": "0" if s["active"] else "1"},
+                _("Pause") if s["active"] else _("Resume"))
+        rows.append([esc(s["asset_name"]), esc(s["location"] or
+                                               s["room_number"] or "—"),
+                     esc(s["task"]), _("every %d days") % s["interval_days"],
+                     esc(s["next_due"]), esc(s["last_done"] or "—"), state,
+                     act])
+    forms = ""
+    if can:
+        assets = modules.list_assets(conn, acc)
+        rooms = services.list_rooms(conn, acc)
+        forms = '<div class="grid grid-2">%s%s</div>' % (
+            card('<form method="post" action="/maintenance-plan/asset">%s%s%s'
+                 '%s<button class="btn navy" type="submit">%s</button></form>'
+                 % (csrf_field(acc), field(_("Equipment"), '<input name="name"'
+                                           ' required placeholder="Boiler 1">'),
+                    field(_("Location"), '<input name="location">'),
+                    field(_("Room"), '<select name="room">%s</select>'
+                          % options([(r["id"], r["number"]) for r in rooms],
+                                    blank="—")), esc(_("Add equipment"))),
+                 _("Equipment")),
+            card('<form method="post" action="/maintenance-plan/schedule">%s'
+                 '%s%s%s%s<button class="btn gold" type="submit">%s</button>'
+                 '</form>' % (csrf_field(acc), field(
+                     _("Equipment"), '<select name="asset" required>%s'
+                     '</select>' % options([(a["id"], a["name"])
+                                            for a in assets])),
+                     field(_("Task"), '<input name="task" required '
+                           'placeholder="Replace filters">'),
+                     field(_("Every (days)"), '<input type="number" '
+                           'name="interval" value="90" min="1" max="3650">'),
+                     field(_("First due"), '<input type="date" name="due" '
+                           'value="%s">' % esc(today)),
+                     esc(_("Add schedule"))), _("Schedule")))
+    return req.page(_("Planned maintenance"), card(table(
+        [_("Equipment"), _("Where"), _("Task"), _("Interval"), _("Next due"),
+         _("Last done"), "", ""], rows), _("Schedules"), _(
+        "A ticket is created automatically when a task falls due; closing "
+        "the ticket moves the next date.")) + forms)
+
+
+def act_pm_asset(req):
+    modules.add_asset(req.conn, req.account, req.f("name"),
+                      req.f("location"), req.f("room") or None)
+    raise Redirect("/maintenance-plan", ("ok", _("Saved.")))
+
+
+def act_pm_schedule(req):
+    modules.add_schedule(req.conn, req.account, req.f("asset"),
+                         req.f("task"), req.f("interval"), req.f("due"))
+    modules.generate_due_tickets(req.conn, req.account["hotel_id"])
+    raise Redirect("/maintenance-plan", ("ok", _("Saved.")))
+
+
+def act_pm_toggle(req):
+    modules.set_schedule_active(req.conn, req.account, req.f("id"),
+                                req.f("active") == "1")
+    raise Redirect("/maintenance-plan")
+
+
+def page_incidents(req):
+    acc, conn = req.account, req.conn
+    rows = modules.list_incidents(conn, acc)
+    can = roles_mod.has_cap(acc, "incidents.manage")
+    out = []
+    for i in rows:
+        act = ""
+        if can and i["status"] == "open":
+            act = ('<form method="post" action="/incidents/resolve" '
+                   'class="inline">%s<input type="hidden" name="id" value="%d">'
+                   '<input name="action" placeholder="%s" style="width:160px">'
+                   ' <button class="btn small navy" type="submit">%s</button>'
+                   '</form>' % (csrf_field(acc), i["id"],
+                                esc(_("action taken")), esc(_("Resolve"))))
+        out.append([esc(clock.to_local(conn, acc["hotel_id"],
+                                       i["occurred_at"]).strftime(
+                                           "%Y-%m-%d %H:%M")),
+                    pill(_(i["severity"].title()), {
+                        "low": "gray", "medium": "amber",
+                        "high": "red"}[i["severity"]]),
+                    esc(_(i["category"].title())),
+                    esc(i["room_number"] or i["location"] or "—"),
+                    esc(i["description"]), esc(i["action_taken"]),
+                    esc(i["reporter"]), pill(_(i["status"].title()),
+                                             "green" if i["status"] ==
+                                             "resolved" else "amber"), act])
+    form = ""
+    if can:
+        rooms = services.list_rooms(conn, acc)
+        form = card('<form method="post" action="/incidents/create">%s%s%s%s'
+                    '%s%s<button class="btn gold" type="submit">%s</button>'
+                    '</form>' % (
+                        csrf_field(acc),
+                        field(_("What happened"), '<textarea name="description"'
+                              ' rows="3" required maxlength="2000"></textarea>'),
+                        field(_("Category"), '<select name="category">%s'
+                              '</select>' % options(
+                                  [(c, _(c.title())) for c in
+                                   modules.INCIDENT_CATEGORIES])),
+                        field(_("Severity"), '<select name="severity">%s'
+                              '</select>' % options(
+                                  [("low", _("Low")), ("medium", _("Medium")),
+                                   ("high", _("High"))])),
+                        field(_("Room"), '<select name="room">%s</select>'
+                              % options([(r["id"], r["number"])
+                                         for r in rooms], blank="—")),
+                        field(_("Location"), '<input name="location">'),
+                        esc(_("Record incident"))), _("New incident"))
+    return req.page(_("Incidents"), form + card(table(
+        [_("When"), _("Severity"), _("Category"), _("Where"), _("What"),
+         _("Action"), _("Reported by"), _("Status"), ""], out)))
+
+
+def act_inc_create(req):
+    modules.add_incident(req.conn, req.account, req.f("description"),
+                         req.f("category"), req.f("severity"),
+                         req.f("room") or None, req.f("location"))
+    raise Redirect("/incidents", ("ok", _("Incident recorded.")))
+
+
+def act_inc_resolve(req):
+    modules.resolve_incident(req.conn, req.account, req.f("id"),
+                             req.f("action"))
+    raise Redirect("/incidents")
+
+
+def page_rounds(req):
+    acc, conn = req.account, req.conn
+    routes = modules.list_routes(conn, acc)
+    blocks = []
+    if roles_mod.has_cap(acc, "rounds.perform"):
+        for r in routes:
+            points = json.loads(r["checkpoints"])
+            inputs = "".join(
+                '<div class="q-row"><div class="q-main"><h4>%s</h4></div>'
+                '<label><input type="radio" name="cp_%d" value="ok" required>'
+                ' %s</label> <label><input type="radio" name="cp_%d" '
+                'value="issue"> %s</label></div>'
+                % (esc(p), i, esc(_("OK")), i, esc(_("Issue")))
+                for i, p in enumerate(points))
+            blocks.append(card(
+                '<form method="post" action="/rounds/record">%s<input '
+                'type="hidden" name="id" value="%d">%s%s<button class="btn '
+                'gold" type="submit">%s</button></form>'
+                % (csrf_field(acc), r["id"], inputs, field(
+                    _("Note"), '<input name="note" maxlength="1000">'),
+                   esc(_("Record round"))), r["name"]))
+    runs = modules.list_round_runs(conn, acc)
+    run_rows = []
+    for run in runs:
+        res = json.loads(run["results"])
+        issues = [k for k, v in res.items() if v == "issue"]
+        run_rows.append([esc(clock.to_local(conn, acc["hotel_id"],
+                                            run["performed_at"]).strftime(
+                                                "%Y-%m-%d %H:%M")),
+                         esc(run["route_name"]), esc(run["performer"]),
+                         pill(_("%d issues") % len(issues), "red") if issues
+                         else pill(_("all OK"), "green"),
+                         esc(", ".join(issues)), esc(run["note"])])
+    form = ""
+    if roles_mod.has_cap(acc, "rounds.manage"):
+        form = card('<form method="post" action="/rounds/route">%s%s%s'
+                    '<button class="btn navy" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), field(
+                        _("Route name"), '<input name="name" required>'),
+                        field(_("Checkpoints, one per line"),
+                              '<textarea name="points" rows="5" required>'
+                              '</textarea>'), esc(_("Add route"))),
+                    _("New route"))
+    return req.page(_("Rounds"), "".join(blocks) + card(table(
+        [_("When"), _("Route"), _("By"), _("Result"), _("Issues"),
+         _("Note")], run_rows), _("Completed rounds")) + form)
+
+
+def act_round_route(req):
+    modules.save_route(req.conn, req.account, req.f("name"), req.f("points"))
+    raise Redirect("/rounds", ("ok", _("Saved.")))
+
+
+def act_round_record(req):
+    route = services._row(req.conn, "round_routes", req.f("id"),
+                          req.account["hotel_id"])
+    points = json.loads(route["checkpoints"])
+    results = {p: req.f("cp_%d" % i) for i, p in enumerate(points)}
+    modules.record_round(req.conn, req.account, route["id"], results,
+                         req.f("note"))
+    raise Redirect("/rounds", ("ok", _("Round recorded.")))
+
+
+def page_minibar(req):
+    acc, conn = req.account, req.conn
+    day = _day(req)
+    items = modules.list_minibar_items(conn, acc, active_only=False)
+    records = modules.minibar_day(conn, acc, day)
+    can_manage = roles_mod.has_cap(acc, "minibar.manage")
+    can_record = can_manage or roles_mod.has_cap(acc, "inspections.perform")
+    total = sum(r["quantity"] * r["price"] for r in records)
+    body = _date_form("/minibar", day)
+    if can_record:
+        rooms = services.list_rooms(conn, acc)
+        body += card('<form method="post" action="/minibar/record" style="'
+                     'display:flex;gap:10px;align-items:end;flex-wrap:wrap">%s'
+                     '<input type="hidden" name="date" value="%s">%s%s%s'
+                     '<button class="btn gold" type="submit">%s</button>'
+                     '</form>' % (csrf_field(acc), esc(day), field(
+                         _("Room"), '<select name="room" required>%s</select>'
+                         % options([(r["id"], r["number"]) for r in rooms])),
+                         field(_("Item"), '<select name="item" required>%s'
+                               '</select>' % options(
+                                   [(i["id"], "%s · %.2f" % (i["name"],
+                                                             i["price"]))
+                                    for i in items if i["active"]])),
+                         field(_("Quantity"), '<input type="number" name="qty"'
+                               ' value="1" min="1" max="50">'),
+                         esc(_("Record"))), _("Consumption"))
+    body += card(table([_("Room"), _("Item"), _("Qty"), _("Amount"),
+                        _("Recorded by")], [
+        [esc(r["room_number"]), esc(r["item_name"]), esc(r["quantity"]),
+         "%.2f" % (r["quantity"] * r["price"]), esc(r["recorder"])]
+        for r in records]), _("Day %s") % day, _("Total: %.2f") % total)
+    if can_manage:
+        body += card(table([_("Item"), _("Price"), ""], [
+            [esc(i["name"]), "%.2f" % i["price"], post_button(
+                acc, "/minibar/item-toggle", {
+                    "id": i["id"], "active": "0" if i["active"] else "1"},
+                _("Deactivate") if i["active"] else _("Activate"))]
+            for i in items]) + '<form method="post" action="/minibar/item" '
+            'class="mt" style="display:flex;gap:10px;align-items:end">%s%s%s'
+            '<button class="btn navy" type="submit">%s</button></form>'
+            % (csrf_field(acc), field(_("Item"), '<input name="name" '
+                                      'required>'),
+               field(_("Price"), '<input name="price" type="number" '
+                     'step="0.01" min="0" required>'), esc(_("Add"))),
+            _("Minibar items"))
+    return req.page(_("Minibar"), body)
+
+
+def act_mb_item(req):
+    modules.add_minibar_item(req.conn, req.account, req.f("name"),
+                             req.f("price") or 0)
+    raise Redirect("/minibar")
+
+
+def act_mb_item_toggle(req):
+    modules.set_minibar_item_active(req.conn, req.account, req.f("id"),
+                                    req.f("active") == "1")
+    raise Redirect("/minibar")
+
+
+def act_mb_record(req):
+    modules.record_minibar(req.conn, req.account, req.f("room"),
+                           req.f("item"), req.f("qty") or 1, req.f("date"))
+    raise Redirect("/minibar?date=" + req.f("date"), ("ok", _("Saved.")))
+
+
+# -------------------------------------------------------------- payroll
+
+def page_payroll(req):
+    acc, conn = req.account, req.conn
+    d_from, d_to = _period(req)
+    lines, people = payroll.timesheet(conn, acc, d_from, d_to)
+    staff = services.hotel_staff(conn, acc, include_inactive=False)
+    summary = table([_("Employee"), _("Role"), _("Shifts"), _("Hours"),
+                     _("Rate"), _("Pay")], [
+        [esc(p["name"]), esc(roles_mod.title(p["role"])), esc(p["shifts"]),
+         esc(p["hours"]), "%.2f" % (p["rate"] or 0), "%.2f" % p["pay"]]
+        for p in people])
+    detail = table([_("Date"), _("Employee"), _("Start"), _("End"),
+                    _("Break"), _("Hours"), ""], [
+        [esc(l["date"]), esc(l["name"]), esc(l["start"]),
+         esc(l["end"] or _("open")), esc(l["break"]), esc(l["hours"]),
+         post_button(acc, "/payroll/delete", {"id": l["id"]}, _("Delete"),
+                     "btn small danger")] for l in lines])
+    form = card('<form method="post" action="/payroll/shift" style="display:'
+                'flex;gap:10px;align-items:end;flex-wrap:wrap">%s%s%s%s%s%s'
+                '<button class="btn gold" type="submit">%s</button></form>'
+                % (csrf_field(acc), field(_("Employee"), '<select '
+                                          'name="person">%s</select>'
+                                          % options([(s["id"], s["full_name"])
+                                                     for s in staff])),
+                   field(_("Date"), '<input type="date" name="date" value='
+                         '"%s">' % esc(req.today())),
+                   field(_("Start"), '<input type="time" name="start" '
+                         'required value="07:00">'),
+                   field(_("End"), '<input type="time" name="end" '
+                         'value="15:00">'),
+                   field(_("Break, min"), '<input type="number" '
+                         'name="break" value="30" min="0" max="240">'),
+                   esc(_("Add shift"))), _("Record a shift"))
+    return req.page(_("Timesheet & payroll"), _period_form(
+        "/payroll", d_from, d_to) + card(summary, _("Pay for the period"),
+                                         _("hours × hourly rate (set in Staff)"))
+        + form + card(detail, _("Shifts")))
+
+
+def act_payroll_shift(req):
+    payroll.add_shift(req.conn, req.account, req.f("person"), req.f("date"),
+                      req.f("start"), req.f("end"), req.f("break") or 0)
+    raise Redirect("/payroll", ("ok", _("Shift recorded.")))
+
+
+def act_payroll_delete(req):
+    payroll.delete_shift(req.conn, req.account, req.f("id"))
+    req.audit("shift_deleted", target=req.f("id"))
+    raise Redirect("/payroll")
+
+
+# ------------------------------------------------------------- register
+
+def register(app):
+    G, P = "GET", "POST"
+    hp = "HOTEL:"
+    app.add(G, "/rooms", hp + "rooms.view", page_rooms)
+    app.add(G, "/rooms/tv", hp + "tv.view", page_tv)
+    app.add(P, "/rooms/start", hp + "rooms.clean", act_room_start)
+    app.add(P, "/rooms/finish", hp + "rooms.clean", act_room_finish)
+    app.add(P, "/rooms/check", hp + "inspections.perform", act_room_check)
+    app.add(P, "/rooms/assign", hp + "rooms.assign", act_room_assign)
+    app.add(P, "/rooms/flag", ("dnd.manage", "rooms.status"), act_room_flag)
+    app.add(G, "/floorplan", hp + "floorplan.view", page_floorplan)
+    app.add(G, "/day", hp + "day.manage", page_day)
+    app.add(P, "/day/manual", hp + "day.manage", act_day_manual)
+    app.add(P, "/day/all", hp + "day.manage", act_day_all)
+    app.add(P, "/day/upload", hp + "day.manage", act_day_upload)
+    app.add(P, "/day/kind", hp + "day.manage", act_day_kind)
+    app.add(P, "/day/laundry", hp + "laundry.manage", act_day_laundry)
+    app.add(P, "/day/area", hp + "laundry.manage", act_day_area)
+    app.add(G, "/tickets", hp + "tickets.view", page_tickets)
+    app.add(P, "/tickets/create", hp + "tickets.create", act_ticket_create)
+    app.add(P, "/tickets/assign", hp + "tickets.manage", act_ticket_assign)
+    app.add(P, "/tickets/triage", hp + "tickets.manage", act_ticket_triage)
+    app.add(P, "/tickets/start", ("tickets.manage", "tickets.work"),
+            act_ticket_start)
+    app.add(P, "/tickets/close", ("tickets.manage", "tickets.work"),
+            act_ticket_close)
+    app.add(P, "/tickets/delete", hp + "tickets.manage", act_ticket_delete)
+    app.add(G, "/guest-requests", hp + "guest_requests.view",
+            page_guest_requests)
+    app.add(P, "/guest-requests/create", hp + "guest_requests.create",
+            act_gr_create)
+    app.add(P, "/guest-requests/assign", hp + "guest_requests.manage",
+            act_gr_assign)
+    app.add(P, "/guest-requests/status", hp + "guest_requests.manage",
+            act_gr_status)
+    app.add(P, "/guest-requests/delete", hp + "guest_requests.manage",
+            act_gr_delete)
+    app.add(G, "/supplies", hp + "supplies.view", page_supplies)
+    app.add(P, "/supplies/category", hp + "supplies.manage",
+            act_sup_category)
+    app.add(P, "/supplies/subcategory", hp + "supplies.manage",
+            act_sup_subcategory)
+    app.add(P, "/supplies/item", hp + "supplies.manage", act_sup_item)
+    app.add(P, "/supplies/edit", hp + "supplies.manage", act_sup_edit)
+    app.add(P, "/supplies/toggle", hp + "supplies.manage", act_sup_toggle)
+    app.add(P, "/supplies/move", hp + "supplies.stock", act_sup_move)
+    app.add(G, "/day-log", hp + "daylog.view", page_day_log)
+    app.add(G, "/handover", hp + "handover.view", page_handover)
+    app.add(P, "/handover/comment", hp + "handover.comment",
+            act_handover_comment)
+    app.add(G, "/room-inspections", hp + "inspections.view",
+            page_inspections)
+    app.add(P, "/room-inspections/complete", hp + "inspections.perform",
+            act_inspection_complete)
+    app.add(G, "/photos", hp + "photos.view", page_photos)
+    app.add(G, r"/photos/file/(?P<id>\d+)", hp + "photos.view", photo_file)
+    app.add(P, "/photos/upload", hp + "photos.upload", act_photo_upload)
+    app.add(G, "/reports", hp + "reports.view", page_reports)
+    app.add(P, "/reports/upload", hp + "reports.manage_templates",
+            act_report_upload)
+    app.add(P, "/reports/assign", hp + "reports.manage_templates",
+            act_report_assign)
+    app.add(P, "/reports/map", hp + "reports.manage_templates",
+            act_report_map)
+    app.add(P, "/reports/generate", hp + "reports.view", act_report_generate)
+    app.add(P, "/reports/send", hp + "reports.view", act_report_send)
+    app.add(G, r"/reports/file/(?P<id>\d+)", hp + "reports.view",
+            report_file)
+    app.add(G, "/stats", hp + "stats.view", page_stats)
+    app.add(G, r"/stats/person/(?P<id>\d+)", hp + "stats.person",
+            page_stats_person)
+    app.add(G, "/history", hp + "history.view", page_history)
+    app.add(G, "/alerts", hp + "alerts.view", page_alerts)
+    app.add(G, "/announcements", hp + "announcements.view",
+            page_announcements)
+    app.add(P, "/announcements/create", hp + "announcements.create",
+            act_ann_create)
+    app.add(P, "/announcements/ack", hp + "announcements.view", act_ann_ack)
+    app.add(G, "/lost-found", hp + "lostfound.view", page_lost_found)
+    app.add(P, "/lost-found/create", hp + "lostfound.manage", act_lf_create)
+    app.add(P, "/lost-found/status", hp + "lostfound.manage", act_lf_status)
+    app.add(G, "/maintenance-plan", hp + "pm.view", page_pm)
+    app.add(P, "/maintenance-plan/asset", hp + "pm.manage", act_pm_asset)
+    app.add(P, "/maintenance-plan/schedule", hp + "pm.manage",
+            act_pm_schedule)
+    app.add(P, "/maintenance-plan/toggle", hp + "pm.manage", act_pm_toggle)
+    app.add(G, "/incidents", hp + "incidents.view", page_incidents)
+    app.add(P, "/incidents/create", hp + "incidents.manage", act_inc_create)
+    app.add(P, "/incidents/resolve", hp + "incidents.manage",
+            act_inc_resolve)
+    app.add(G, "/rounds", hp + "rounds.view", page_rounds)
+    app.add(P, "/rounds/route", hp + "rounds.manage", act_round_route)
+    app.add(P, "/rounds/record", hp + "rounds.perform", act_round_record)
+    app.add(G, "/minibar", hp + "minibar.view", page_minibar)
+    app.add(P, "/minibar/item", hp + "minibar.manage", act_mb_item)
+    app.add(P, "/minibar/item-toggle", hp + "minibar.manage",
+            act_mb_item_toggle)
+    app.add(P, "/minibar/record", ("minibar.manage", "inspections.perform"),
+            act_mb_record)
+    app.add(G, "/payroll", hp + "payroll.view", page_payroll)
+    app.add(P, "/payroll/shift", hp + "payroll.view", act_payroll_shift)
+    app.add(P, "/payroll/delete", hp + "payroll.view", act_payroll_delete)

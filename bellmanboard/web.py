@@ -1,0 +1,852 @@
+"""HTTP core: routing with a capability on EVERY route, sessions, CSRF,
+security headers, request limits, error handling, and the page frame in
+the approved desktop etalon's markup and stylesheet.
+
+Rules enforced here (the service layer re-checks everything again):
+- Every route declares the capability it needs.  A path that is not in
+  the table answers 404; a route a role does not hold answers 403.
+- Every POST carries the per-session CSRF token and, when the browser
+  sends Origin, the origin must be this site.
+- Responses carry CSP, X-Frame-Options DENY, nosniff, Referrer-Policy,
+  no-store caching, and HSTS when cookies are Secure.
+- Bodies are size-limited; unexpected errors give a neutral page with a
+  request ID and are recorded for the Operator (no secrets stored).
+"""
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import auth, clock, db, i18n, opsconsole, roles as roles_mod
+from . import services
+from .i18n import _
+
+ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")
+SESSION_COOKIE = "bb_session"
+CHALLENGE_COOKIE = "bb_challenge"
+MAX_FORM = 1024 * 1024
+MAX_UPLOAD = 25 * 1024 * 1024
+
+_CSS = None
+_ICONS = None
+_EXTRA_CSS = """
+/* Server-rendered additions: forms instead of JS buttons, same look. */
+form.inline{display:inline}
+.seg form{display:contents}
+a.nav-item{text-decoration:none}
+.room{font:inherit;color:inherit;text-align:center}
+.room .rt{font-size:11px;color:var(--muted);margin-top:2px}
+.room .rx{display:flex;gap:4px;justify-content:center;margin-top:4px;flex-wrap:wrap}
+.table-wrap{overflow-x:auto}
+.flash.err{background:var(--red-bg);color:var(--red);border:1px solid #e3c4c1}
+.flash.ok{background:var(--green-bg);color:var(--green);border:1px solid #bfdcc9}
+.flash{border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13.5px;font-weight:600}
+.help{color:var(--muted);font-size:12.5px;margin-top:4px}
+.stack > * + *{margin-top:10px}
+.lvl-ok{color:var(--green)}.lvl-warn{color:var(--amber)}.lvl-bad{color:var(--red)}
+pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px solid var(--line);border-radius:8px;padding:12px;max-height:420px;overflow:auto}
+.photo-grid img{width:100%;border-radius:8px;display:block}
+.bar-row{display:flex;align-items:center;gap:10px;margin:6px 0}
+.bar-row .nm{width:150px;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-row .tr{flex:1;background:var(--gray-bg);border-radius:6px;height:16px;overflow:hidden}
+.bar-row .fl{height:100%;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(0,0,0,.08)),var(--c,#2f5aa8)}
+.bar-row .vl{width:90px;text-align:right;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.fp-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(86px,1fr))}
+.tv-body{background:#0d2149;min-height:100vh;padding:24px;color:#fff}
+.tv-body .room{background:#fff}
+@media (max-width:860px){.sidebar{display:none}.shell{flex-direction:column}.main{padding:16px}
+.grid-4,.grid-3{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}
+.topbar .date-chip{display:none}.mobile-nav{display:flex!important}}
+.mobile-nav{display:none;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.mobile-nav a{white-space:nowrap;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;color:var(--navy);text-decoration:none}
+.mobile-nav a.active{background:var(--navy);color:#fff}
+"""
+
+
+def css():
+    global _CSS
+    if _CSS is None:
+        with open(os.path.join(ASSETS_DIR, "panel.css"),
+                  encoding="utf-8") as fh:
+            _CSS = fh.read() + _EXTRA_CSS
+    return _CSS
+
+
+def icon(key):
+    global _ICONS
+    if _ICONS is None:
+        with open(os.path.join(ASSETS_DIR, "icons.json"),
+                  encoding="utf-8") as fh:
+            _ICONS = json.load(fh)
+    return _ICONS.get(key, "")
+
+
+def esc(value):
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+# ------------------------------------------------------------- navigation
+
+# (path, label, capability, etalon icon key, section)
+NAV = [
+    ("/rooms", "Rooms", "rooms.view", "fom-rooms", "Operations"),
+    ("/day", "Day", "day.manage", "fom-today", "Operations"),
+    ("/floorplan", "Floor plan", "floorplan.view", "gm-overview",
+     "Operations"),
+    ("/tickets", "Repair tickets", "tickets.view", "fom-maintenance",
+     "Operations"),
+    ("/guest-requests", "Guest requests", "guest_requests.view",
+     "fom-today", "Operations"),
+    ("/room-inspections", "Room Inspections", "inspections.view",
+     "fom-evidence", "Operations"),
+    ("/photos", "Photos", "photos.view", "fom-evidence", "Operations"),
+    ("/handover", "Handover", "handover.view", "fom-handover",
+     "Operations"),
+    ("/day-log", "Day log", "daylog.view", "gm-reports", "Operations"),
+    ("/alerts", "Alerts", "alerts.view", "owner-system", "Operations"),
+    ("/supplies", "Supplies", "supplies.view", "owner-defs", "Operations"),
+    ("/maintenance-plan", "Planned maintenance", "pm.view",
+     "fom-maintenance", "Operations"),
+    ("/incidents", "Incidents", "incidents.view", "owner-system",
+     "Operations"),
+    ("/rounds", "Rounds", "rounds.view", "fom-today", "Operations"),
+    ("/minibar", "Minibar", "minibar.view", "owner-defs", "Operations"),
+    ("/lost-found", "Lost & found", "lostfound.view", "owner-defs",
+     "Operations"),
+    ("/announcements", "Announcements", "announcements.view",
+     "fom-handover", "Operations"),
+    ("/reports", "Reports", "reports.view", "gm-reports", "Management"),
+    ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
+    ("/history", "History", "history.view", "gm-reports", "Management"),
+    ("/staff", "Staff", "staff.view", "gm-people", "Management"),
+    ("/payroll", "Timesheet & payroll", "payroll.view", "gm-people",
+     "Management"),
+    ("/room-stock", "Room stock", "roomstock.manage", "fom-rooms",
+     "Management"),
+    ("/settings", "Settings", "settings.view", "gm-settings", "Management"),
+    ("/settings", "Settings", "standards.manage", "gm-settings",
+     "Management"),
+    ("/admin/hotels", "Our hotels", "hotels.manage", "owner-hotels",
+     "Platform"),
+    ("/admin/operators", "Operators", "hotels.manage", "gm-people",
+     "Platform"),
+    ("/operator", "System", "platform.tech", "owner-system", "Platform"),
+    ("/operator/errors", "Errors", "platform.tech", "owner-defs",
+     "Platform"),
+    ("/operator/hotels", "Hotels", "platform.view_hotels", "owner-hotels",
+     "Platform"),
+    ("/operator/audit", "Audit log", "platform.tech", "gm-reports",
+     "Platform"),
+    ("/profile", "Profile", "AUTH", "gm-settings", "Account"),
+]
+
+
+def nav_items(account):
+    seen, out = set(), []
+    for path, label, cap, ico, section in NAV:
+        if path in seen:
+            continue
+        if cap == "AUTH" or roles_mod.has_cap(account, cap):
+            seen.add(path)
+            out.append((path, label, ico, section))
+    return out
+
+
+def home_for(account):
+    if roles_mod.has_cap(account, "hotels.manage"):
+        return "/admin/hotels"
+    if roles_mod.has_cap(account, "platform.tech"):
+        return "/operator"
+    return "/rooms"
+
+
+# ------------------------------------------------------------------ frame
+
+def layout(account, title, body, active="", subtitle="", flash=None,
+           head_actions=""):
+    lang = i18n.get_lang()
+    links, mobile = [], []
+    current_section = None
+    for path, label, ico, section in nav_items(account) if account else []:
+        if section != current_section:
+            links.append('<div class="side-label%s">%s</div>' % (
+                " mt" if current_section else "", esc(_(section))))
+            current_section = section
+        cls = "nav-item active" if path == active else "nav-item"
+        links.append('<a class="%s" href="%s">%s<span>%s</span></a>'
+                     % (cls, path, icon(ico), esc(_(label))))
+        mobile.append('<a class="%s" href="%s">%s</a>' % (
+            "active" if path == active else "", path, esc(_(label))))
+    who = ""
+    if account is not None:
+        hotel = account.get("hotel_name") or ""
+        platform = not account["hotel_id"]
+        who = (
+            '%s<div class="date-chip">%s</div>'
+            '<div class="person"><span class="avatar">%s</span>'
+            '<span><span class="p-role">%s</span><br>%s</span></div>'
+            '<form method="post" action="/logout" class="inline">%s'
+            '<button class="btn small" type="submit">%s</button></form>'
+            % ('' if platform else
+               '<div class="hotel-chip"><span class="dot"></span>%s</div>'
+               % esc(hotel),
+               esc(account.get("_today_label", "")),
+               esc((account["full_name"] or "?")[:1]),
+               esc(roles_mod.title(account["role"])),
+               esc(account["full_name"]), csrf_field(account),
+               esc(_("Sign out"))))
+    flash_html = ""
+    if flash:
+        kind, text = flash
+        flash_html = '<div class="flash %s">%s</div>' % (
+            "err" if kind == "err" else "ok", esc(text))
+    sub = '<p>%s</p>' % esc(subtitle) if subtitle else ""
+    brand_sub = _("Platform administration") if account and \
+        not account["hotel_id"] else _("Hotel operations panel")
+    return (
+        '<!doctype html><html lang="%s"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, '
+        'initial-scale=1, viewport-fit=cover">'
+        '<title>%s · BellmanBoard</title><style>%s</style></head>'
+        '<body><div class="app">'
+        '<header class="topbar"><div class="brand">'
+        '<div class="monogram" aria-hidden="true">BB</div>'
+        '<div><div class="brand-name">BellmanBoard</div>'
+        '<div class="brand-sub">%s</div></div></div>'
+        '<div class="spacer"></div>%s</header>'
+        '<nav class="mobile-nav">%s</nav>'
+        '<div class="shell"><aside class="sidebar">%s</aside>'
+        '<main class="main"><section class="view active">'
+        '<div class="view-head"><div><h1>%s</h1>%s</div>'
+        '<div class="spacer"></div>%s</div>%s%s'
+        '</section></main></div></div></body></html>'
+        % (lang, esc(title), css(), esc(brand_sub), who, "".join(mobile),
+           "".join(links), esc(title), sub, head_actions, flash_html, body))
+
+
+def bare_page(title, body, refresh=None):
+    meta = '<meta http-equiv="refresh" content="%d">' % refresh \
+        if refresh else ""
+    return ('<!doctype html><html lang="%s"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, '
+            'initial-scale=1">%s<title>%s · BellmanBoard</title>'
+            '<style>%s</style></head><body>%s</body></html>'
+            % (i18n.get_lang(), meta, esc(title), css(), body))
+
+
+def auth_card(title, inner, error=None, note=None):
+    err = '<div class="flash err">%s</div>' % esc(error) if error else ""
+    ok = '<div class="flash ok">%s</div>' % esc(note) if note else ""
+    return bare_page(title, (
+        '<div class="card card-pad" style="max-width:400px;margin:8vh auto">'
+        '<div class="brand" style="margin-bottom:14px">'
+        '<div class="monogram">BB</div><div><div class="brand-name">'
+        'BellmanBoard</div><div class="brand-sub">%s</div></div></div>'
+        '<h3>%s</h3>%s%s%s</div>'
+        % (esc(_("Hotel operations panel")), esc(title), err, ok, inner)))
+
+
+# ------------------------------------------------------------- form bits
+
+def csrf_token(account):
+    return account.get("_csrf", "") if account else ""
+
+
+def csrf_field(account):
+    return '<input type="hidden" name="csrf" value="%s">' % esc(
+        csrf_token(account))
+
+
+def post_button(account, action, fields, label, cls="btn small",
+                confirm=False):
+    hidden = "".join('<input type="hidden" name="%s" value="%s">'
+                     % (esc(k), esc(v)) for k, v in fields.items())
+    return ('<form method="post" action="%s" class="inline">%s%s'
+            '<button class="%s" type="submit">%s</button></form>'
+            % (esc(action), csrf_field(account), hidden, cls, esc(label)))
+
+
+def options(items, selected=None, blank=None):
+    out = []
+    if blank is not None:
+        out.append('<option value="">%s</option>' % esc(blank))
+    for value, label in items:
+        sel = " selected" if str(value) == str(selected) else ""
+        out.append('<option value="%s"%s>%s</option>'
+                   % (esc(value), sel, esc(label)))
+    return "".join(out)
+
+
+def field(label, inner, help_text=""):
+    h = '<div class="help">%s</div>' % esc(help_text) if help_text else ""
+    return '<div class="field"><label>%s</label>%s%s</div>' % (
+        esc(label), inner, h)
+
+
+def card(inner, title="", sub="", extra_cls=""):
+    head = ""
+    if title:
+        head = '<h3>%s</h3>' % esc(title)
+        if sub:
+            head += '<div class="sub">%s</div>' % esc(sub)
+        head = '<div style="margin-bottom:10px">%s</div>' % head
+    return '<div class="card card-pad mt %s">%s%s</div>' % (
+        extra_cls, head, inner)
+
+
+def table(headers, rows, empty=None):
+    if not rows:
+        return '<div class="empty-note">%s</div>' % esc(
+            empty or _("Nothing here yet."))
+    head = "".join('<th>%s</th>' % esc(h) for h in headers)
+    body = "".join('<tr>%s</tr>' % "".join('<td>%s</td>' % c for c in r)
+                   for r in rows)
+    return ('<div class="table-wrap"><table><thead><tr>%s</tr></thead>'
+            '<tbody>%s</tbody></table></div>' % (head, body))
+
+
+def pill(text, colour="gray"):
+    return '<span class="pill %s"><span class="dot"></span>%s</span>' % (
+        colour, esc(text))
+
+
+def seg(action, name, choices, current, keep=None):
+    """Etalon segmented filter, rendered as a GET form of buttons."""
+    hidden = "".join('<input type="hidden" name="%s" value="%s">'
+                     % (esc(k), esc(v)) for k, v in (keep or {}).items()
+                     if v)
+    buttons = "".join(
+        '<button type="submit" name="%s" value="%s"%s>%s</button>'
+        % (esc(name), esc(value), ' class="active"'
+           if str(value) == str(current) else "", esc(label))
+        for value, label in choices)
+    return ('<form method="get" action="%s" class="seg">%s%s</form>'
+            % (esc(action), hidden, buttons))
+
+
+def bar_chart(rows, unit=""):
+    """Horizontal bars (one measure), each person in their own colour."""
+    if not rows:
+        return '<div class="empty-note">%s</div>' % esc(_("Nothing found."))
+    top = max(v for _n, v, _c in rows) or 1
+    return "".join(
+        '<div class="bar-row" title="%s: %s %s"><div class="nm">%s</div>'
+        '<div class="tr"><div class="fl" style="width:%.1f%%;--c:%s"></div>'
+        '</div><div class="vl">%s %s</div></div>'
+        % (esc(name), esc(value), esc(unit), esc(name),
+           100.0 * value / top, esc(colour or "#2f5aa8"), esc(value),
+           esc(unit)) for name, value, colour in rows)
+
+
+def line_chart(points, label):
+    """Small SVG line of one measure over dates."""
+    if len(points) < 2:
+        return '<div class="empty-note">%s</div>' % esc(
+            _("Not enough days for a trend yet.") if points else
+            _("Nothing found."))
+    w, h, pad = 640, 200, 34
+    vals = [v for _d, v in points]
+    top = max(vals) or 1
+    step = (w - 2 * pad) / (len(points) - 1)
+    coords = [(pad + i * step, h - pad - (v / top) * (h - 2 * pad))
+              for i, (_d, v) in enumerate(points)]
+    path = " ".join("%s%.1f,%.1f" % ("M" if i == 0 else "L", x, y)
+                    for i, (x, y) in enumerate(coords))
+    dots = "".join('<circle cx="%.1f" cy="%.1f" r="3.5" fill="#2f5aa8">'
+                   '<title>%s: %s</title></circle>'
+                   % (x, y, esc(points[i][0]), esc(points[i][1]))
+                   for i, (x, y) in enumerate(coords))
+    return ('<svg class="chart-fig" viewBox="0 0 %d %d" role="img" '
+            'aria-label="%s"><line x1="%d" y1="%d" x2="%d" y2="%d" '
+            'stroke="#dbe1ec"/><text x="%d" y="%d" font-size="11" '
+            'fill="#8494ad">%s</text><text x="%d" y="%d" font-size="11" '
+            'fill="#8494ad" text-anchor="end">%s</text><text x="4" y="%d" '
+            'font-size="11" fill="#8494ad">%s</text><path d="%s" fill="none"'
+            ' stroke="#2f5aa8" stroke-width="2.5"/>%s</svg>'
+            % (w, h, esc(label), pad, h - pad, w - pad, h - pad, pad,
+               h - 10, esc(points[0][0]), w - pad, h - 10,
+               esc(points[-1][0]), pad - 8, esc(top), path, dots))
+
+
+def donut(parts):
+    total = sum(v for _l, v, _c in parts)
+    if not total:
+        return '<div class="empty-note">%s</div>' % esc(_("Nothing found."))
+    r, c = 60, 2 * 3.14159 * 60
+    offset, arcs, legend = 0.0, [], []
+    for label, value, colour in parts:
+        share = value / total
+        arcs.append(
+            '<circle r="%d" cx="80" cy="80" fill="none" stroke="%s" '
+            'stroke-width="26" stroke-dasharray="%.2f %.2f" '
+            'stroke-dashoffset="%.2f"><title>%s: %s</title></circle>'
+            % (r, colour, share * c, c, -offset * c, esc(label), value))
+        offset += share
+        legend.append('<div>%s %s — <b>%s</b></div>'
+                      % (pill("", "gray").replace(
+                          'class="pill gray"',
+                          'class="pill" style="background:%s"' % colour),
+                         esc(label), value))
+    return ('<div style="display:flex;gap:18px;align-items:center;'
+            'flex-wrap:wrap"><svg width="160" height="160" viewBox="0 0 160 '
+            '160" style="transform:rotate(-90deg)">%s</svg><div class="stack">'
+            '%s</div></div>' % ("".join(arcs), "".join(legend)))
+
+
+# ---------------------------------------------------------------- routing
+
+class Route:
+    def __init__(self, method, pattern, cap, fn, raw=False, public=False):
+        self.method = method
+        self.regex = re.compile("^" + pattern + "$")
+        self.cap = cap
+        self.fn = fn
+        self.raw = raw        # handler writes its own response
+        self.public = public  # no session required
+
+
+class Redirect(Exception):
+    def __init__(self, location, flash=None, cookies=None):
+        super().__init__(location)
+        self.location = location
+        self.flash = flash
+        self.cookies = cookies or []
+
+
+class Response:
+    def __init__(self, body, status=200, content_type=None, headers=None):
+        self.body = body
+        self.status = status
+        self.content_type = content_type or "text/html; charset=utf-8"
+        self.headers = headers or {}
+
+
+def parse_multipart(body, content_type):
+    m = re.search(r'boundary="?([^";]+)"?', content_type)
+    if not m:
+        raise ValueError("bad upload")
+    boundary = ("--" + m.group(1)).encode()
+    fields, files = {}, {}
+    for part in body.split(boundary):
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        if not part or part.startswith(b"--"):
+            continue
+        head, _sep, data = part.partition(b"\r\n\r\n")
+        if data.endswith(b"\r\n"):
+            data = data[:-2]
+        name = filename = None
+        for line in head.decode("utf-8", "replace").split("\r\n"):
+            if line.lower().startswith("content-disposition:"):
+                for chunk in line.split(";"):
+                    chunk = chunk.strip()
+                    if chunk.startswith("name="):
+                        name = chunk[5:].strip('"')
+                    elif chunk.startswith("filename="):
+                        filename = chunk[9:].strip('"')
+        if name is None:
+            continue
+        if filename is not None:
+            files[name] = (os.path.basename(filename)[:120], data)
+        else:
+            fields[name] = data.decode("utf-8", "replace")
+    return fields, files
+
+
+class App:
+    def __init__(self, db_path, storage_dir, secret, backup_dir=None):
+        self.db_path = db_path
+        self.storage_dir = storage_dir
+        self.backup_dir = backup_dir or os.path.join(
+            os.path.dirname(os.path.abspath(db_path)), "backups")
+        self.secret = secret
+        self.cookie_secure = os.environ.get("BB_COOKIE_SECURE", "1") != "0"
+        self.trust_proxy = os.environ.get("BB_TRUST_PROXY") == "1"
+        self.public_origin = os.environ.get("BB_PUBLIC_URL", "").rstrip("/")
+        os.makedirs(storage_dir, exist_ok=True)
+        os.makedirs(self.backup_dir, exist_ok=True)
+        self.routes = []
+        from . import pages, adminpages
+        pages.register(self)
+        adminpages.register(self)
+
+    def conn(self):
+        return db.connect(self.db_path)
+
+    def add(self, method, pattern, cap, fn, raw=False, public=False):
+        self.routes.append(Route(method, pattern, cap, fn, raw, public))
+
+    def csrf_for(self, token):
+        return hmac.new(self.secret.encode(), ("csrf|" + token).encode(),
+                        hashlib.sha256).hexdigest()[:40]
+
+    def cookie(self, name, value, max_age=None):
+        parts = ["%s=%s" % (name, value), "Path=/", "HttpOnly",
+                 "SameSite=Lax"]
+        if self.cookie_secure:
+            parts.append("Secure")
+        if max_age is not None:
+            parts.append("Max-Age=%d" % max_age)
+        return "; ".join(parts)
+
+    def match(self, method, path):
+        allowed_other = False
+        for route in self.routes:
+            m = route.regex.match(path)
+            if m:
+                if route.method == method:
+                    return route, m.groupdict()
+                allowed_other = True
+        return (None, "method") if allowed_other else (None, None)
+
+
+# ---------------------------------------------------------------- handler
+
+def make_handler(app):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "BellmanBoard"
+        sys_version = ""
+
+        def log_message(self, fmt, *args):  # access log, no query strings
+            return
+
+        def version_string(self):
+            return "BellmanBoard"
+
+        # -------------------------------------------------------- output
+        def _security_headers(self):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; script-src 'none'; object-src 'none';"
+                " form-action 'self'; frame-ancestors 'none'; "
+                "base-uri 'none'")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("Permissions-Policy",
+                             "camera=(), microphone=(), geolocation=()")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Request-ID", self.request_id)
+            if app.cookie_secure:
+                self.send_header("Strict-Transport-Security",
+                                 "max-age=31536000; includeSubDomains")
+
+        def _send(self, body, status=200, content_type=None, headers=None,
+                  cookies=None):
+            data = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(status)
+            self.send_header("Content-Type", content_type
+                             or "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self._security_headers()
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            for c in cookies or []:
+                self.send_header("Set-Cookie", c)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def _redirect(self, location, flash=None, cookies=None):
+            if flash:
+                sep = "&" if "?" in location else "?"
+                key = "ok" if flash[0] == "ok" else "err"
+                location += sep + key + "=" + urllib.parse.quote(
+                    flash[1][:200])
+            if not location.startswith("/") or location.startswith("//"):
+                location = "/"
+            self._send("", 303, headers={"Location": location},
+                       cookies=cookies)
+
+        def _error_page(self, status, text):
+            body = auth_card("BellmanBoard", (
+                '<p>%s</p><p class="sub">%s: <span class="mono">%s</span>'
+                '</p><a class="btn" href="/">%s</a>'
+                % (esc(text), esc(_("Request ID")), esc(self.request_id),
+                   esc(_("Back")))))
+            self._send(body, status)
+
+        # --------------------------------------------------------- input
+        def client_ip(self):
+            if app.trust_proxy:
+                real = self.headers.get("X-Real-IP") or ""
+                if real:
+                    return real.strip()[:64]
+            return self.client_address[0]
+
+        def _cookie(self, name):
+            for chunk in (self.headers.get("Cookie") or "").split(";"):
+                chunk = chunk.strip()
+                if chunk.startswith(name + "="):
+                    return chunk.split("=", 1)[1]
+            return None
+
+        def _read_form(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError("bad Content-Length")
+            ctype = self.headers.get("Content-Type") or ""
+            limit = MAX_UPLOAD if ctype.startswith("multipart/") \
+                else MAX_FORM
+            if length < 0 or length > limit:
+                raise OverflowError()
+            body = self.rfile.read(length) if length else b""
+            if ctype.startswith("multipart/form-data"):
+                return parse_multipart(body, ctype)
+            parsed = urllib.parse.parse_qs(body.decode("utf-8", "replace"),
+                                           keep_blank_values=True)
+            form = {k: v[-1] for k, v in parsed.items()}
+            form["_multi"] = {k: v for k, v in parsed.items()}
+            return form, {}
+
+        def _origin_ok(self):
+            origin = self.headers.get("Origin")
+            if not origin or origin == "null":
+                return origin != "null"
+            host = self.headers.get("Host", "")
+            parsed = urllib.parse.urlparse(origin)
+            if app.public_origin:
+                return origin.rstrip("/") == app.public_origin
+            return parsed.netloc == host
+
+        def load_account(self, conn):
+            token = self._cookie(SESSION_COOKIE)
+            row = auth.get_account_by_session(conn, token)
+            if row is None:
+                return None, token
+            account = dict(row)
+            account["_token"] = token
+            account["_csrf"] = app.csrf_for(token)
+            account["_caps"] = services.effective_caps(conn, account)
+            account["hotel_name"] = ""
+            if account["hotel_id"]:
+                h = conn.execute("SELECT name FROM hotels WHERE id=?",
+                                 (account["hotel_id"],)).fetchone()
+                account["hotel_name"] = h["name"] if h else ""
+                now = clock.hotel_now(conn, account["hotel_id"])
+                account["_today_label"] = now.strftime("%a, %b %d · %H:%M")
+            return account, token
+
+        # -------------------------------------------------------- dispatch
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+        def _dispatch(self, method):
+            self.request_id = secrets.token_hex(6)
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            if len(self.path) > 4000:
+                return self._send("URI too long", 414)
+            query = {k: v[-1] for k, v in urllib.parse.parse_qs(
+                parsed.query).items()}
+            i18n.set_lang(query.get("lang") if path in (
+                "/login", "/forgot", "/reset") else "en")
+            if path == "/assets/logo.png":
+                with open(os.path.join(ASSETS_DIR, "logo.png"), "rb") as fh:
+                    return self._send(fh.read(), 200, "image/png")
+            route, params = app.match("HEAD" if False else method, path) \
+                if method != "HEAD" else app.match("GET", path)
+            if route is None:
+                if params == "method":
+                    return self._send("Method not allowed", 405,
+                                      headers={"Allow": "GET, POST"})
+                return self._error_page(404, _("This page is not available."))
+            conn = app.conn()
+            account = None
+            try:
+                account, token = self.load_account(conn)
+                if account:
+                    i18n.set_lang(account["lang"])
+                form, files = {}, {}
+                if method == "POST":
+                    form, files = self._read_form()
+                    if not self._origin_ok():
+                        return self._error_page(403, _(
+                            "This page is not available."))
+                req = Request(self, conn, account, query, form, files,
+                              params, path, method)
+                if not route.public:
+                    if account is None:
+                        if route.raw and path.startswith("/api/"):
+                            pass
+                        else:
+                            raise Redirect("/login")
+                    else:
+                        if method == "POST" and not hmac.compare_digest(
+                                form.get("csrf", ""), account["_csrf"]):
+                            return self._error_page(
+                                403, _("The form expired. Reload the page "
+                                       "and try again."))
+                        if account["must_change_password"] and path not in (
+                                "/profile/first-password", "/logout"):
+                            raise Redirect("/profile/first-password")
+                        if not self._allowed(route.cap, account):
+                            return self._error_page(
+                                403, _("This page is not available."))
+                        self._audit_vacation(conn, account, route.cap, path)
+                result = route.fn(req)
+                if route.raw:
+                    return
+                if isinstance(result, Response):
+                    return self._send(result.body, result.status,
+                                      result.content_type, result.headers)
+                return self._send(result)
+            except Redirect as r:
+                return self._redirect(r.location, r.flash, r.cookies)
+            except PermissionError:
+                return self._error_page(403, _("This page is not available."))
+            except LookupError:
+                return self._error_page(404, _("This page is not available."))
+            except OverflowError:
+                return self._error_page(413, _("The file is too large."))
+            except ValueError as exc:
+                if method == "POST":
+                    back = self._back_target(path)
+                    return self._redirect(back, ("err", str(exc)))
+                return self._error_page(400, str(exc))
+            except Exception as exc:  # unexpected: neutral page + record
+                opsconsole.record_error(conn, exc,
+                                        request_id=self.request_id,
+                                        method=method, path=path,
+                                        account=account)
+                traceback.print_exc()
+                return self._error_page(500, _(
+                    "Something went wrong on our side. The error was "
+                    "recorded."))
+            finally:
+                conn.close()
+
+        def _back_target(self, path):
+            referer = self.headers.get("Referer") or ""
+            ref = urllib.parse.urlparse(referer)
+            host = self.headers.get("Host", "")
+            if ref.netloc == host and ref.path.startswith("/"):
+                clean = urllib.parse.parse_qs(ref.query)
+                clean.pop("ok", None)
+                clean.pop("err", None)
+                q = urllib.parse.urlencode({k: v[-1]
+                                            for k, v in clean.items()})
+                return ref.path + ("?" + q if q else "")
+            return "/" + path.strip("/").split("/")[0]
+
+        def _allowed(self, cap, account):
+            if cap == "AUTH":
+                return True
+            if isinstance(cap, (tuple, list)):
+                return any(roles_mod.has_cap(account, c) for c in cap)
+            if cap.startswith("HOTEL:"):
+                return bool(account["hotel_id"]) and roles_mod.has_cap(
+                    account, cap[6:])
+            return roles_mod.has_cap(account, cap)
+
+        def _audit_vacation(self, conn, account, cap, path):
+            if isinstance(cap, str) and cap not in ("AUTH",) and \
+                    not cap.startswith("HOTEL:") and \
+                    not roles_mod.has_cap(account["role"], cap) and \
+                    roles_mod.has_cap(account, cap):
+                auth.audit(conn, account, "vacation_access", target=path,
+                           ip=self.client_ip())
+
+    return Handler
+
+
+class Request:
+    def __init__(self, handler, conn, account, query, form, files, params,
+                 path, method):
+        self.h = handler
+        self.conn = conn
+        self.account = account
+        self.query = query
+        self.form = form
+        self.files = files
+        self.params = params
+        self.path = path
+        self.method = method
+
+    @property
+    def ip(self):
+        return self.h.client_ip()
+
+    def flash(self):
+        if "err" in self.query:
+            return ("err", self.query["err"])
+        if "ok" in self.query:
+            return ("ok", self.query["ok"])
+        return None
+
+    def page(self, title, body, active=None, subtitle="", head_actions=""):
+        return layout(self.account, title, body, active or self.path,
+                      subtitle, self.flash(), head_actions)
+
+    def int_param(self, name):
+        try:
+            return int(self.params[name])
+        except (KeyError, ValueError, TypeError):
+            raise LookupError("not found")
+
+    def f(self, name, default=""):
+        value = self.form.get(name, default)
+        return value if isinstance(value, str) else default
+
+    def multi(self, name):
+        return [v for v in self.form.get("_multi", {}).get(name, []) if v]
+
+    def audit(self, action, target="", detail=""):
+        auth.audit(self.conn, self.account, action, target=target,
+                   detail=detail, ip=self.ip)
+
+    def today(self):
+        return services.today(self.conn, self.account)
+
+    def save_upload(self, field_name, kind="image"):
+        if field_name not in self.files:
+            return None, None
+        filename, data = self.files[field_name]
+        if not data:
+            return None, None
+        if kind == "image":
+            ctype, ext = services.sniff_image(data)
+        else:
+            raise ValueError("unsupported upload")
+        stored = "%s%s" % (secrets.token_hex(16), ext)
+        with open(os.path.join(self.h.server.app.storage_dir, stored),
+                  "wb") as fh:
+            fh.write(data)
+        return stored, ctype
+
+
+def serve(db_path, storage_dir, secret, host="127.0.0.1", port=8080,
+          backup_dir=None, run_scheduler=True):
+    app = App(db_path, storage_dir, secret, backup_dir)
+    server = ThreadingHTTPServer((host, port), make_handler(app))
+    server.daemon_threads = True
+    server.app = app
+    if run_scheduler:
+        from . import scheduler
+        scheduler.start(db_path, app.backup_dir)
+    server.serve_forever()
+
+
+def build_server(db_path, storage_dir, secret, host="127.0.0.1", port=0,
+                 backup_dir=None):
+    """For tests: a server object without the scheduler."""
+    app = App(db_path, storage_dir, secret, backup_dir)
+    server = ThreadingHTTPServer((host, port), make_handler(app))
+    server.daemon_threads = True
+    server.app = app
+    return server
