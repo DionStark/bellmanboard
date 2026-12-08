@@ -284,9 +284,23 @@ def _rooms(req, shift):
         return _page(req, body, _("Rooms"), top, foot)
     if mode == "cleaning":
         counts = hk.photo_counts(conn, room["id"])
-        before = counts["before"] < hk.PHOTOS_BEFORE
+        need_b, need_a = hk.photos_needed(room["kind"])
+        before = counts["before"] < need_b
         top = _top(req, "%s %s · %s" % (_("Room"), room["number"],
                                         _(KIND.get(room["kind"], ""))))
+        if not need_b and not need_a:
+            body = ('<div class="card pad center" style="padding:26px 22px">'
+                    '<div class="muted">%s</div><div class="big">%s</div><div '
+                    'style="font-size:18px;font-weight:500">%s</div></div><p '
+                    'class="muted" style="margin:0 4px">%s</p>'
+                    % (esc(_("Cleaning room")), esc(room["number"]),
+                       esc(_kind_line(room)),
+                       esc(_("No photos for a stayover. Press Stop when the "
+                             "room is done."))))
+            primary = _post(acc, "/hk/room/stop", _("Stop"), "btn gold",
+                            {"id": room["id"]}, "stop")
+            return _page(req, body, _("Rooms"), top,
+                         _work_buttons(acc, primary, room["id"]))
         if before:
             chips = ('<span class="chip">1 · %s</span> <span class="chip gray">'
                      '2 · %s</span>' % (esc(_("Before")), esc(_("After"))))

@@ -23,6 +23,32 @@ class PlanningTest(unittest.TestCase):
         clock.set_now(None)
         self.conn.close()
 
+    def _finish(self, who, room):
+        if hk.photos_needed(room["kind"]) == (0, 0):
+            hk.stop_room(self.conn, who, room["id"])
+        else:
+            hk.add_photos(self.conn, who, room["id"],
+                          [("p%d.jpg" % i, "image/jpeg") for i in range(6)])
+
+    def test_stayover_needs_no_photos(self):
+        hk.start_shift(self.conn, self.maria, "rooms")
+        so = self.board["103"]["id"]                    # a stayover
+        hk.set_priority(self.conn, self.gm, so, True)
+        room, _m = hk.current(self.conn, self.maria)
+        self.assertEqual((room["id"], room["kind"]), (so, "stayover"))
+        with self.assertRaises(ValueError):             # Start first
+            hk.stop_room(self.conn, self.maria, so)
+        hk.start_room(self.conn, self.maria, so)
+        with self.assertRaises(ValueError):
+            hk.add_photos(self.conn, self.maria, so, [("a.jpg",
+                                                       "image/jpeg")])
+        hk.stop_room(self.conn, self.maria, so)
+        st = self.conn.execute("SELECT status FROM day_rooms WHERE id=?",
+                               (so,)).fetchone()[0]
+        self.assertEqual(st, "awaiting_check")
+        self.assertEqual(hk.photos_needed("checkout"), (3, 3))
+        self.assertEqual(hk.photos_needed("stayover_full"), (0, 0))
+
     def mine(self, who):
         return [r["number"] for r in hk.my_queue(self.conn, who)]
 
@@ -129,8 +155,7 @@ class PlanningTest(unittest.TestCase):
             "finished_at IS NULL", (room["id"],)).fetchone()[0]
         self.assertEqual(open_sessions, 0)       # paused time not counted
         hk.start_room(self.conn, self.maria, target["id"])
-        hk.add_photos(self.conn, self.maria, target["id"],
-                      [("u%d.jpg" % i, "image/jpeg") for i in range(6)])
+        self._finish(self.maria, target)
         cur, mode = hk.current(self.conn, self.maria)
         self.assertEqual((cur["id"], mode), (room["id"], "resume"))
         hk.start_room(self.conn, self.maria, room["id"])
@@ -158,8 +183,7 @@ class PlanningTest(unittest.TestCase):
         self.assertIn(room["number"], str(cm.exception))
         with self.assertRaises(ValueError):
             hk.switch_activity(self.conn, self.maria, "laundry")
-        hk.add_photos(self.conn, self.maria, room["id"],
-                      [("p%d.jpg" % i, "image/jpeg") for i in range(6)])
+        self._finish(self.maria, room)
         left = self.mine(self.maria)
         self.assertTrue(left)
         hk.end_shift(self.conn, self.maria)

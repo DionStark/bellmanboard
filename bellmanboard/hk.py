@@ -23,6 +23,15 @@ from .i18n import _
 ACTIVITIES = ("rooms", "laundry", "areas")
 PHOTOS_BEFORE = 3
 PHOTOS_AFTER = 3
+# Owner, 08.12: stayovers need no photos -- Start, clean, Stop.
+NO_PHOTO_KINDS = ("stayover", "stayover_full")
+
+
+def photos_needed(kind):
+    """(before, after) photos a room of this kind needs."""
+    if kind in NO_PHOTO_KINDS:
+        return 0, 0
+    return PHOTOS_BEFORE, PHOTOS_AFTER
 FLOOR_CHANGE_PENALTY = 6        # minutes: keeps a person on one floor
 _ACTOR_CAPS = {"hk.work", "rooms.view", "rooms.clean", "photos.upload",
                "tickets.create"}
@@ -492,18 +501,20 @@ def add_photos(conn, account, day_room_id, stored):
     dr = _own_room(conn, act, day_room_id)
     if dr["status"] != "in_progress" or dr["paused_at"]:
         raise ValueError(_("press Start first"))
+    need_b, need_a = photos_needed(dr["kind"])
+    if not need_b and not need_a:
+        raise ValueError(_("no photos are needed for this room"))
     for name, ctype in stored:
         counts = photo_counts(conn, dr["id"])
-        if counts["before"] < PHOTOS_BEFORE:
+        if counts["before"] < need_b:
             phase = "before"
-        elif counts["after"] < PHOTOS_AFTER:
+        elif counts["after"] < need_a:
             phase = "after"
         else:
             break
         services.add_clean_photo(conn, act, dr["id"], phase, name, ctype)
     counts = photo_counts(conn, dr["id"])
-    if counts["before"] >= PHOTOS_BEFORE and \
-            counts["after"] >= PHOTOS_AFTER:
+    if counts["before"] >= need_b and counts["after"] >= need_a:
         _finish(conn, act, dr)
         return True
     return False
@@ -512,9 +523,12 @@ def add_photos(conn, account, day_room_id, stored):
 def stop_room(conn, account, day_room_id):
     act = _actor(account)
     dr = _own_room(conn, act, day_room_id)
+    if dr["status"] != "in_progress" or dr["paused_at"]:
+        raise ValueError(_("press Start first"))
     counts = photo_counts(conn, dr["id"])
-    missing_b = PHOTOS_BEFORE - counts["before"]
-    missing_a = PHOTOS_AFTER - counts["after"]
+    need_b, need_a = photos_needed(dr["kind"])
+    missing_b = need_b - counts["before"]
+    missing_a = need_a - counts["after"]
     if missing_b > 0:
         raise ValueError(_("take %d more photos before") % missing_b)
     if missing_a > 0:
