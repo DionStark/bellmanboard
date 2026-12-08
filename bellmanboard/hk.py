@@ -1,0 +1,825 @@
+"""Housekeeping app: the housekeeper's shift and the room queue.
+
+Iron rule (owner, 2026-12-07): the housekeeper never chooses a room.
+The system -- or a manager -- decides the order; the app shows one room
+at a time and the next one only when it is finished.  A manager can
+pin a room to a person, raise its priority or park it (guests still
+in); the system then re-plans everyone's queue by itself.
+
+Balance is by standard minutes (hotel standards), not by room count.
+URGENT rooms go to the most efficient housekeeper on shift who is not
+on a break; her current room is paused and resumed afterwards.
+
+Housekeepers never see time.  Managers see it on the board; the
+housekeeper sees only her weekly hours (shift time, breaks deducted if
+the hotel says so).
+"""
+from datetime import timedelta
+
+from . import clock, services
+from . import roles as roles_mod
+from .i18n import _
+
+ACTIVITIES = ("rooms", "laundry", "areas")
+PHOTOS_BEFORE = 3
+PHOTOS_AFTER = 3
+FLOOR_CHANGE_PENALTY = 6        # minutes: keeps a person on one floor
+_ACTOR_CAPS = {"hk.work", "rooms.view", "rooms.clean", "photos.upload",
+               "tickets.create"}
+
+
+def _actor(account):
+    """The housekeeper acting through the app: just enough rights for
+    the cleaning steps, which this module checks room by room."""
+    if account.get("role") != "HOUSEKEEPER" or \
+            not roles_mod.has_cap(account, "hk.work"):
+        _deny()
+    services.require_hotel_account(account)
+    return dict(account, _caps=set(_ACTOR_CAPS))
+
+
+def _deny():
+    raise PermissionError("housekeeping app only")
+
+
+def _now():
+    return services._iso()
+
+
+def _today(conn, hotel_id):
+    return clock.hotel_today(conn, hotel_id)
+
+
+# ------------------------------------------------------------- shift
+
+def open_shift(conn, account):
+    return conn.execute(
+        "SELECT * FROM shifts WHERE account_id=? AND hotel_id=? AND "
+        "ended_at IS NULL AND source='app' ORDER BY id DESC LIMIT 1",
+        (account["id"], account["hotel_id"])).fetchone()
+
+
+def open_break(conn, shift):
+    if shift is None:
+        return None
+    return conn.execute(
+        "SELECT * FROM shift_breaks WHERE shift_id=? AND ended_at IS NULL",
+        (shift["id"],)).fetchone()
+
+
+def start_shift(conn, account, activity):
+    act = _actor(account)
+    if activity not in ACTIVITIES:
+        raise ValueError(_("choose Rooms, Laundry or Public Areas"))
+    if open_shift(conn, act):
+        raise ValueError(_("your shift has already started"))
+    conn.execute(
+        "INSERT INTO shifts(hotel_id, account_id, date, started_at, "
+        "activity, source, recorded_by) VALUES (?,?,?,?,?,'app',?)",
+        (act["hotel_id"], act["id"], _today(conn, act["hotel_id"]), _now(),
+         activity, act["id"]))
+    services._log(conn, act, _today(conn, act["hotel_id"]), "shift_start",
+                  None, details=activity)
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def _require_shift(conn, account):
+    shift = open_shift(conn, account)
+    if shift is None:
+        raise ValueError(_("start your shift first"))
+    return shift
+
+
+def open_work(conn, account):
+    """What must be finished before a break, a switch or the end of the
+    shift: a room being cleaned (paused ones included) or a public area
+    that was started."""
+    out = []
+    for r in conn.execute(
+            "SELECT dr.id, r.number, dr.paused_at FROM day_rooms dr JOIN "
+            "rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? AND "
+            "dr.assignee_id=? AND dr.status='in_progress'",
+            (account["hotel_id"], account["id"])):
+        out.append(("room", r["number"], r["id"]))
+    for t in conn.execute(
+            "SELECT m.id, t.name FROM hk_task_marks m JOIN hk_tasks t ON "
+            "t.id=m.task_id WHERE m.hotel_id=? AND m.account_id=? AND "
+            "m.done_at IS NULL", (account["hotel_id"], account["id"])):
+        out.append(("area", t["name"], t["id"]))
+    return out
+
+
+def switch_activity(conn, account, activity):
+    act = _actor(account)
+    shift = _require_shift(conn, act)
+    if activity not in ACTIVITIES:
+        raise ValueError(_("unknown activity"))
+    if open_work(conn, act):
+        raise ValueError(_("finish what you started first"))
+    conn.execute("UPDATE shifts SET activity=? WHERE id=?",
+                 (activity, shift["id"]))
+    services._log(conn, act, _today(conn, act["hotel_id"]), "shift_switch",
+                  None, details=activity)
+    _release_queue(conn, act)
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def start_break(conn, account):
+    act = _actor(account)
+    shift = _require_shift(conn, act)
+    if open_break(conn, shift):
+        return
+    busy = [w for w in open_work(conn, act)
+            if not (w[0] == "room" and _is_paused(conn, w[2]))]
+    if busy:
+        raise ValueError(_("finish %s first") % busy[0][1])
+    conn.execute("INSERT INTO shift_breaks(hotel_id, shift_id, started_at) "
+                 "VALUES (?,?,?)", (act["hotel_id"], shift["id"], _now()))
+    services._log(conn, act, _today(conn, act["hotel_id"]), "break_start",
+                  None)
+    conn.commit()
+
+
+def end_break(conn, account):
+    act = _actor(account)
+    shift = _require_shift(conn, act)
+    br = open_break(conn, shift)
+    if br:
+        conn.execute("UPDATE shift_breaks SET ended_at=? WHERE id=?",
+                     (_now(), br["id"]))
+        services._log(conn, act, _today(conn, act["hotel_id"]),
+                      "break_end", None)
+        conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def _break_minutes(conn, shift_id, until=None):
+    total = 0
+    for b in conn.execute("SELECT * FROM shift_breaks WHERE shift_id=?",
+                          (shift_id,)):
+        total += clock.minutes_between(b["started_at"],
+                                       b["ended_at"] or until or _now()) or 0
+    return int(round(total))
+
+
+def end_shift(conn, account):
+    """Refuses (ValueError with the open item) while work is open;
+    otherwise closes the shift and hands unstarted rooms back."""
+    act = _actor(account)
+    shift = _require_shift(conn, act)
+    work = open_work(conn, act)
+    if work:
+        kind, name, _id = work[0]
+        raise ValueError((_("finish room %s first") if kind == "room"
+                          else _("finish %s first")) % name)
+    now = _now()
+    br = open_break(conn, shift)
+    if br:
+        conn.execute("UPDATE shift_breaks SET ended_at=? WHERE id=?",
+                     (now, br["id"]))
+    hotel = conn.execute("SELECT hours_minus_breaks FROM hotels WHERE id=?",
+                         (act["hotel_id"],)).fetchone()
+    minutes = _break_minutes(conn, shift["id"], now) \
+        if hotel["hours_minus_breaks"] else 0
+    conn.execute("UPDATE shifts SET ended_at=?, break_minutes=? WHERE id=?",
+                 (now, minutes, shift["id"]))
+    _release_queue(conn, act, include_pinned=True)
+    services._log(conn, act, _today(conn, act["hotel_id"]), "shift_end",
+                  None)
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def _release_queue(conn, account, include_pinned=False):
+    conn.execute(
+        "UPDATE day_rooms SET assignee_id=NULL, offered=0, pinned=0 WHERE "
+        "hotel_id=? AND assignee_id=? AND status='pending' AND "
+        "paused_at IS NULL" + ("" if include_pinned else " AND pinned=0"),
+        (account["hotel_id"], account["id"]))
+
+
+# ----------------------------------------------------------- planning
+
+def _minutes(conn, hotel_id, row):
+    return services.standard_minutes(conn, hotel_id, row["kind"],
+                                     row["building"])
+
+
+def _floor_key(row):
+    try:
+        f = int(row["floor"])
+    except (TypeError, ValueError):
+        f = 0
+    num = row["number"] or ""
+    return (row["building"] or "", f, len(num), num)
+
+
+def on_shift(conn, hotel_id, activity="rooms"):
+    """Housekeepers with an open app shift doing `activity`, with a flag
+    for being on a break."""
+    rows = conn.execute(
+        "SELECT a.id, a.full_name, s.id AS shift_id, s.activity, "
+        "s.started_at, (SELECT COUNT(*) FROM shift_breaks b WHERE "
+        "b.shift_id=s.id AND b.ended_at IS NULL) AS on_break FROM shifts s "
+        "JOIN accounts a ON a.id=s.account_id WHERE s.hotel_id=? AND "
+        "s.ended_at IS NULL AND s.source='app' AND a.active=1 AND "
+        "a.role='HOUSEKEEPER'" + (" AND s.activity=?" if activity else "")
+        + " ORDER BY s.started_at",
+        (hotel_id, activity) if activity else (hotel_id,)).fetchall()
+    return rows
+
+
+def efficiency(conn, hotel_id, account_id, days=30):
+    """Actual minutes / standard minutes over recent finished cleans
+    (lower is faster).  1.0 when there is no history yet."""
+    since = (clock.now_utc() - timedelta(days=days)).isoformat()
+    actual = standard = 0.0
+    for r in conn.execute(
+            "SELECT cs.started_at, cs.finished_at, dr.kind, rm.building "
+            "FROM cleaning_sessions cs JOIN day_rooms dr ON "
+            "dr.id=cs.day_room_id JOIN rooms rm ON rm.id=dr.room_id WHERE "
+            "cs.hotel_id=? AND cs.cleaner_id=? AND cs.finished_at IS NOT "
+            "NULL AND cs.started_at>=?", (hotel_id, account_id, since)):
+        actual += clock.minutes_between(r["started_at"],
+                                        r["finished_at"]) or 0
+        standard += services.standard_minutes(conn, hotel_id, r["kind"],
+                                              r["building"])
+    return actual / standard if standard else 1.0
+
+
+def _board_rows(conn, hotel_id, day):
+    return conn.execute(
+        "SELECT dr.*, r.number, r.building, r.floor, r.out_of_order "
+        "FROM day_rooms dr JOIN rooms r ON r.id=dr.room_id WHERE "
+        "dr.hotel_id=? AND dr.date=?", (hotel_id, day)).fetchall()
+
+
+def rebalance(conn, hotel_id):
+    """Re-plan today's queues for everyone on a Rooms shift.  Rooms in
+    progress, pinned by a manager or already shown to a housekeeper
+    stay where they are; everything else is spread by standard minutes,
+    priority rooms first, keeping each person on as few floors as
+    possible.  URGENT rooms are handed out first (see _dispatch_urgent).
+    Safe to call at any time and from anywhere."""
+    day = _today(conn, hotel_id)
+    workers = on_shift(conn, hotel_id)
+    ids = {w["id"] for w in workers}
+    rows = _board_rows(conn, hotel_id, day)
+
+    # rooms held by someone no longer on a Rooms shift go back to the pool
+    for r in rows:
+        if r["status"] == "pending" and r["assignee_id"] and \
+                r["assignee_id"] not in ids and not r["pinned"] and \
+                r["paused_at"] is None:
+            conn.execute("UPDATE day_rooms SET assignee_id=NULL, offered=0 "
+                         "WHERE id=?", (r["id"],))
+    if not workers:
+        conn.commit()
+        return
+    _dispatch_urgent(conn, hotel_id, day, workers)
+    rows = _board_rows(conn, hotel_id, day)
+
+    load = {w["id"]: 0.0 for w in workers}
+    last_floor = {w["id"]: None for w in workers}
+    movable = []
+    for r in rows:
+        mins = _minutes(conn, hotel_id, r)
+        who = r["assignee_id"]
+        fixed = r["status"] != "pending" or r["pinned"] or r["offered"] \
+            or r["paused_at"] is not None
+        if who in load and fixed:
+            load[who] += mins
+            if r["status"] in ("in_progress",) or r["offered"]:
+                last_floor[who] = _floor_key(r)[:2]
+        elif r["status"] == "pending" and not fixed:
+            if r["dnd"] or r["parked"] or r["out_of_order"]:
+                if who is not None:
+                    conn.execute("UPDATE day_rooms SET assignee_id=NULL "
+                                 "WHERE id=?", (r["id"],))
+                continue
+            movable.append((r, mins))
+    movable.sort(key=lambda x: (-x[0]["priority"], -x[0]["urgent"],
+                                _floor_key(x[0])))
+    for r, mins in movable:
+        floor = _floor_key(r)[:2]
+        best = min(load, key=lambda w: (
+            load[w] + (FLOOR_CHANGE_PENALTY if last_floor[w] not in
+                       (None, floor) else 0), w))
+        load[best] += mins
+        last_floor[best] = floor
+        if r["assignee_id"] != best:
+            conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=?",
+                         (best, r["id"]))
+    conn.commit()
+
+
+def _dispatch_urgent(conn, hotel_id, day, workers):
+    urgent = conn.execute(
+        "SELECT dr.*, r.number FROM day_rooms dr JOIN rooms r ON "
+        "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+        "dr.urgent=1 AND dr.status='pending' AND dr.offered=0 AND "
+        "dr.dnd=0 AND dr.parked=0 AND r.out_of_order=0", (hotel_id, day))
+    for room in urgent.fetchall():
+        free = [w for w in workers if not w["on_break"] and not
+                conn.execute("SELECT 1 FROM day_rooms WHERE hotel_id=? AND "
+                             "date=? AND assignee_id=? AND urgent=1 AND "
+                             "offered=1 AND status IN ('pending', "
+                             "'in_progress') AND paused_at IS NULL",
+                             (hotel_id, day, w["id"])).fetchone()]
+        if not free:
+            return
+        best = min(free, key=lambda w: (
+            efficiency(conn, hotel_id, w["id"]), w["id"]))
+        now = _now()
+        for cur in conn.execute(
+                "SELECT id FROM day_rooms WHERE hotel_id=? AND "
+                "assignee_id=? AND status='in_progress' AND paused_at IS "
+                "NULL", (hotel_id, best["id"])).fetchall():
+            conn.execute("UPDATE cleaning_sessions SET finished_at=? WHERE "
+                         "day_room_id=? AND finished_at IS NULL",
+                         (now, cur["id"]))
+            conn.execute("UPDATE day_rooms SET paused_at=? WHERE id=?",
+                         (now, cur["id"]))
+        conn.execute("UPDATE day_rooms SET offered=0 WHERE hotel_id=? AND "
+                     "assignee_id=? AND status='pending' AND offered=1",
+                     (hotel_id, best["id"]))
+        conn.execute("UPDATE day_rooms SET assignee_id=?, offered=1 WHERE "
+                     "id=?", (best["id"], room["id"]))
+        services._log(conn, {"id": best["id"], "hotel_id": hotel_id}, day,
+                      "urgent_dispatched", room["room_id"],
+                      details=best["full_name"])
+    conn.commit()
+
+
+# --------------------------------------------------------- the queue
+
+def _room(conn, day_room_id):
+    return conn.execute(
+        "SELECT dr.*, r.number, r.building, r.floor, r.room_type FROM "
+        "day_rooms dr JOIN rooms r ON r.id=dr.room_id WHERE dr.id=?",
+        (day_room_id,)).fetchone()
+
+
+def _is_paused(conn, day_room_id):
+    r = conn.execute("SELECT paused_at FROM day_rooms WHERE id=?",
+                     (day_room_id,)).fetchone()
+    return bool(r and r["paused_at"])
+
+
+def my_queue(conn, account):
+    """Today's rooms of this housekeeper in working order (not yet
+    finished): what My Plan shows after the finished ones."""
+    rows = conn.execute(
+        "SELECT dr.*, r.number, r.building, r.floor FROM day_rooms dr "
+        "JOIN rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? AND "
+        "dr.date=? AND dr.assignee_id=? AND dr.status IN ('pending', "
+        "'in_progress') AND dr.dnd=0 AND dr.parked=0",
+        (account["hotel_id"], _today(conn, account["hotel_id"]),
+         account["id"])).fetchall()
+
+    def key(r):
+        if r["status"] == "in_progress" and not r["paused_at"]:
+            rank = 0
+        elif r["urgent"] and r["offered"]:
+            rank = 1
+        elif r["paused_at"]:
+            rank = 2
+        elif r["offered"]:
+            rank = 3
+        else:
+            rank = 4
+        return (rank, -r["priority"], -r["urgent"], _floor_key(r))
+    return sorted(rows, key=key)
+
+
+def my_finished(conn, account):
+    return conn.execute(
+        "SELECT dr.*, r.number FROM day_rooms dr JOIN rooms r ON "
+        "r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+        "dr.assignee_id=? AND dr.status IN ('awaiting_check', 'done') "
+        "ORDER BY dr.finished_at", (account["hotel_id"],
+                                    _today(conn, account["hotel_id"]),
+                                    account["id"])).fetchall()
+
+
+def current(conn, account):
+    """(room row or None, mode).  mode: cleaning | urgent | resume |
+    next | waiting.  The room shown is fixed (offered) so a re-plan
+    cannot move it away while she walks there."""
+    act = _actor(account)
+    queue = my_queue(conn, act)
+    if not queue:
+        return None, "waiting"
+    r = queue[0]
+    if r["status"] == "in_progress" and not r["paused_at"]:
+        return _room(conn, r["id"]), "cleaning"
+    if r["urgent"] and r["offered"]:
+        return _room(conn, r["id"]), "urgent"
+    if r["paused_at"]:
+        return _room(conn, r["id"]), "resume"
+    if not r["offered"]:
+        conn.execute("UPDATE day_rooms SET offered=1 WHERE id=?", (r["id"],))
+        conn.commit()
+    return _room(conn, r["id"]), "next"
+
+
+def _own_room(conn, act, day_room_id):
+    dr = services._row(conn, "day_rooms", day_room_id, act["hotel_id"])
+    if dr["assignee_id"] != act["id"]:
+        raise PermissionError("not your room")
+    return dr
+
+
+def start_room(conn, account, day_room_id):
+    act = _actor(account)
+    shift = _require_shift(conn, act)
+    if open_break(conn, shift):
+        raise ValueError(_("end your break first"))
+    room, mode = current(conn, act)
+    if room is None or room["id"] != int(day_room_id):
+        raise ValueError(_("this is not your next room"))
+    dr = _own_room(conn, act, day_room_id)
+    if mode == "resume":
+        now = _now()
+        conn.execute("UPDATE day_rooms SET paused_at=NULL WHERE id=?",
+                     (dr["id"],))
+        conn.execute(
+            "INSERT INTO cleaning_sessions(hotel_id, day_room_id, "
+            "cleaner_id, recorded_by, started_at) VALUES (?,?,?,?,?)",
+            (act["hotel_id"], dr["id"], act["id"], act["id"], now))
+        services._log(conn, act, dr["date"], "clean_resume", dr["room_id"])
+        conn.commit()
+        return
+    services.start_clean(conn, act, dr["id"])
+
+
+def mark_dnd(conn, account, day_room_id):
+    """Do Not Disturb on the door of her next room: the room leaves her
+    queue (back to the pool, flagged DND for the managers) and the next
+    room is shown.  A manager lifts DND on the board when it is time."""
+    act = _actor(account)
+    _require_shift(conn, act)
+    room, mode = current(conn, act)
+    if room is None or room["id"] != int(day_room_id) or \
+            mode not in ("next", "urgent"):
+        raise ValueError(_("this is not your next room"))
+    conn.execute("UPDATE day_rooms SET dnd=1, offered=0, pinned=0, "
+                 "assignee_id=NULL WHERE id=? AND status='pending'",
+                 (room["id"],))
+    services._log(conn, act, room["date"], "dnd_on", room["room_id"],
+                  details=act["full_name"])
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+    return room["number"]
+
+
+def photo_counts(conn, day_room_id):
+    out = {"before": 0, "after": 0}
+    for r in conn.execute(
+            "SELECT phase, COUNT(*) AS n FROM clean_photos WHERE "
+            "day_room_id=? GROUP BY phase", (day_room_id,)):
+        out[r["phase"]] = r["n"]
+    return out
+
+
+def add_photos(conn, account, day_room_id, stored):
+    """stored: [(stored_name, content_type)].  Fills 'before' first,
+    then 'after'; the third photo after finishes the room by itself.
+    Returns True when the room was finished."""
+    act = _actor(account)
+    dr = _own_room(conn, act, day_room_id)
+    if dr["status"] != "in_progress" or dr["paused_at"]:
+        raise ValueError(_("press Start first"))
+    for name, ctype in stored:
+        counts = photo_counts(conn, dr["id"])
+        if counts["before"] < PHOTOS_BEFORE:
+            phase = "before"
+        elif counts["after"] < PHOTOS_AFTER:
+            phase = "after"
+        else:
+            break
+        services.add_clean_photo(conn, act, dr["id"], phase, name, ctype)
+    counts = photo_counts(conn, dr["id"])
+    if counts["before"] >= PHOTOS_BEFORE and \
+            counts["after"] >= PHOTOS_AFTER:
+        _finish(conn, act, dr)
+        return True
+    return False
+
+
+def stop_room(conn, account, day_room_id):
+    act = _actor(account)
+    dr = _own_room(conn, act, day_room_id)
+    counts = photo_counts(conn, dr["id"])
+    missing_b = PHOTOS_BEFORE - counts["before"]
+    missing_a = PHOTOS_AFTER - counts["after"]
+    if missing_b > 0:
+        raise ValueError(_("take %d more photos before") % missing_b)
+    if missing_a > 0:
+        raise ValueError(_("take %d more photos after") % missing_a)
+    _finish(conn, act, dr)
+
+
+def _finish(conn, act, dr):
+    services.finish_clean(conn, act, dr["id"])
+    conn.execute("UPDATE day_rooms SET offered=0, urgent=0 WHERE id=?",
+                 (dr["id"],))
+    if "CHECKER" not in services.hotel_enabled_roles(conn, act["hotel_id"]):
+        # No room checker in this hotel: the room is Ready straight away.
+        conn.execute("UPDATE day_rooms SET status='done' WHERE id=? AND "
+                     "status='awaiting_check'", (dr["id"],))
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def report_problem(conn, account, text, photo, day_room_id=None):
+    """Maintenance button: one photo and a few words.  The front office
+    triages it (urgent, out of order, later)."""
+    act = _actor(account)
+    room_id = None
+    number = ""
+    if day_room_id:
+        dr = _own_room(conn, act, day_room_id)
+        room_id = dr["room_id"]
+        number = services._room_number(conn, room_id)
+    if not photo:
+        raise ValueError(_("take one photo of the problem"))
+    text = (text or "").strip()[:500]
+    title = text[:80] or ("Problem in room %s" % number if number
+                          else "Problem reported")
+    tid = services.create_ticket(conn, act, title, text, "normal", room_id)
+    conn.execute(
+        "INSERT INTO ticket_photos(hotel_id, ticket_id, stored_name, "
+        "content_type, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)",
+        (act["hotel_id"], tid, photo[0], photo[1], act["id"], _now()))
+    conn.commit()
+    return tid
+
+
+# ------------------------------------------------- laundry and areas
+
+def tasks(conn, hotel_id, kind, active_only=True):
+    return conn.execute(
+        "SELECT * FROM hk_tasks WHERE hotel_id=? AND kind=?"
+        + (" AND active=1" if active_only else "")
+        + " ORDER BY position, id", (hotel_id, kind)).fetchall()
+
+
+def add_task(conn, account, kind, name):
+    services.require_cap(account, "laundry.manage")
+    if kind not in ("laundry", "area"):
+        raise ValueError(_("bad kind"))
+    name = services._text(name, 80, "name")
+    pos = conn.execute("SELECT COALESCE(MAX(position), 0)+1 FROM hk_tasks "
+                       "WHERE hotel_id=? AND kind=?",
+                       (account["hotel_id"], kind)).fetchone()[0]
+    conn.execute("INSERT INTO hk_tasks(hotel_id, kind, name, position) "
+                 "VALUES (?,?,?,?)", (account["hotel_id"], kind, name, pos))
+    conn.commit()
+
+
+def set_task_active(conn, account, task_id, active):
+    services.require_cap(account, "laundry.manage")
+    t = services._row(conn, "hk_tasks", task_id, account["hotel_id"])
+    conn.execute("UPDATE hk_tasks SET active=? WHERE id=?",
+                 (1 if active else 0, t["id"]))
+    conn.commit()
+
+
+def day_marks(conn, hotel_id, kind, day=None):
+    day = day or _today(conn, hotel_id)
+    return {r["task_id"]: r for r in conn.execute(
+        "SELECT m.*, a.full_name FROM hk_task_marks m JOIN hk_tasks t ON "
+        "t.id=m.task_id JOIN accounts a ON a.id=m.account_id WHERE "
+        "m.hotel_id=? AND m.date=? AND t.kind=?", (hotel_id, day, kind))}
+
+
+def _require_activity(conn, act, activity):
+    shift = _require_shift(conn, act)
+    if shift["activity"] != activity:
+        raise ValueError(_("switch to %s in More Actions") % activity)
+    if open_break(conn, shift):
+        raise ValueError(_("end your break first"))
+    return shift
+
+
+def toggle_laundry(conn, account, task_id):
+    act = _actor(account)
+    _require_activity(conn, act, "laundry")
+    t = services._row(conn, "hk_tasks", task_id, act["hotel_id"])
+    if t["kind"] != "laundry":
+        raise LookupError("task")
+    day = _today(conn, act["hotel_id"])
+    mark = conn.execute("SELECT * FROM hk_task_marks WHERE task_id=? AND "
+                        "date=?", (t["id"], day)).fetchone()
+    if mark:
+        if mark["account_id"] != act["id"]:
+            raise ValueError(_("marked by somebody else"))
+        conn.execute("DELETE FROM hk_task_marks WHERE id=?", (mark["id"],))
+        conn.execute("DELETE FROM laundry_records WHERE hotel_id=? AND "
+                     "date=? AND performer_id=? AND item=? AND loads=0 AND "
+                     "minutes=0", (act["hotel_id"], day, act["id"],
+                                   t["name"][:60]))
+    else:
+        now = _now()
+        conn.execute("INSERT INTO hk_task_marks(hotel_id, date, task_id, "
+                     "account_id, started_at, done_at) VALUES (?,?,?,?,?,?)",
+                     (act["hotel_id"], day, t["id"], act["id"], now, now))
+        conn.execute("INSERT INTO laundry_records(hotel_id, date, "
+                     "performer_id, item, loads, minutes, recorded_by) "
+                     "VALUES (?,?,?,?,0,0,?)", (act["hotel_id"], day,
+                                                act["id"], t["name"][:60],
+                                                act["id"]))
+    conn.commit()
+
+
+def start_area(conn, account, task_id):
+    act = _actor(account)
+    _require_activity(conn, act, "areas")
+    t = services._row(conn, "hk_tasks", task_id, act["hotel_id"])
+    if t["kind"] != "area":
+        raise LookupError("zone")
+    if [w for w in open_work(conn, act) if w[0] == "area"]:
+        raise ValueError(_("finish the zone you started first"))
+    day = _today(conn, act["hotel_id"])
+    if conn.execute("SELECT 1 FROM hk_task_marks WHERE task_id=? AND "
+                    "date=?", (t["id"], day)).fetchone():
+        raise ValueError(_("this zone is already taken today"))
+    conn.execute("INSERT INTO hk_task_marks(hotel_id, date, task_id, "
+                 "account_id, started_at) VALUES (?,?,?,?,?)",
+                 (act["hotel_id"], day, t["id"], act["id"], _now()))
+    conn.commit()
+
+
+def finish_area(conn, account, task_id):
+    act = _actor(account)
+    t = services._row(conn, "hk_tasks", task_id, act["hotel_id"])
+    mark = conn.execute(
+        "SELECT * FROM hk_task_marks WHERE task_id=? AND account_id=? AND "
+        "done_at IS NULL", (t["id"], act["id"])).fetchone()
+    if mark is None:
+        raise ValueError(_("press Start on this zone first"))
+    now = _now()
+    conn.execute("UPDATE hk_task_marks SET done_at=? WHERE id=?",
+                 (now, mark["id"]))
+    conn.execute(
+        "INSERT INTO public_area_records(hotel_id, date, zone, "
+        "performer_id, minutes, recorded_by) VALUES (?,?,?,?,?,?)",
+        (act["hotel_id"], mark["date"], t["name"][:60], act["id"],
+         int(round(clock.minutes_between(mark["started_at"], now) or 0)),
+         act["id"]))
+    conn.commit()
+
+
+# ------------------------------------------------------------- hours
+
+def week_hours(conn, account, today=None):
+    """Monday-to-Sunday hours of this housekeeper's shifts (app and
+    manual), breaks taken off when the hotel counts that way."""
+    services.require_hotel_account(account)
+    hid = account["hotel_id"]
+    today = today or clock.hotel_now(conn, hid).date()
+    monday = today - timedelta(days=today.weekday())
+    days = [monday + timedelta(days=i) for i in range(7)]
+    minus = conn.execute("SELECT hours_minus_breaks FROM hotels WHERE id=?",
+                         (hid,)).fetchone()["hours_minus_breaks"]
+    per = {d.isoformat(): 0.0 for d in days}
+    for s in conn.execute(
+            "SELECT * FROM shifts WHERE hotel_id=? AND account_id=? AND "
+            "date>=? AND date<=?", (hid, account["id"], days[0].isoformat(),
+                                    days[-1].isoformat())):
+        mins = clock.minutes_between(s["started_at"],
+                                     s["ended_at"] or _now()) or 0
+        if s["ended_at"]:
+            mins -= s["break_minutes"] or 0
+        elif minus:
+            mins -= _break_minutes(conn, s["id"])
+        per[s["date"]] = per.get(s["date"], 0.0) + max(0.0, mins)
+    rows = [(d, round(per[d.isoformat()] / 60.0, 1)) for d in days]
+    return rows, round(sum(h for _d, h in rows), 1), bool(minus)
+
+
+def _hm_to_utc(conn, hotel_id, day, hm):
+    from datetime import datetime
+    try:
+        local = datetime.fromisoformat("%s %s" % (day, hm))
+    except ValueError:
+        raise ValueError(_("bad time: %s") % hm)
+    return clock.iso(local.replace(tzinfo=clock.hotel_tz(conn, hotel_id)))
+
+
+def _shift_snapshot(conn, hotel_id, s):
+    return "%s %s–%s, %s" % (s["date"], clock.local_hm(conn, hotel_id,
+                                                      s["started_at"]),
+                             clock.local_hm(conn, hotel_id, s["ended_at"])
+                             or "open", s["break_minutes"])
+
+
+def edit_shift(conn, account, shift_id, start_hm, end_hm, break_minutes,
+               reason):
+    """A manager corrects a shift -- typically a housekeeper who forgot
+    End Shift.  Times are hotel-local; a reason is required; the old and
+    new values are kept in shift_edits.  Nobody corrects their own
+    shift; only payroll holders correct managers' shifts."""
+    services.require_cap(account, "timesheets.edit")
+    services.require_hotel_account(account)
+    s = services._row(conn, "shifts", shift_id, account["hotel_id"])
+    if s["account_id"] == account["id"]:
+        raise PermissionError("not your own shift")
+    person = conn.execute("SELECT * FROM accounts WHERE id=?",
+                          (s["account_id"],)).fetchone()
+    if not roles_mod.has_cap(account, "payroll.view") and \
+            person["role"] not in ("HOUSEKEEPER", "HKS", "CHECKER",
+                                   "FOS", "GSS", "MAINTENANCE"):
+        raise PermissionError("ask the General Manager")
+    reason = (reason or "").strip()[:200]
+    if len(reason) < 3:
+        raise ValueError(_("write the reason for the correction"))
+    hid = account["hotel_id"]
+    start = _hm_to_utc(conn, hid, s["date"], start_hm)
+    end = _hm_to_utc(conn, hid, s["date"], end_hm) if end_hm else None
+    if end and end <= start:
+        end = clock.iso(clock.to_local(conn, hid, end) + timedelta(days=1))
+    if end and clock.minutes_between(start, end) > 18 * 60:
+        raise ValueError(_("a shift cannot be longer than 18 hours"))
+    if end and end > _now():
+        raise ValueError(_("the end cannot be in the future"))
+    brk = int(break_minutes or 0)
+    if not 0 <= brk <= 240:
+        raise ValueError(_("break must be 0-240 minutes"))
+    before = _shift_snapshot(conn, hid, s)
+    if end and s["ended_at"] is None:
+        # closing a forgotten shift: close her break, hand rooms back
+        conn.execute("UPDATE shift_breaks SET ended_at=? WHERE shift_id=? "
+                     "AND ended_at IS NULL", (end, s["id"]))
+        _release_queue(conn, person, include_pinned=True)
+    conn.execute("UPDATE shifts SET started_at=?, ended_at=?, "
+                 "break_minutes=? WHERE id=?", (start, end, brk, s["id"]))
+    after = _shift_snapshot(conn, hid, conn.execute(
+        "SELECT * FROM shifts WHERE id=?", (s["id"],)).fetchone())
+    conn.execute("INSERT INTO shift_edits(hotel_id, shift_id, edited_by, "
+                 "edited_at, before, after, reason) VALUES (?,?,?,?,?,?,?)",
+                 (hid, s["id"], account["id"], _now(), before, after,
+                  reason))
+    conn.commit()
+    rebalance(conn, hid)
+
+
+def shifts_for_review(conn, account, date_from, date_to):
+    services.require_cap(account, "timesheets.edit")
+    return conn.execute(
+        "SELECT s.*, a.full_name, a.role, (SELECT COUNT(*) FROM shift_edits "
+        "e WHERE e.shift_id=s.id) AS edits FROM shifts s JOIN accounts a ON "
+        "a.id=s.account_id WHERE s.hotel_id=? AND (s.ended_at IS NULL OR "
+        "(s.date>=? AND s.date<=?)) ORDER BY s.ended_at IS NOT NULL, "
+        "s.date DESC, a.full_name", (account["hotel_id"], date_from,
+                                     date_to)).fetchall()
+
+
+def shift_history(conn, account, limit=50):
+    services.require_cap(account, "timesheets.edit")
+    return conn.execute(
+        "SELECT e.*, a.full_name AS editor, p.full_name AS person FROM "
+        "shift_edits e JOIN accounts a ON a.id=e.edited_by JOIN shifts s ON "
+        "s.id=e.shift_id JOIN accounts p ON p.id=s.account_id WHERE "
+        "e.hotel_id=? ORDER BY e.id DESC LIMIT ?",
+        (account["hotel_id"], limit)).fetchall()
+
+
+def set_hours_rule(conn, account, minus_breaks):
+    services.require_cap(account, "settings.manage")
+    conn.execute("UPDATE hotels SET hours_minus_breaks=? WHERE id=?",
+                 (1 if minus_breaks else 0, account["hotel_id"]))
+    conn.commit()
+
+
+# --------------------------------------------------- manager controls
+
+def set_priority(conn, account, day_room_id, value):
+    services.require_cap(account, "rooms.status")
+    dr = services._row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    conn.execute("UPDATE day_rooms SET priority=? WHERE id=?",
+                 (1 if value else 0, dr["id"]))
+    services._log(conn, account, dr["date"],
+                  "priority_on" if value else "priority_off", dr["room_id"])
+    conn.commit()
+    rebalance(conn, account["hotel_id"])
+
+
+def set_parked(conn, account, day_room_id, value):
+    """Guests still in the room: hold it out of every queue."""
+    services.require_cap(account, "rooms.status")
+    dr = services._row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if value and dr["status"] != "pending":
+        raise ValueError(_("cleaning already started"))
+    conn.execute("UPDATE day_rooms SET parked=?, offered=CASE WHEN ? THEN 0 "
+                 "ELSE offered END, assignee_id=CASE WHEN ? AND pinned=0 "
+                 "THEN NULL ELSE assignee_id END WHERE id=?",
+                 (1 if value else 0, 1 if value else 0, 1 if value else 0,
+                  dr["id"]))
+    services._log(conn, account, dr["date"],
+                  "parked_on" if value else "parked_off", dr["room_id"])
+    conn.commit()
+    rebalance(conn, account["hotel_id"])

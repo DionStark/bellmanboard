@@ -17,7 +17,7 @@ import threading
 import time
 from datetime import timedelta
 
-from . import auth, backup as backup_mod, clock, db, integrations
+from . import auth, backup as backup_mod, clock, db, hk, integrations
 from . import modules, opsconsole, pms, services
 
 
@@ -59,6 +59,8 @@ def run_once(db_path, backup_dir):
                               - timedelta(days=1)).isoformat())
                 for h in hotels)),
             ("pms_sync", 0, lambda: _pms_all(conn)),
+            ("hk_plan", 0, lambda: sum(
+                hk.rebalance(conn, h) or 0 for h in hotels)),
             ("pm_tickets", 60, lambda: sum(
                 modules.generate_due_tickets(conn, h) for h in hotels)),
             ("webhooks", 0, lambda: integrations.deliver_pending(conn)),

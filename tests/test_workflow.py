@@ -121,7 +121,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertFalse(roles.sees_timers(r), r)
         self.assertTrue(roles.has_cap("GSM", "daylog.view"))
         self.assertTrue(roles.has_cap("GSS", "daylog.view"))
-        self.assertEqual(roles.caps_for("HOUSEKEEPER"), set())
+        self.assertEqual(roles.caps_for("HOUSEKEEPER"), {"hk.work"})
         self.assertTrue(roles.has_cap("OPERATOR", "platform.view_hotels"))
         self.assertNotIn("SYSADMIN", roles.ROLES)
 
@@ -157,11 +157,17 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             services.set_staff_active(self.conn, self.gm, self.ids["gm"],
                                       False)
+        with self.assertRaises(ValueError):      # no e-mail, no login
+            services.create_staff(self.conn, self.gm, full_name="Lena",
+                                  role="HOUSEKEEPER", password="Lena-Pass-2026")
         hk = services.create_staff(self.conn, self.gm, full_name="Lena",
-                                   role="HOUSEKEEPER", phone="+1 403 555 0199")
-        row = self.conn.execute("SELECT email, password_hash, phone FROM "
-                                "accounts WHERE id=?", (hk,)).fetchone()
-        self.assertEqual((row[0], row[1], row[2]), (None, "", "14035550199"))
+                                   role="HOUSEKEEPER", username="Lena.K",
+                                   password="Lena-Pass-2026")
+        row = self.conn.execute("SELECT email, username, password_hash, "
+                                "must_change_password FROM accounts WHERE "
+                                "id=?", (hk,)).fetchone()
+        self.assertEqual((row[0], row[1], row[3]), (None, "lena.k", 1))
+        self.assertTrue(row[2])
 
     # --------------------------------------------------- spot checks
     def test_spot_checks_fire_pick_ready_room_and_go_missed(self):

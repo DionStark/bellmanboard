@@ -133,10 +133,10 @@ def bump_security_version(conn, account_id):
 def create_account(conn, *, email, full_name, role, password=None,
                    hotel_id=None, created_by=None, color="#2f5aa8",
                    lang="en", phone="", must_change=False,
-                   hourly_rate=0.0):
+                   hourly_rate=0.0, username=""):
     """Create a personal account.  Hotel roles require the role to be
-    enabled for that hotel.  Housekeepers get no password (no web
-    login) and need a WhatsApp phone number instead."""
+    enabled for that hotel.  Everyone signs in with a password, by
+    e-mail or -- for staff without e-mail -- by a login name."""
     if role not in roles_mod.ROLES:
         raise ValueError("unknown role: %s" % role)
     if roles_mod.scope(role) == "hotel":
@@ -149,28 +149,27 @@ def create_account(conn, *, email, full_name, role, password=None,
     elif hotel_id is not None:
         raise ValueError("platform roles do not belong to a hotel")
     phone = normalise_phone(phone)
-    if role in roles_mod.NO_WEB_LOGIN:
-        if not phone:
-            raise ValueError("a WhatsApp number is required")
-        email_value = None
-        pw_hash = ""
-    else:
-        email_value = (email or "").strip().lower()
-        if "@" not in email_value or len(email_value) > 254:
-            raise ValueError("a valid e-mail is required")
-        check_password_policy(password or "", email_value)
-        pw_hash = hash_password(password)
+    email_value = (email or "").strip().lower() or None
+    user_value = normalise_username(username) or None
+    if email_value is not None and ("@" not in email_value
+                                    or len(email_value) > 254):
+        raise ValueError("a valid e-mail is required")
+    if email_value is None and user_value is None:
+        raise ValueError("an e-mail or a login name is required")
+    check_password_policy(password or "", email_value or user_value)
+    pw_hash = hash_password(password)
     try:
         cur = conn.execute(
-            "INSERT INTO accounts(hotel_id, email, phone, full_name, role, "
-            "password_hash, must_change_password, hourly_rate, color, lang, "
-            "active, created_at, created_by) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)",
-            (hotel_id, email_value, phone, full_name.strip()[:120], role,
+            "INSERT INTO accounts(hotel_id, email, username, phone, "
+            "full_name, role, password_hash, must_change_password, "
+            "hourly_rate, color, lang, active, created_at, created_by) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
+            (hotel_id, email_value, user_value, phone,
+             full_name.strip()[:120], role,
              pw_hash, 1 if must_change else 0, float(hourly_rate or 0),
              color, lang, _iso(_now()), created_by))
     except sqlite3.IntegrityError:
-        raise ValueError("an account with this e-mail or phone exists")
+        raise ValueError("an account with this e-mail or login exists")
     conn.execute(
         "INSERT INTO account_security(account_id, session_version) "
         "VALUES (?, 1)", (cur.lastrowid,))
@@ -181,8 +180,22 @@ def create_account(conn, *, email, full_name, role, password=None,
 def normalise_phone(phone):
     digits = "".join(ch for ch in (phone or "") if ch.isdigit())
     if digits and not 8 <= len(digits) <= 15:
-        raise ValueError("the WhatsApp number must have 8-15 digits")
+        raise ValueError("the phone number must have 8-15 digits")
     return digits
+
+
+def normalise_username(name):
+    """Login names: 3-40 of a-z 0-9 . _ - (case-insensitive), never an
+    e-mail address (that goes in the e-mail field)."""
+    name = (name or "").strip().lower()
+    if not name:
+        return ""
+    if "@" in name or not 3 <= len(name) <= 40 or any(
+            not (ch.isalnum() and ch.isascii()) and ch not in "._-"
+            for ch in name):
+        raise ValueError("a login name has 3-40 letters, digits, dots, "
+                         "dashes or underscores")
+    return name
 
 
 # -------------------------------------------------------------- lockout
@@ -230,7 +243,8 @@ def authenticate(conn, email, password, ip=""):
     if is_locked(conn, email, ip):
         return None
     row = conn.execute(
-        "SELECT * FROM accounts WHERE email=?", (email,)).fetchone()
+        "SELECT * FROM accounts WHERE email=?" if "@" in email else
+        "SELECT * FROM accounts WHERE username=?", (email,)).fetchone()
     ok = False
     if row is not None and row["password_hash"]:
         ok = verify_password(password or "", row["password_hash"])
@@ -340,11 +354,7 @@ def set_role(conn, account_id, new_role, *, hotel_id):
         raise ValueError("role not enabled for this hotel")
     row = conn.execute("SELECT * FROM accounts WHERE id=?",
                        (account_id,)).fetchone()
-    if new_role in roles_mod.NO_WEB_LOGIN and not row["phone"]:
-        raise ValueError("a WhatsApp number is required for this role")
-    if row["role"] in roles_mod.NO_WEB_LOGIN and \
-            new_role not in roles_mod.NO_WEB_LOGIN and \
-            not (row["email"] and row["password_hash"]):
+    if not row["password_hash"]:
         raise ValueError("create a sign-in for this person first")
     conn.execute("UPDATE accounts SET role=? WHERE id=?",
                  (new_role, account_id))

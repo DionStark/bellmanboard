@@ -28,7 +28,7 @@ def _lang_links():
 def page_login(req):
     if req.account:
         raise Redirect(home_for(req.account))
-    error = _("Wrong email or password, or the account is not active.") \
+    error = _("Wrong login or password, or the account is not active.") \
         if req.query.get("error") else None
     note = req.query.get("ok")
     sso_hotels = req.conn.execute(
@@ -40,8 +40,9 @@ def page_login(req):
     inner = ('<form method="post" action="/login">%s%s<button class="btn '
              'gold wide" type="submit">%s</button></form>%s<div class="sub '
              'mt"><a href="/forgot">%s</a></div>%s'
-             % (field(_("Email"), '<input name="email" type="email" '
-                      'autocomplete="username" required>'),
+             % (field(_("E-mail or login"), '<input name="email" '
+                      'autocomplete="username" autocapitalize="none" '
+                      'spellcheck="false" required>'),
                 field(_("Password"), '<input name="password" type="password"'
                       ' autocomplete="current-password" required>'),
                 esc(_("Sign in")), sso, esc(_("Forgot your password?")),
@@ -380,7 +381,7 @@ def page_staff(req):
                 "id": p["id"], "active": "0" if p["active"] else "1"},
                 _("Deactivate") if p["active"] else _("Activate"),
                 "btn small danger" if p["active"] else "btn small"))
-            if p["role"] not in roles_mod.NO_WEB_LOGIN:
+            if True:
                 acts.append(
                     '<form method="post" action="/staff/password" '
                     'class="inline">%s<input type="hidden" name="id" '
@@ -393,18 +394,18 @@ def page_staff(req):
             acts.append(
                 '<form method="post" action="/staff/details" class="inline">'
                 '%s<input type="hidden" name="id" value="%d"><input '
-                'name="phone" value="%s" placeholder="WhatsApp" style="width:'
+                'name="phone" value="%s" placeholder="%s" style="width:'
                 '130px"> <input type="number" step="0.01" min="0" name="rate" '
                 'value="%s" style="width:80px" title="%s"> <button class="btn '
                 'small" type="submit">%s</button></form>'
-                % (csrf_field(acc), p["id"], esc(p["phone"]),
+                % (csrf_field(acc), p["id"], esc(p["phone"]), esc(_("Phone")),
                    esc(p["hourly_rate"]), esc(_("hourly rate")),
                    esc(_("Save"))))
         rows.append(['<span class="pill" style="background:%s;color:#fff">'
                      '&nbsp;</span> %s' % (esc(p["color"]),
                                            esc(p["full_name"])),
                      esc(roles_mod.title(p["role"])),
-                     esc(p["email"] or ("WhatsApp " + p["phone"])),
+                     esc(p["email"] or p["username"] or ""),
                      pill(_("active") if p["active"] else _("blocked"),
                           "green" if p["active"] else "gray"),
                      pill("2FA", "green") if p["totp_enabled"] else "",
@@ -412,38 +413,28 @@ def page_staff(req):
     body = card(table([_("Name"), _("Role"), _("Sign-in"), _("Status"), "",
                        ""], rows), _("People"))
     if manage:
-        login_roles = [r for r in enabled
-                       if r not in roles_mod.NO_WEB_LOGIN]
-        body += '<div class="grid grid-2">%s%s</div>' % (
-            card('<form method="post" action="/staff/create">%s%s%s%s%s%s'
-                 '<button class="btn gold" type="submit">%s</button></form>'
-                 % (csrf_field(acc),
-                    field(_("Full name"), '<input name="name" required>'),
-                    field(_("Role"), '<select name="role">%s</select>'
-                          % options([(r, roles_mod.title(r))
-                                     for r in login_roles])),
-                    field(_("Email"), '<input type="email" name="email" '
-                          'required>'),
-                    field(_("Temporary password"), '<input type="password" '
-                          'name="password" minlength="10" required>',
-                          _("The person changes it at first sign-in.")),
-                    field(_("Hourly rate"), '<input type="number" '
-                          'step="0.01" min="0" name="rate" value="0">'),
-                    esc(_("Create account"))), _("Panel account")),
-            card('<form method="post" action="/staff/create">%s<input '
-                 'type="hidden" name="role" value="HOUSEKEEPER">%s%s%s'
-                 '<button class="btn gold" type="submit">%s</button></form>'
-                 % (csrf_field(acc),
-                    field(_("Full name"), '<input name="name" required>'),
-                    field(_("Phone (WhatsApp)"), '<input name="phone" '
-                          'inputmode="tel" required placeholder="+1 403 555 '
-                          '0100">', _("Housekeepers work through the "
-                                      "WhatsApp bot and have no panel "
-                                      "sign-in.")),
-                    field(_("Hourly rate"), '<input type="number" '
-                          'step="0.01" min="0" name="rate" value="0">'),
-                    esc(_("Add housekeeper"))), _("Housekeeper"))
-            if "HOUSEKEEPER" in enabled else "")
+        body += card(
+            '<form method="post" action="/staff/create"><div class="grid '
+            'grid-2">%s%s%s%s%s%s%s%s</div><button class="btn gold" '
+            'type="submit">%s</button></form>'
+            % (csrf_field(acc),
+               field(_("Full name"), '<input name="name" required>'),
+               field(_("Role"), '<select name="role">%s</select>' % options(
+                   [(r, roles_mod.title(r)) for r in enabled])),
+               field(_("E-mail"), '<input type="email" name="email">',
+                     _("Leave empty for staff without e-mail.")),
+               field(_("Login name"), '<input name="username" '
+                     'autocapitalize="none" spellcheck="false" '
+                     'placeholder="maria.lopez">',
+                     _("For staff without e-mail, such as housekeepers.")),
+               field(_("Temporary password"), '<input type="password" '
+                     'name="password" minlength="10" required>',
+                     _("The person changes it at first sign-in.")),
+               field(_("Phone (optional)"), '<input name="phone" '
+                     'inputmode="tel">'),
+               field(_("Hourly rate"), '<input type="number" step="0.01" '
+                     'min="0" name="rate" value="0">'),
+               esc(_("Create account"))), _("New person"))
     return req.page(_("Staff"), body)
 
 
@@ -451,8 +442,9 @@ def act_staff_create(req):
     services.create_staff(req.conn, req.account, full_name=req.f("name"),
                           role=req.f("role"), email=req.f("email"),
                           phone=req.f("phone"), password=req.f("password"),
-                          hourly_rate=req.f("rate") or 0)
-    req.audit("staff_created", target=req.f("email") or req.f("phone"),
+                          hourly_rate=req.f("rate") or 0,
+                          username=req.f("username"))
+    req.audit("staff_created", target=req.f("email") or req.f("username"),
               detail=req.f("role"))
     raise Redirect("/staff", ("ok", _("Saved.")))
 

@@ -17,8 +17,10 @@ Owner decisions of 2026-12-07 (docs/DECISIONS.md) are baked in here:
   reports = only templates the GM assigned to the role.
 - Rooms Division Manager: FOM + EHK contours, statistics, timers; no
   hotel settings, no staff.
-- Housekeepers have NO web panel: they exist as staff (with a WhatsApp
-  number) who receive rooms; their channel is the WhatsApp bot.
+- Housekeepers sign in with a login and password like everyone else, but
+  they get no manager panel: only the mobile Housekeeping screens
+  (start/end shift, breaks, rooms with photos, laundry, public areas,
+  their weekly hours).  They never see cleaning times.
 - Operator = system administrator / support (the former Sysadmin role
   is merged into it).  The Operator always sees hotel data, read-only,
   and every look is written to the audit log.
@@ -45,19 +47,24 @@ ROLES = {
     "HOUSEKEEPER": ("Housekeeper", "hotel"),
 }
 
-# Roles that exist as staff but never sign in to the web panel.
-NO_WEB_LOGIN = {"HOUSEKEEPER"}
+# Roles that cannot sign in at all (none at present).
+NO_WEB_LOGIN = set()
+# Roles that sign in to the mobile Housekeeping screens only, never to
+# the manager panel (not offered as report recipients, assignees of
+# guest requests and the like).
+NO_PANEL = {"HOUSEKEEPER"}
 
 CAPS = [
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
     "day.manage", "timers.view",
     "floorplan.view", "tv.view", "alerts.view",
-    "stats.view", "stats.person", "payroll.view", "history.view",
+    "stats.view", "stats.person", "payroll.view", "timesheets.edit",
+    "history.view",
     "tickets.view", "tickets.create", "tickets.work", "tickets.manage",
     "guest_requests.view", "guest_requests.create",
     "guest_requests.manage",
     "supplies.view", "supplies.manage", "supplies.stock",
-    "laundry.view", "laundry.manage",
+    "laundry.view", "laundry.manage", "hk.work",
     "daylog.view", "handover.view", "handover.comment",
     "inspections.view", "inspections.perform",
     "photos.view", "photos.upload",
@@ -79,10 +86,11 @@ CAPS = [
 
 PLATFORM_CAPS = {"hotels.manage", "platform.tech", "platform.view_hotels"}
 
-_GM = set(CAPS) - PLATFORM_CAPS
+_GM = set(CAPS) - PLATFORM_CAPS - {"hk.work"}   # the phone app is HK only
 _STAFF_MGMT = {"staff.manage"}
 
 _FOM = {
+    "timesheets.edit",
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
     "day.manage", "timers.view", "floorplan.view", "tv.view",
     "alerts.view", "photos.view", "photos.upload",
@@ -98,6 +106,7 @@ _FOM = {
 }
 
 _EHK = {
+    "timesheets.edit",
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
     "day.manage", "timers.view", "floorplan.view", "tv.view",
     "alerts.view", "photos.view", "photos.upload",
@@ -171,7 +180,7 @@ ROLE_CAPS = {
         "announcements.view", "pm.view", "pm.manage",
         "rounds.view", "rounds.perform", "incidents.view",
     },
-    "HOUSEKEEPER": set(),
+    "HOUSEKEEPER": {"hk.work"},
 }
 
 # Vacation delegation: order of the steps below the GM (owner, 07.12).

@@ -215,7 +215,8 @@ def list_hotels(conn, account):
 
 def hotel_staff(conn, account, include_inactive=True):
     require_cap(account, "staff.view")
-    sql = ("SELECT id, email, phone, full_name, role, color, active, "
+    sql = ("SELECT id, email, username, phone, full_name, role, color, "
+           "active, "
            "hourly_rate, totp_enabled FROM accounts WHERE hotel_id=?")
     if not include_inactive:
         sql += " AND active=1"
@@ -239,10 +240,11 @@ def people_for_assignment(conn, account, roles):
 
 
 def create_staff(conn, account, *, full_name, role, email="", phone="",
-                 password="", hourly_rate=0):
-    """Only the General Manager (staff.manage) creates people.  Login
-    roles get a temporary password that must be changed at first
-    sign-in; housekeepers get a WhatsApp number and no login."""
+                 password="", hourly_rate=0, username=""):
+    """Only the General Manager (staff.manage) creates people.  Everyone
+    gets a temporary password that must be changed at first sign-in;
+    people without an e-mail (housekeepers, usually) sign in with a
+    login name instead."""
     require_cap(account, "staff.manage")
     require_hotel_account(account)
     if role not in roles_mod.assignable_roles(account["role"]):
@@ -250,8 +252,8 @@ def create_staff(conn, account, *, full_name, role, email="", phone="",
     return auth.create_account(
         conn, email=email, full_name=_text(full_name, 120, "name"),
         role=role, password=password or None, hotel_id=account["hotel_id"],
-        created_by=account["id"], phone=phone,
-        must_change=role not in roles_mod.NO_WEB_LOGIN,
+        created_by=account["id"], phone=phone, username=username,
+        must_change=True,
         hourly_rate=hourly_rate, color=_person_colour(conn, account))
 
 
@@ -287,8 +289,6 @@ def set_staff_active(conn, account, target_id, active):
 
 def reset_staff_password(conn, account, target_id, temp_password):
     target = _staff_target(conn, account, target_id)
-    if target["role"] in roles_mod.NO_WEB_LOGIN:
-        raise ValueError("this person has no web sign-in")
     auth.set_password(conn, target["id"], temp_password, must_change=True)
 
 
@@ -549,8 +549,16 @@ def load_day(conn, account, day, entries, source="manual", replace=False):
     Unknown room numbers are reported back, never created silently."""
     require_cap(account, "day.manage")
     require_hotel_account(account)
-    return _load_day(conn, account["hotel_id"], account, day, entries,
-                     source, replace)
+    res = _load_day(conn, account["hotel_id"], account, day, entries,
+                    source, replace)
+    _replan(conn, account["hotel_id"])
+    return res
+
+
+def _replan(conn, hotel_id):
+    """Re-plan housekeepers' queues after the board changed."""
+    from . import hk
+    hk.rebalance(conn, hotel_id)
 
 
 def _load_day(conn, hotel_id, actor, day, entries, source, replace):
@@ -670,16 +678,20 @@ def day_board(conn, account, day):
 def assign_room(conn, account, day_room_id, assignee_id):
     require_cap(account, "rooms.assign")
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if dr["status"] != "pending":
+        raise ValueError("cleaning already started")
     if assignee_id in ("", None, 0, "0"):
-        conn.execute("UPDATE day_rooms SET assignee_id=NULL WHERE id=?",
-                     (dr["id"],))
+        # back to the system: it will plan the room again
+        conn.execute("UPDATE day_rooms SET assignee_id=NULL, pinned=0, "
+                     "offered=0 WHERE id=?", (dr["id"],))
     else:
         target = _person(conn, account, assignee_id, ("HOUSEKEEPER",))
-        conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=?",
-                     (target["id"], dr["id"]))
+        conn.execute("UPDATE day_rooms SET assignee_id=?, pinned=1, "
+                     "offered=0 WHERE id=?", (target["id"], dr["id"]))
         _log(conn, account, dr["date"], "room_assigned", dr["room_id"],
              details=target["full_name"])
     conn.commit()
+    _replan(conn, account["hotel_id"])
 
 
 def set_room_flag(conn, account, day_room_id, flag, value):
@@ -696,6 +708,7 @@ def set_room_flag(conn, account, day_room_id, flag, value):
     _log(conn, account, dr["date"], "%s_%s" % (flag, "on" if value
                                                   else "off"), dr["room_id"])
     conn.commit()
+    _replan(conn, account["hotel_id"])
 
 
 def set_room_kind(conn, account, day_room_id, kind):
@@ -1077,7 +1090,7 @@ def assign_guest_request(conn, account, request_id, assignee_id):
     require_cap(account, "guest_requests.manage")
     req = _row(conn, "guest_requests", request_id, account["hotel_id"])
     target = _person(conn, account, assignee_id)
-    if target["role"] in roles_mod.NO_WEB_LOGIN:
+    if target["role"] in roles_mod.NO_PANEL:
         raise ValueError("pick a person with panel access")
     conn.execute(
         "UPDATE guest_requests SET assignee_id=?, status=CASE WHEN "

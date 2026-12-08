@@ -6,6 +6,13 @@ log, statistics, report templates with a reporting pyramid, supplies,
 planned maintenance, incidents, rounds, minibar, timesheet and payroll,
 an Operator console, and optional API / webhooks / single sign-on.
 
+**Housekeeping app** (`/hk`): housekeepers sign in on their phone with a
+login and password and get their rooms one at a time from the system --
+they never choose.  Start/End Shift, breaks, Rooms / Laundry / Public
+Areas, 3 photos before and after, Do Not Disturb, Maintenance with a
+photo, My Plan and weekly hours.  Managers steer the queue on the board
+(pin, priority, hold) and correct forgotten shifts on `/timesheets`.
+
 **Stack:** Python 3.11+ standard library only, SQLite. No packages to
 install.  Interface in English and French.
 

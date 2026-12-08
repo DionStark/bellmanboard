@@ -41,12 +41,12 @@ def make_fixture(path=None):
                                "America/Edmonton")
     ids["hotel"], ids["hotel_b"] = ha, hb
 
-    def mk(key, role, hotel=ha, email=None, phone=""):
+    def mk(key, role, hotel=ha, email=None, phone="", username=""):
         ids[key] = auth.create_account(
             conn, email=email if email is not None else
             "%s@test.example" % key, full_name=key.title(), role=role,
             password=PASSWORD, hotel_id=hotel, created_by=owner_id,
-            phone=phone)
+            phone=phone, username=username)
 
     for key, role in [("gm", "GM"), ("agm", "AGM"), ("om", "OM"),
                       ("rdm", "RDM"), ("fom", "FOM"), ("ehk", "EHK"),
@@ -54,8 +54,10 @@ def make_fixture(path=None):
                       ("gss", "GSS"), ("checker", "CHECKER"),
                       ("ivanov", "MAINTENANCE"), ("petrov", "MAINTENANCE")]:
         mk(key, role)
-    mk("maria", "HOUSEKEEPER", email="", phone="+14035550101")
-    mk("anna", "HOUSEKEEPER", email="", phone="+14035550102")
+    mk("maria", "HOUSEKEEPER", email="", phone="+14035550101",
+       username="maria")
+    mk("anna", "HOUSEKEEPER", email="", phone="+14035550102",
+       username="anna")
     mk("gm_b", "GM", hotel=hb)
     mk("fom_b", "FOM", hotel=hb)
     ids["operator"] = auth.create_account(
@@ -142,7 +144,9 @@ class Client:
             parts.append(("--%s\r\nContent-Disposition: form-data; "
                           "name=\"%s\"\r\n\r\n%s\r\n" % (boundary, k, v))
                          .encode())
-        for k, (fname, data) in files.items():
+        items = files.items() if isinstance(files, dict) else \
+            [(k, (fn, d)) for k, fn, d in files]
+        for k, (fname, data) in items:
             parts.append(("--%s\r\nContent-Disposition: form-data; "
                           "name=\"%s\"; filename=\"%s\"\r\nContent-Type: "
                           "application/octet-stream\r\n\r\n"

@@ -167,6 +167,15 @@ def _rooms_actions(req, rows, day):
                 "id": r["id"], "flag": "urgent",
                 "value": "0" if r["urgent"] else "1"},
                 _("Not urgent") if r["urgent"] else _("Urgent")))
+            if r["status"] == "pending":
+                acts.append(post_button(acc, "/rooms/priority", {
+                    "id": r["id"], "on": "0" if r["priority"] else "1",
+                    "back": "/rooms?date=%s" % day},
+                    _("Normal order") if r["priority"] else _("Priority")))
+                acts.append(post_button(acc, "/rooms/park", {
+                    "id": r["id"], "on": "0" if r["parked"] else "1",
+                    "back": "/rooms?date=%s" % day},
+                    _("Release") if r["parked"] else _("Guests in: hold")))
             acts.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "occupied",
                 "value": "0" if r["occupied"] else "1"},
@@ -195,12 +204,29 @@ def _rooms_actions(req, rows, day):
                      % (csrf_field(acc), r["id"], esc(_("Before")),
                         esc(_("After")), esc(_("Upload"))))
         _st, label, colour = display_state(r)
-        out.append([esc(r["number"]), pill(label, colour),
+        marks = "".join(pill(t, c) for t, c, on in (
+            (_("Priority"), "gold", r["priority"]),
+            (_("On hold"), "gray", r["parked"]),
+            (_("Paused"), "gray", r["paused_at"]),
+            (_("Pinned"), "blue", r["pinned"])) if on)
+        out.append([esc(r["number"]), pill(label, colour) + " " + marks,
                     esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
                     "".join(acts), assign, photo])
-    return card(table([_("Room"), _("Status"), _("Type"), _("Actions"),
-                       _("Assigned to"), _("Photo")], out),
-                _("Work on the board"))
+    from . import hk
+    crew = hk.on_shift(conn, acc["hotel_id"], None)
+    crew_html = ('<div class="sub" style="margin-bottom:10px">%s: %s</div>'
+                 % (esc(_("On shift")), esc(", ".join(
+                     "%s (%s%s)" % (p["full_name"], _({"rooms": "Rooms",
+                                    "laundry": "Laundry", "areas":
+                                    "Public Areas"}.get(p["activity"], "")),
+                                    ", " + _("break") if p["on_break"]
+                                    else "") for p in crew)
+                     or _("nobody yet")))) if can_assign else ""
+    return card(crew_html + table(
+        [_("Room"), _("Status"), _("Type"), _("Actions"),
+         _("Assigned to"), _("Photo")], out), _("Work on the board"),
+        _("The system plans housekeepers' rooms by itself. Assigning a "
+          "room by hand pins it to that person."))
 
 
 def act_room_start(req):
@@ -504,7 +530,12 @@ def page_tickets(req):
                esc(t["creator_name"]),
                esc(t["assignee_name"] or _("nobody assigned")),
                esc(_(t["status"].replace("_", " "))), timer,
-               esc(t["details"]), "".join(acts)))
+               esc(t["details"]) + "".join(
+                   ' <a href="/tickets/photo/%d" target="_blank" rel="noopener">'
+                   '%s</a>' % (ph["id"], esc(_("Photo")))
+                   for ph in conn.execute(
+                       "SELECT id FROM ticket_photos WHERE ticket_id=?",
+                       (t["id"],))), "".join(acts)))
     create = ""
     if roles_mod.has_cap(acc, "tickets.create"):
         rooms = services.list_rooms(conn, acc)
@@ -571,7 +602,7 @@ def page_guest_requests(req):
     can_manage = roles_mod.has_cap(acc, "guest_requests.manage")
     people = services.people_for_assignment(
         conn, acc, [r for r in roles_mod.hotel_roles()
-                    if r not in roles_mod.NO_WEB_LOGIN]) if can_manage else []
+                    if r not in roles_mod.NO_PANEL]) if can_manage else []
     out = []
     for g in rows:
         acts = []
@@ -1018,7 +1049,7 @@ def page_reports(req):
         if manage:
             assigned = reports.template_roles(conn, t["id"])
             enabled = [r for r in services.hotel_enabled_roles(
-                conn, acc["hotel_id"]) if r not in roles_mod.NO_WEB_LOGIN
+                conn, acc["hotel_id"]) if r not in roles_mod.NO_PANEL
                 and r != "GM"]
             role_btns = " ".join(
                 post_button(acc, "/reports/assign", {

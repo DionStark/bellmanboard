@@ -134,7 +134,7 @@ def assign_template(conn, account, template_id, role, assigned=True):
                         account["hotel_id"])
     if role not in services.hotel_enabled_roles(conn, account["hotel_id"]):
         raise ValueError("role not enabled for this hotel")
-    if role in roles_mod.NO_WEB_LOGIN:
+    if role in roles_mod.NO_PANEL:
         raise ValueError("this role has no panel")
     if assigned:
         conn.execute("INSERT OR IGNORE INTO report_template_roles("

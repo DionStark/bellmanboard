@@ -2,7 +2,7 @@
 
 Owner decisions of 07.12.2026 (docs/DECISIONS.md). ✓ = the role holds the capability. The server checks the capability on every route and again in the service layer.
 
-Housekeepers (HK) have no web panel: they are staff records with a WhatsApp number. During a GM vacation the nearest enabled step (AGM → OM → RDM → FOM) additionally holds every GM capability except `staff.manage`.
+Housekeepers (HK) sign in with a login and password to the phone app only (`hk.work`), never to the manager panel. During a GM vacation the nearest enabled step (AGM → OM → RDM → FOM) additionally holds every GM capability except `staff.manage`.
 
 | Capability | GM | AGM | OM | RDM | FOM | EHK | HKS | FOS | GSM | GSS | Chk | Mnt | HK | Own | Op |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -18,6 +18,7 @@ Housekeepers (HK) have no web panel: they are staff records with a WhatsApp numb
 | `stats.view` | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `stats.person` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `payroll.view` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `timesheets.edit` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | `history.view` | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `tickets.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |
 | `tickets.create` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |
@@ -31,6 +32,7 @@ Housekeepers (HK) have no web panel: they are staff records with a WhatsApp numb
 | `supplies.stock` | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |
 | `laundry.view` | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |
 | `laundry.manage` | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |
+| `hk.work` |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |
 | `daylog.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ | ✓ | ✓ |  |  |  |  |  |
 | `handover.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  | ✓ |  |  |  |
 | `handover.comment` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |

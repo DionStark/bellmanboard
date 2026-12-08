@@ -68,12 +68,12 @@ def cmd_seed_test(args):
                                      "America/Edmonton")
     made = []
 
-    def mk(email, name, role, phone=""):
+    def mk(email, name, role, username=""):
         aid = auth.create_account(
             conn, email=email, full_name=name, role=role,
             password=password, hotel_id=hotel_id, created_by=owner["id"],
-            phone=phone)
-        made.append((role, email or phone))
+            username=username)
+        made.append((role, email or username))
         return aid
 
     gm = mk("gm@test.example", "Grace Manager", "GM")
@@ -91,8 +91,9 @@ def cmd_seed_test(args):
         mk(email, name, role)
     ivanov = mk("ivanov@test.example", "Ivan Ivanov", "MAINTENANCE")
     petrov = mk("petrov@test.example", "Petr Petrov", "MAINTENANCE")
-    maria = mk(None, "Maria Housekeeper", "HOUSEKEEPER", "+14035550101")
-    mk(None, "Anna Housekeeper", "HOUSEKEEPER", "+14035550102")
+    mk(None, "Maria Housekeeper", "HOUSEKEEPER", "maria")
+    mk(None, "Anna Housekeeper", "HOUSEKEEPER", "anna")
+    mk(None, "Sofia Housekeeper", "HOUSEKEEPER", "sofia")
     gm_row = dict(conn.execute("SELECT * FROM accounts WHERE id=?",
                                (gm,)).fetchone())
     gm_row["_caps"] = services.effective_caps(conn, gm_row)
@@ -106,8 +107,6 @@ def cmd_seed_test(args):
         "101 checkout\n102 checkout\n103 stayover\n104 stayover dnd\n"
         "105 arrival\n201 checkout\n202 stayover\nWW-1 checkout"))
     board = services.day_board(conn, gm_row, day)
-    for row in board[:4]:
-        services.assign_room(conn, gm_row, row["id"], maria)
     t1 = services.create_ticket(conn, gm_row, "Leaking tap in bathroom",
                                 "Room 101", "urgent", board[0]["room_id"])
     services.assign_ticket(conn, gm_row, t1, ivanov)
@@ -118,7 +117,8 @@ def cmd_seed_test(args):
           % hotel_id)
     for role, login in made:
         print("  %-26s %s" % (roles_mod.title(role), login))
-    print("Housekeepers have no panel sign-in (WhatsApp numbers only).")
+    print("Housekeepers sign in with their login name on a phone and get "
+          "rooms from the system after Start Shift.")
     return 0
 
 

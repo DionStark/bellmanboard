@@ -216,13 +216,19 @@ class SecurityHttpTest(unittest.TestCase):
             {"photo": ("evil.html", b"<script>alert(1)</script>")})
         self.assertIn("err=", h.get("Location", ""))
 
-    def test_housekeeper_has_no_web_login(self):
-        self.conn.execute("UPDATE accounts SET email='hk@test.example', "
-                          "password_hash=? WHERE id=?",
-                          (auth.hash_password(PASSWORD), self.ids["anna"]))
-        self.conn.commit()
-        st, loc = Client(self.port).login("hk@test.example")
-        self.assertEqual(loc, "/login?error=1")
+    def test_housekeeper_signs_in_to_app_only(self):
+        c = Client(self.port)
+        st, loc = c.login("anna")
+        self.assertEqual(st, 303)
+        st, _t, h, _d = c.request("GET", "/")
+        self.assertEqual(h.get("Location"), "/hk")
+        st, page, _h, _d = c.request("GET", "/hk")
+        self.assertEqual(st, 200)
+        self.assertIn("Start Shift", page)
+        for path in ("/rooms", "/day", "/tickets", "/staff", "/settings",
+                     "/stats", "/history", "/hk-setup"):
+            st, _t, _h, _d = c.request("GET", path)
+            self.assertEqual(st, 403, path)
 
     def test_lockout_after_failures(self):
         for _i in range(auth.LOCK_EMAIL_AFTER):

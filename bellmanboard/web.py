@@ -67,6 +67,10 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .mobile-nav{display:none;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
 .mobile-nav a{white-space:nowrap;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;color:var(--navy);text-decoration:none}
 .mobile-nav a.active{background:var(--navy);color:#fff}
+@media (max-width:640px){
+.login-card input,.login-card button{min-height:50px;font-size:17px}
+.login-card{margin:0 !important;border:0;box-shadow:none;max-width:none !important}
+}
 """
 
 
@@ -98,6 +102,8 @@ def esc(value):
 NAV = [
     ("/rooms", "Rooms", "rooms.view", "fom-rooms", "Operations"),
     ("/day", "Day", "day.manage", "fom-today", "Operations"),
+    ("/hk-setup", "Housekeeping", "laundry.manage", "fom-handover",
+     "Operations"),
     ("/floorplan", "Floor plan", "floorplan.view", "gm-overview",
      "Operations"),
     ("/tickets", "Repair tickets", "tickets.view", "fom-maintenance",
@@ -126,6 +132,8 @@ NAV = [
     ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
     ("/history", "History", "history.view", "gm-reports", "Management"),
     ("/staff", "Staff", "staff.view", "gm-people", "Management"),
+    ("/timesheets", "Timesheets", "timesheets.edit", "gm-people",
+     "Management"),
     ("/payroll", "Timesheet & payroll", "payroll.view", "gm-people",
      "Management"),
     ("/room-stock", "Room stock", "roomstock.manage", "fom-rooms",
@@ -160,6 +168,8 @@ def nav_items(account):
 
 
 def home_for(account):
+    if account["role"] in roles_mod.NO_PANEL:
+        return "/hk"
     if roles_mod.has_cap(account, "hotels.manage"):
         return "/admin/hotels"
     if roles_mod.has_cap(account, "platform.tech"):
@@ -245,7 +255,7 @@ def auth_card(title, inner, error=None, note=None):
     err = '<div class="flash err">%s</div>' % esc(error) if error else ""
     ok = '<div class="flash ok">%s</div>' % esc(note) if note else ""
     return bare_page(title, (
-        '<div class="card card-pad" style="max-width:400px;margin:8vh auto">'
+        '<div class="card card-pad login-card" style="max-width:400px;margin:8vh auto">'
         '<div class="brand" style="margin-bottom:14px">'
         '<div class="monogram">BB</div><div><div class="brand-name">'
         'BellmanBoard</div><div class="brand-sub">%s</div></div></div>'
@@ -452,7 +462,9 @@ def parse_multipart(body, content_type):
         if name is None:
             continue
         if filename is not None:
-            files[name] = (os.path.basename(filename)[:120], data)
+            item = (os.path.basename(filename)[:120], data)
+            files.setdefault(name, item)
+            files.setdefault("_all", {}).setdefault(name, []).append(item)
         else:
             fields[name] = data.decode("utf-8", "replace")
     return fields, files
@@ -474,6 +486,8 @@ class App:
         from . import pages, adminpages
         pages.register(self)
         adminpages.register(self)
+        from . import hkpages
+        hkpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
@@ -811,6 +825,20 @@ class Request:
 
     def today(self):
         return services.today(self.conn, self.account)
+
+    def save_uploads(self, field_name, limit=6):
+        """Every image sent under one name (an <input multiple>)."""
+        out = []
+        items = [i for i in self.files.get("_all", {}).get(field_name, [])
+                 if i[1]][:limit]
+        for filename, data in items:
+            ctype, ext = services.sniff_image(data)
+            stored = "%s%s" % (secrets.token_hex(16), ext)
+            with open(os.path.join(self.h.server.app.storage_dir, stored),
+                      "wb") as fh:
+                fh.write(data)
+            out.append((stored, ctype))
+        return out
 
     def save_upload(self, field_name, kind="image"):
         if field_name not in self.files:

@@ -82,7 +82,7 @@ FR = {
     "Date": "Date", "From": "Du", "To": "Au", "Room": "Chambre",
     "Status": "Statut", "Assigned to": "Assignée à", "Note": "Note",
     "Title": "Titre", "Details": "Détails", "Name": "Nom",
-    "Role": "Rôle", "Phone (WhatsApp)": "Téléphone (WhatsApp)",
+    "Role": "Rôle", "Phone": "Téléphone",
     "Nothing here yet.": "Rien pour l'instant.",
     "Nothing found.": "Aucun résultat.",
     "Change password": "Changer le mot de passe",

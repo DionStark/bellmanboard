@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS hotels (
     spot_window_end TEXT NOT NULL DEFAULT '17:00',
     manual_day_upload INTEGER NOT NULL DEFAULT 1,
     planned_rooms INTEGER NOT NULL DEFAULT 0,
+    hours_minus_breaks INTEGER NOT NULL DEFAULT 1,
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0
@@ -40,13 +41,14 @@ CREATE TABLE IF NOT EXISTS hotel_roles (
     PRIMARY KEY (hotel_id, role)
 );
 
--- One account = one person.  Housekeepers are staff records without a
--- web login (their channel is the WhatsApp bot); `phone` is their
--- WhatsApp number.
+-- One account = one person.  Housekeepers usually have no
+-- e-mail and sign in with `username` instead; `phone` is a contact
+-- number only.
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER REFERENCES hotels(id),
     email TEXT UNIQUE,
+    username TEXT UNIQUE,
     phone TEXT NOT NULL DEFAULT '',
     full_name TEXT NOT NULL,
     role TEXT NOT NULL,
@@ -196,6 +198,11 @@ CREATE TABLE IF NOT EXISTS day_rooms (
     checked_by INTEGER REFERENCES accounts(id),
     checked_at TEXT,
     returned_count INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 0,       -- 1 = clean first
+    parked INTEGER NOT NULL DEFAULT 0,         -- guests still in: hold
+    pinned INTEGER NOT NULL DEFAULT 0,         -- assigned by a manager
+    offered INTEGER NOT NULL DEFAULT 0,        -- shown to the housekeeper
+    paused_at TEXT,                            -- set aside for URGENT
     UNIQUE (hotel_id, room_id, date)
 );
 CREATE INDEX IF NOT EXISTS ix_day_rooms_day ON day_rooms(hotel_id, date);
@@ -444,7 +451,72 @@ CREATE TABLE IF NOT EXISTS shifts (
     started_at TEXT NOT NULL,
     ended_at TEXT,
     break_minutes INTEGER NOT NULL DEFAULT 0,
-    recorded_by INTEGER REFERENCES accounts(id)
+    recorded_by INTEGER REFERENCES accounts(id),
+    activity TEXT NOT NULL DEFAULT '',          -- rooms | laundry | areas
+    source TEXT NOT NULL DEFAULT 'manual'       -- manual | app
+);
+
+-- Every manager correction of a shift (forgotten End Shift and the like).
+CREATE TABLE IF NOT EXISTS shift_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    edited_by INTEGER NOT NULL REFERENCES accounts(id),
+    edited_at TEXT NOT NULL,
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shift_breaks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+);
+
+-- Laundry checklist items and public-area zones, set once per hotel.
+CREATE TABLE IF NOT EXISTS hk_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    kind TEXT NOT NULL,                         -- laundry | area
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS hk_task_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    task_id INTEGER NOT NULL REFERENCES hk_tasks(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    started_at TEXT NOT NULL,
+    done_at TEXT
+);
+
+-- What each housekeeper does today (rooms | laundry | areas): set by a
+-- manager or by the system, never by the housekeeper.
+CREATE TABLE IF NOT EXISTS hk_day_plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    activity TEXT NOT NULL DEFAULT 'rooms',
+    set_by INTEGER REFERENCES accounts(id),    -- NULL = the system
+    set_at TEXT NOT NULL,
+    UNIQUE (hotel_id, date, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS ticket_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    stored_name TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
+    uploaded_at TEXT NOT NULL
 );
 
 -- GM vacation windows (delegation to the nearest enabled step below).
@@ -637,8 +709,28 @@ def _m3_planned_rooms(conn):
                      "NOT NULL DEFAULT 0")
 
 
-SCHEMA_VERSION = 3
-MIGRATIONS = [(3, [_m3_planned_rooms])]
+def _m4_housekeeping_app(conn):
+    adds = [
+        ("accounts", "username", "TEXT"),
+        ("hotels", "hours_minus_breaks", "INTEGER NOT NULL DEFAULT 1"),
+        ("day_rooms", "priority", "INTEGER NOT NULL DEFAULT 0"),
+        ("day_rooms", "parked", "INTEGER NOT NULL DEFAULT 0"),
+        ("day_rooms", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+        ("day_rooms", "offered", "INTEGER NOT NULL DEFAULT 0"),
+        ("day_rooms", "paused_at", "TEXT"),
+        ("shifts", "activity", "TEXT NOT NULL DEFAULT ''"),
+        ("shifts", "source", "TEXT NOT NULL DEFAULT 'manual'"),
+    ]
+    for table, col, decl in adds:
+        if col not in _columns(conn, table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                         % (table, col, decl))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username "
+                 "ON accounts(username)")
+
+
+SCHEMA_VERSION = 4
+MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app])]
 
 
 def _columns(conn, table):

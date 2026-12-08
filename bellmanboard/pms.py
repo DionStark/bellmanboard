@@ -259,6 +259,7 @@ def import_data(conn, hotel_id, data, fmt, profile, trigger, actor=None):
         day = clock.hotel_today(conn, hotel_id)
         result = services._load_day(conn, hotel_id, actor, day, entries,
                                     "pms", False)
+        services._replan(conn, hotel_id)
         detail = "%d mapped, %d updated" % (len(entries), result["updated"])
         if result["unknown"]:
             detail += "; rooms not in the room stock: %s" % ", ".join(
