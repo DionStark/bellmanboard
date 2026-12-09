@@ -36,6 +36,8 @@ MAX_UPLOAD = 25 * 1024 * 1024
 _CSS = None
 _ICONS = None
 _EXTRA_CSS = """
+.pill.gold{background:var(--amber-bg);color:var(--amber)}
+
 /* Room tiles in their status colour everywhere (board, floor plan, TV) */
 .room.st-ready{background:var(--green-bg);border-color:#a9d6bb}
 .room.st-toclean{background:var(--amber-bg);border-color:#e6cf9c}
@@ -159,6 +161,7 @@ NAV = [
     ("/staff", "Staff", "staff.view", "gm-people", "Management"),
     ("/staffing", "Staffing", "staffing.approve", "gm-people",
      "Management"),
+    ("/training", "Training", "training.manage", "gm-people", "Management"),
     ("/timesheets", "Timesheets", "timesheets.edit", "gm-people",
      "Management"),
     ("/payroll", "Timesheet & payroll", "payroll.view", "gm-people",

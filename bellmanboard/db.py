@@ -487,6 +487,31 @@ CREATE TABLE IF NOT EXISTS shifts (
     start_geo TEXT NOT NULL DEFAULT ''          -- ok far denied none unset
 );
 
+-- A manager sends a housekeeper to help on another's room (rush).
+CREATE TABLE IF NOT EXISTS hk_help (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    day_room_id INTEGER NOT NULL REFERENCES day_rooms(id),
+    helper_id INTEGER NOT NULL REFERENCES accounts(id),
+    requested_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    cancelled INTEGER NOT NULL DEFAULT 0
+);
+
+-- Training days: a trainer (manager or housekeeper) teaches a new person.
+CREATE TABLE IF NOT EXISTS training_days (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    trainer_id INTEGER NOT NULL REFERENCES accounts(id),
+    trainee_id INTEGER REFERENCES accounts(id),
+    note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL
+);
+
 -- Shifts the GM approved for a coming day (staffing plan).
 CREATE TABLE IF NOT EXISTS scheduled_shifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

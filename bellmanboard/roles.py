@@ -59,7 +59,7 @@ CAPS = [
     "day.manage", "timers.view",
     "floorplan.view", "tv.view", "alerts.view",
     "stats.view", "stats.person", "payroll.view", "timesheets.edit",
-    "staffing.approve",
+    "staffing.approve", "training.manage",
     "history.view",
     "tickets.view", "tickets.create", "tickets.work", "tickets.manage",
     "guest_requests.view", "guest_requests.create",
@@ -91,6 +91,7 @@ _GM = set(CAPS) - PLATFORM_CAPS - {"hk.work"}   # the phone app is HK only
 _STAFF_MGMT = {"staff.manage"}
 
 _FOM = {
+    "training.manage",
     "inspections.view", "inspections.perform",   # checks without a Room Checker
     "timesheets.edit",
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
@@ -108,6 +109,7 @@ _FOM = {
 }
 
 _EHK = {
+    "training.manage",
     "timesheets.edit",
     "rooms.view", "rooms.clean", "rooms.status", "rooms.assign",
     "day.manage", "timers.view", "floorplan.view", "tv.view",

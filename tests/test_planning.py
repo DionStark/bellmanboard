@@ -180,6 +180,56 @@ class PlanningRulesTest(unittest.TestCase):
         self.assertEqual(len(s["not_ready"]), 5)
         self.assertEqual(s["per_person"][0][:2], ("Maria", 1))
 
+    def test_manager_sends_help_and_it_is_released(self):
+        hk.start_shift(self.conn, self.maria, "rooms")
+        hk.start_shift(self.conn, self.anna, "rooms")
+        mroom, _m = hk.current(self.conn, self.maria)
+        hk.start_room(self.conn, self.maria, mroom["id"])
+        aroom, _m = hk.current(self.conn, self.anna)
+        hk.start_room(self.conn, self.anna, aroom["id"])
+        with self.assertRaises(PermissionError):
+            hk.send_help(self.conn, self.maria, mroom["id"], self.ids["anna"])
+        hk.send_help(self.conn, self.gm, mroom["id"], self.ids["anna"])
+        room, mode = hk.current(self.conn, self.anna)
+        self.assertEqual((room["id"], mode), (mroom["id"], "help"))
+        self.assertTrue(self.conn.execute(
+            "SELECT paused_at FROM day_rooms WHERE id=?",
+            (aroom["id"],)).fetchone()[0])            # her room waits
+        h = hk.open_help(self.conn, self.anna)
+        hk.start_help(self.conn, self.anna, h["id"])
+        with self.assertRaises(ValueError):           # busy helping
+            hk.end_shift(self.conn, self.anna)
+        hk.add_photos(self.conn, self.maria, mroom["id"],
+                      [("p%d.jpg" % i, "image/jpeg") for i in range(6)]) \
+            if hk.photos_needed(mroom["kind"]) != (0, 0) else \
+            hk.stop_room(self.conn, self.maria, mroom["id"])
+        self.assertIsNone(hk.open_help(self.conn, self.anna))
+        n = self.conn.execute(
+            "SELECT COUNT(*) FROM cleaning_sessions WHERE cleaner_id=? AND "
+            "helping=1 AND finished_at IS NOT NULL",
+            (self.ids["anna"],)).fetchone()[0]
+        self.assertEqual(n, 1)
+        room, mode = hk.current(self.conn, self.anna)
+        self.assertEqual((room["id"], mode), (aroom["id"], "resume"))
+
+    def test_training_day(self):
+        day = services.today(self.conn, self.gm)
+        ehk = acct(self.conn, self.ids["ehk"])
+        with self.assertRaises(PermissionError):
+            hk.set_training(self.conn, self.maria, day, self.ids["maria"])
+        hk.set_training(self.conn, ehk, day, self.ids["maria"],
+                        self.ids["anna"], "first day")
+        with self.assertRaises(ValueError):           # one per day
+            hk.set_training(self.conn, ehk, day, self.ids["maria"])
+        hk.set_training(self.conn, ehk, day, self.ids["fom"], None, "FOS")
+        self.assertEqual(hk.training_today(self.conn, self.anna)[0],
+                         "trainee")
+        hk.start_shift(self.conn, self.maria, "rooms")
+        hk.start_shift(self.conn, self.anna, "rooms")
+        self.assertEqual(self.mine(self.anna), [])   # works beside trainer
+        self.assertEqual(len(self.mine(self.maria)), 6)
+        self.assertEqual(len(hk.trainings(self.conn, self.hid, day)), 2)
+
     def test_maintenance_takes_untaken_ticket(self):
         mt = acct(self.conn, self.ids["ivanov"])
         tid = services.create_ticket(self.conn, self.gm, "Leak", "", "urgent",
@@ -208,7 +258,7 @@ class PlanningHttpTest(unittest.TestCase):
         g = Client(self.port)
         g.login("gm@test.example")
         for path in ("/plans", "/staffing", "/reports/daily", "/fix",
-                     "/hk-setup"):
+                     "/hk-setup", "/training"):
             st, page, _h, _d = g.request("GET", path)
             self.assertEqual(st, 200, path)
         st, _t, h, data = g.request("GET", "/reports/daily.xlsx")

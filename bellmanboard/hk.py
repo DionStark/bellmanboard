@@ -36,6 +36,7 @@ FLOOR_CHANGE_PENALTY = 6        # minutes: keeps a person on one floor
 # Departures first (they are sold tonight), then arrivals, then stayovers
 # (guests are often still in during the morning).
 KIND_RANK = {"checkout": 0, "arrival": 1, "stayover_full": 2, "stayover": 2}
+TRAINER_SHARE = 0.75            # a trainer gets a quarter less work
 GUESTS_IN_RETRY = 30            # minutes before a "guests still in" room
                                 # comes back into the queues
 _ACTOR_CAPS = {"hk.work", "rooms.view", "rooms.clean", "photos.upload",
@@ -149,6 +150,9 @@ def open_work(conn, account):
             "dr.assignee_id=? AND dr.status='in_progress'",
             (account["hotel_id"], account["id"])):
         out.append(("room", r["number"], r["id"]))
+    h = open_help(conn, account)
+    if h is not None and h["started_at"]:
+        out.append(("help", h["number"], h["day_room_id"]))
     for t in conn.execute(
             "SELECT m.id, t.name FROM hk_task_marks m JOIN hk_tasks t ON "
             "t.id=m.task_id WHERE m.hotel_id=? AND m.account_id=? AND "
@@ -219,7 +223,8 @@ def end_shift(conn, account):
     work = open_work(conn, act)
     if work:
         kind, name, _id = work[0]
-        raise ValueError((_("finish room %s first") if kind == "room"
+        raise ValueError((_("finish room %s first") if kind in ("room",
+                                                                "help")
                           else _("finish %s first")) % name)
     now = _now()
     br = open_break(conn, shift)
@@ -311,11 +316,14 @@ def rebalance(conn, hotel_id):
     possible.  URGENT rooms are handed out first (see _dispatch_urgent).
     Safe to call at any time and from anywhere."""
     day = _today(conn, hotel_id)
+    trainees = _trainees_today(conn, hotel_id)
+    trainers = _trainers_today(conn, hotel_id)
     # "guests still in" holds expire by themselves
     conn.execute("UPDATE day_rooms SET parked=0, hold_until=NULL WHERE "
                  "hotel_id=? AND parked=1 AND hold_until IS NOT NULL AND "
                  "hold_until<=?", (hotel_id, _now()))
-    workers = on_shift(conn, hotel_id)
+    # a trainee works beside her trainer: no rooms of her own
+    workers = [w for w in on_shift(conn, hotel_id) if w["id"] not in trainees]
     ids = {w["id"] for w in workers}
     rows = _board_rows(conn, hotel_id, day)
 
@@ -329,7 +337,8 @@ def rebalance(conn, hotel_id):
     if not workers:
         conn.commit()
         return
-    _dispatch_urgent(conn, hotel_id, day, workers)
+    _dispatch_urgent(conn, hotel_id, day,
+                     [w for w in workers if w["id"] not in trainers])
     rows = _board_rows(conn, hotel_id, day)
 
     load = {w["id"]: 0.0 for w in workers}
@@ -355,11 +364,12 @@ def rebalance(conn, hotel_id):
     movable.sort(key=lambda x: (-x[0]["priority"], -x[0]["urgent"],
                                 KIND_RANK.get(x[0]["kind"], 3),
                                 _floor_key(x[0])))
+    capacity = {w: (TRAINER_SHARE if w in trainers else 1.0) for w in load}
     for r, mins in movable:
         floor = _floor_key(r)[:2]
         best = min(load, key=lambda w: (
-            load[w] + (FLOOR_CHANGE_PENALTY if last_floor[w] not in
-                       (None, floor) else 0), w))
+            (load[w] + (FLOOR_CHANGE_PENALTY if last_floor[w] not in
+                        (None, floor) else 0)) / capacity[w], w))
         load[best] += mins
         last_floor[best] = floor
         if r["assignee_id"] != best:
@@ -470,6 +480,9 @@ def current(conn, account):
     next | waiting.  The room shown is fixed (offered) so a re-plan
     cannot move it away while she walks there."""
     act = _actor(account)
+    h = open_help(conn, act)
+    if h is not None:
+        return _room(conn, h["day_room_id"]), "help"
     queue = [r for r in my_queue(conn, act) if _available(r)]
     if not queue:
         return None, "waiting"
@@ -637,6 +650,7 @@ def stop_room(conn, account, day_room_id):
 
 
 def _finish(conn, act, dr):
+    close_room_help(conn, dr["id"])
     services.finish_clean(conn, act, dr["id"])
     conn.execute("UPDATE day_rooms SET offered=0, urgent=0 WHERE id=?",
                  (dr["id"],))
@@ -1334,3 +1348,192 @@ def give_room(conn, account, day_room_id, person_id):
     conn.execute("UPDATE day_rooms SET queue_pos=NULL, dnd=0, parked=0, "
                  "hold_until=NULL WHERE id=?", (int(day_room_id),))
     conn.commit()
+
+
+# ------------------------------------------------------------ help
+
+def open_help(conn, account):
+    return conn.execute(
+        "SELECT h.*, dr.room_id, r.number, a.full_name AS owner_name FROM "
+        "hk_help h JOIN day_rooms dr ON dr.id=h.day_room_id JOIN rooms r ON "
+        "r.id=dr.room_id LEFT JOIN accounts a ON a.id=dr.assignee_id WHERE "
+        "h.helper_id=? AND h.hotel_id=? AND h.finished_at IS NULL AND "
+        "h.cancelled=0 ORDER BY h.id LIMIT 1",
+        (account["id"], account["hotel_id"])).fetchone()
+
+
+def _pause_current(conn, hotel_id, person_id):
+    now = _now()
+    for cur in conn.execute(
+            "SELECT id FROM day_rooms WHERE hotel_id=? AND assignee_id=? AND "
+            "status='in_progress' AND paused_at IS NULL",
+            (hotel_id, person_id)).fetchall():
+        conn.execute("UPDATE cleaning_sessions SET finished_at=? WHERE "
+                     "day_room_id=? AND finished_at IS NULL AND cleaner_id=?",
+                     (now, cur["id"], person_id))
+        conn.execute("UPDATE day_rooms SET paused_at=? WHERE id=?",
+                     (now, cur["id"]))
+    conn.execute("UPDATE day_rooms SET offered=0 WHERE hotel_id=? AND "
+                 "assignee_id=? AND status='pending' AND offered=1 AND "
+                 "urgent=0", (hotel_id, person_id))
+
+
+def send_help(conn, account, day_room_id, helper_id):
+    """A manager sends a housekeeper to help on someone's room (a room
+    that must be ready fast).  Her own room is paused and resumed after."""
+    services.require_cap(account, "rooms.assign")
+    hid = account["hotel_id"]
+    dr = services._row(conn, "day_rooms", day_room_id, hid)
+    if dr["status"] not in ("pending", "in_progress"):
+        raise ValueError(_("this room is already cleaned"))
+    helper = conn.execute("SELECT * FROM accounts WHERE id=? AND hotel_id=? "
+                          "AND role='HOUSEKEEPER' AND active=1",
+                          (int(helper_id), hid)).fetchone()
+    if helper is None:
+        raise PermissionError("pick a housekeeper of this hotel")
+    if helper["id"] == dr["assignee_id"]:
+        raise ValueError(_("this is already her room"))
+    shift = open_shift(conn, helper)
+    if shift is None:
+        raise ValueError(_("%s is not on shift") % helper["full_name"])
+    if open_break(conn, shift):
+        raise ValueError(_("%s is on a break") % helper["full_name"])
+    if open_help(conn, helper):
+        raise ValueError(_("%s is already helping") % helper["full_name"])
+    _pause_current(conn, hid, helper["id"])
+    conn.execute("INSERT INTO hk_help(hotel_id, day_room_id, helper_id, "
+                 "requested_by, created_at) VALUES (?,?,?,?,?)",
+                 (hid, dr["id"], helper["id"], account["id"], _now()))
+    services._log(conn, account, dr["date"], "help_sent", dr["room_id"],
+                  details=helper["full_name"])
+    conn.commit()
+
+
+def start_help(conn, account, help_id):
+    act = _actor(account)
+    h = open_help(conn, act)
+    if h is None or h["id"] != int(help_id):
+        raise ValueError(_("no help request"))
+    if h["started_at"]:
+        return
+    now = _now()
+    conn.execute("UPDATE hk_help SET started_at=? WHERE id=?", (now, h["id"]))
+    conn.execute("INSERT INTO cleaning_sessions(hotel_id, day_room_id, "
+                 "cleaner_id, recorded_by, started_at, helping) VALUES "
+                 "(?,?,?,?,?,1)", (act["hotel_id"], h["day_room_id"],
+                                   act["id"], act["id"], now))
+    conn.commit()
+
+
+def finish_help(conn, account, help_id):
+    act = _actor(account)
+    h = open_help(conn, act)
+    if h is None or h["id"] != int(help_id):
+        raise ValueError(_("no help request"))
+    _close_help(conn, h["id"], h["day_room_id"], act["id"])
+    conn.commit()
+    rebalance(conn, act["hotel_id"])
+
+
+def _close_help(conn, help_id, day_room_id, helper_id):
+    now = _now()
+    conn.execute("UPDATE hk_help SET finished_at=? WHERE id=?",
+                 (now, help_id))
+    conn.execute("UPDATE cleaning_sessions SET finished_at=? WHERE "
+                 "day_room_id=? AND cleaner_id=? AND helping=1 AND "
+                 "finished_at IS NULL", (now, day_room_id, helper_id))
+
+
+def close_room_help(conn, day_room_id):
+    """The room is finished: everybody helping there is released."""
+    for h in conn.execute("SELECT id, helper_id FROM hk_help WHERE "
+                          "day_room_id=? AND finished_at IS NULL AND "
+                          "cancelled=0", (day_room_id,)).fetchall():
+        _close_help(conn, h["id"], day_room_id, h["helper_id"])
+
+
+def helpers_of(conn, day_room_id):
+    return [r["full_name"] for r in conn.execute(
+        "SELECT a.full_name FROM hk_help h JOIN accounts a ON "
+        "a.id=h.helper_id WHERE h.day_room_id=? AND h.finished_at IS NULL "
+        "AND h.cancelled=0", (day_room_id,))]
+
+
+# ---------------------------------------------------------- training
+
+def set_training(conn, account, day, trainer_id, trainee_id=None, note=""):
+    """A manager makes someone (manager or housekeeper) a trainer for a
+    day, optionally with the new person they teach."""
+    services.require_cap(account, "training.manage")
+    services.require_hotel_account(account)
+    hid = account["hotel_id"]
+    day = services._date(day)
+
+    def person(pid):
+        p = conn.execute("SELECT * FROM accounts WHERE id=? AND hotel_id=? "
+                         "AND active=1", (int(pid), hid)).fetchone()
+        if p is None:
+            raise PermissionError("another hotel")
+        return p
+    trainer = person(trainer_id)
+    trainee = person(trainee_id) if trainee_id else None
+    if trainee and trainee["id"] == trainer["id"]:
+        raise ValueError(_("a trainer cannot train themselves"))
+    if conn.execute("SELECT 1 FROM training_days WHERE hotel_id=? AND date=? "
+                    "AND (trainer_id=? OR trainee_id=?)",
+                    (hid, day, trainer["id"], trainer["id"])).fetchone():
+        raise ValueError(_("%s already has a training that day")
+                         % trainer["full_name"])
+    conn.execute("INSERT INTO training_days(hotel_id, date, trainer_id, "
+                 "trainee_id, note, created_by, created_at) VALUES "
+                 "(?,?,?,?,?,?,?)", (hid, day, trainer["id"],
+                                     trainee["id"] if trainee else None,
+                                     (note or "").strip()[:200],
+                                     account["id"], _now()))
+    services._log(conn, account, day, "training_set", None,
+                  details=trainer["full_name"])
+    conn.commit()
+
+
+def delete_training(conn, account, training_id):
+    services.require_cap(account, "training.manage")
+    t = services._row(conn, "training_days", training_id,
+                      account["hotel_id"])
+    conn.execute("DELETE FROM training_days WHERE id=?", (t["id"],))
+    conn.commit()
+
+
+def trainings(conn, hotel_id, date_from, date_to=None):
+    return conn.execute(
+        "SELECT t.*, a.full_name AS trainer, a.role AS trainer_role, "
+        "b.full_name AS trainee, b.role AS trainee_role FROM training_days t "
+        "JOIN accounts a ON a.id=t.trainer_id LEFT JOIN accounts b ON "
+        "b.id=t.trainee_id WHERE t.hotel_id=? AND t.date>=? AND t.date<=? "
+        "ORDER BY t.date, a.full_name",
+        (hotel_id, date_from, date_to or date_from)).fetchall()
+
+
+def training_today(conn, account):
+    """('trainer', row) or ('trainee', row) for today, or (None, None)."""
+    day = _today(conn, account["hotel_id"])
+    r = conn.execute(
+        "SELECT t.*, a.full_name AS trainer, b.full_name AS trainee FROM "
+        "training_days t JOIN accounts a ON a.id=t.trainer_id LEFT JOIN "
+        "accounts b ON b.id=t.trainee_id WHERE t.hotel_id=? AND t.date=? "
+        "AND (t.trainer_id=? OR t.trainee_id=?)",
+        (account["hotel_id"], day, account["id"], account["id"])).fetchone()
+    if r is None:
+        return None, None
+    return ("trainer" if r["trainer_id"] == account["id"] else "trainee"), r
+
+
+def _trainees_today(conn, hotel_id):
+    return {r["trainee_id"] for r in conn.execute(
+        "SELECT trainee_id FROM training_days WHERE hotel_id=? AND date=? "
+        "AND trainee_id IS NOT NULL", (hotel_id, _today(conn, hotel_id)))}
+
+
+def _trainers_today(conn, hotel_id):
+    return {r["trainer_id"] for r in conn.execute(
+        "SELECT trainer_id FROM training_days WHERE hotel_id=? AND date=?",
+        (hotel_id, _today(conn, hotel_id)))}

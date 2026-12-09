@@ -221,7 +221,12 @@ def _signature(conn, acc):
              shift["activity"] if shift else "",
              "b" if shift and hk.open_break(conn, shift) else ""]
     alert = ""
-    if shift and shift["activity"] == "rooms" and not hk.open_break(
+    h = hk.open_help(conn, acc) if shift else None
+    if h is not None:
+        parts += ["help", str(h["id"]), str(bool(h["started_at"]))]
+        if not h["started_at"]:
+            alert = _("Help needed: room %s") % h["number"]
+    elif shift and shift["activity"] == "rooms" and not hk.open_break(
             conn, shift):
         q = hk.my_queue(conn, acc)
         if q:
@@ -287,6 +292,15 @@ def _home(req):
                     (_("Today you are on shift from %s") if nxt[0] == today
                      else _("Next shift: %s from %s") % (nxt[0], "%s"))
                     % nxt[1])))
+    role, tr = hk.training_today(req.conn, acc)
+    if role:
+        plan += ('<div class="card pad" style="display:flex;gap:14px;align-'
+                 'items:center"><span style="color:#64449b">%s</span><div><b>'
+                 '%s</b></div></div>' % (ic("list", 24), esc(
+                     (_("Today you are a trainer for %s") % tr["trainee"])
+                     if role == "trainer" and tr["trainee"] else
+                     _("Today you are a trainer") if role == "trainer" else
+                     _("Training day with %s") % tr["trainer"])))
     body = ('<h1 style="font-size:30px;margin-top:10px">%s</h1><p class="muted"'
             ' style="font-size:18px;margin:0">%s</p>%s<div class="card pad" '
             'style="display:flex;gap:14px;align-items:flex-start"><span '
@@ -366,8 +380,49 @@ def _photo_form(acc, room_id, label):
 
 def _rooms(req, shift):
     acc, conn = req.account, req.conn
+    role, tr = hk.training_today(conn, acc)
+    if role == "trainee":
+        trainer = {"id": tr["trainer_id"], "hotel_id": acc["hotel_id"]}
+        rows = "".join(
+            '<div class="row" style="cursor:default"><span class="t" style='
+            '"font:600 20px ui-monospace,monospace">%s</span><span class='
+            '"muted small">%s</span></div>'
+            % (esc(r["number"]), esc(_(KIND.get(r["kind"], ""))))
+            for r in hk.my_queue(conn, trainer)[:12])
+        body = ('<div class="card pad center"><div class="circle" style="'
+                'background:#e6edf8;color:#2f5aa8;margin-top:0">%s</div><h1>'
+                '%s</h1><p class="muted" style="font-size:17px">%s</p></div>'
+                '<div class="card list">%s</div>'
+                % (ic("list", 40), esc(_("Training day with %s")
+                                       % tr["trainer"]),
+                   esc(_("Work beside your trainer and learn. Your trainer's "
+                         "rooms today:")),
+                   rows or '<div class="pad muted">%s</div>'
+                   % esc(_("No rooms yet."))))
+        return _page(req, body, _("Training"), _top(req, _status(shift)),
+                     '<a class="btn" href="/hk">%s</a><a class="btn" href='
+                     '"/hk/more">%s%s</a>' % (esc(_("Refresh")), ic("dots", 20),
+                                              esc(_("More Actions"))))
     room, mode = hk.current(conn, acc)
     top = _top(req, _status(shift))
+    if mode == "help":
+        h = hk.open_help(conn, acc)
+        body = ('<div class="urgent" style="background:#2f5aa8">%s%s</div>'
+                '<div class="card pad center" style="padding:26px 22px"><div '
+                'class="muted">%s</div><div class="big">%s</div><div style="'
+                'font-size:18px;font-weight:500">%s</div></div><p class="muted"'
+                ' style="margin:0 4px">%s</p>'
+                % (ic("swap", 26), esc(_("HELP")),
+                   esc(_("Help %s in room") % (h["owner_name"] or "")),
+                   esc(room["number"]), esc(_kind_line(room)),
+                   esc(_("Your own room waits; you will go back to it "
+                         "after."))))
+        primary = _post(acc, "/hk/help/done", _("Done helping"), "btn green",
+                        {"id": h["id"]}, "check") if h["started_at"] else \
+            _post(acc, "/hk/help/start", _("Start helping"), "btn gold",
+                  {"id": h["id"]}, "play")
+        return _page(req, body, _("Help"), top,
+                     _work_buttons(acc, primary, None))
     if room is None:
         if not hk.hotel_has_rooms_left(conn, acc["hotel_id"]):
             body = ('<div class="circle" style="background:#e5f3ea;color:'
@@ -495,6 +550,16 @@ def act_room_guests_in(req):
     raise Redirect("/hk", ("ok", _("Room %s: guests still in. It will come "
                                    "back later. Here is your next room.")
                            % number))
+
+
+def act_help_start(req):
+    hk.start_help(req.conn, req.account, req.f("id"))
+    raise Redirect("/hk")
+
+
+def act_help_done(req):
+    hk.finish_help(req.conn, req.account, req.f("id"))
+    raise Redirect("/hk", ("ok", _("Thank you for helping!")))
 
 
 def act_room_photos(req):
@@ -1039,6 +1104,12 @@ def page_plans(req):
     from . import clock
     acc, conn = req.account, req.conn
     crews, pool = hk.plans(conn, acc)
+    today = services.today(conn, acc)
+    trainers = {t["trainer_id"]: t["trainee"] or "" for t in
+                hk.trainings(conn, acc["hotel_id"], today)}
+    trainee_ids = {t["trainee_id"] for t in
+                   hk.trainings(conn, acc["hotel_id"], today)}
+    crews = [c for c in crews if c[0]["id"] not in trainee_ids]
     people = [(w["id"], w["full_name"]) for w, _q, _f in crews]
 
     def give(r):
@@ -1052,8 +1123,23 @@ def page_plans(req):
                                         esc(_("Give to")), esc(_("System")),
                                         opts, esc(_("Give"))))
 
+    def help_form(r, owner):
+        opts = "".join('<option value="%d">%s</option>' % (pid, esc(n))
+                       for pid, n in people if pid != owner)
+        if not opts:
+            return ""
+        return ('<form method="post" action="/plans/help" style="display:'
+                'inline-flex;gap:4px">%s<input type="hidden" name="id" value='
+                '"%d"><select name="who" aria-label="%s">%s</select><button '
+                'class="btn small navy" type="submit">%s</button></form>'
+                % (csrf_field(acc), r["id"], esc(_("Send help")), opts,
+                   esc(_("Send help"))))
+
     def flags(r):
         out = []
+        helpers = hk.helpers_of(conn, r["id"])
+        if helpers:
+            out.append(pill(_("helped by %s") % ", ".join(helpers), "blue"))
         if r["priority"]:
             out.append(pill(_("Priority"), "gold"))
         if r["urgent"]:
@@ -1073,12 +1159,12 @@ def page_plans(req):
             moving = r["status"] == "pending" and not r["paused_at"]
             state = _("cleaning") if r["status"] == "in_progress" and                 not r["paused_at"] else (_("paused") if r["paused_at"]
                                          else "")
-            ctl = ""
+            ctl = help_form(r, w["id"])
             if moving:
                 ctl = (_post(acc, "/plans/move", "↑", "btn small",
                              {"id": r["id"], "step": "-1"}) +
                        _post(acc, "/plans/move", "↓", "btn small",
-                             {"id": r["id"], "step": "1"}) + give(r))
+                             {"id": r["id"], "step": "1"}) + give(r) + ctl)
             rows.append(
                 '<div style="display:flex;gap:8px;align-items:center;'
                 'flex-wrap:wrap;padding:8px 0;border-bottom:1px solid '
@@ -1088,9 +1174,18 @@ def page_plans(req):
                 'flex-wrap:wrap">%s</span></div>'
                 % (esc(r["number"]), esc(_(KIND.get(r["kind"], ""))),
                    ("· " + esc(state)) if state else "", flags(r), ctl))
+        tr = trainers.get(w["id"])
+        helping = hk.open_help(conn, {"id": w["id"],
+                                      "hotel_id": acc["hotel_id"]})
         cols.append(card(
-            "".join(rows) or '<div class="empty-note">%s</div>'
-            % esc(_("No rooms in the queue.")),
+            (('<div class="sub" style="margin-bottom:6px">%s</div>'
+              % pill(_("Trainer · %s") % tr if tr else _("Trainer"),
+                     "violet")) if w["id"] in trainers else "") +
+            (('<div class="sub" style="margin-bottom:6px">%s</div>'
+              % pill(_("helping in room %s") % helping["number"], "blue"))
+             if helping else "") +
+            ("".join(rows) or '<div class="empty-note">%s</div>'
+             % esc(_("No rooms in the queue."))),
             w["full_name"], "%s · %s · %s" % (
                 _(ACT_LABEL.get(w["activity"], "")),
                 _("On a break") if w["on_break"] else _("Working"),
@@ -1107,6 +1202,64 @@ def page_plans(req):
     return req.page(_("Plans"), body, subtitle=_(
         "The system makes the plan; you can change the order or hand a room "
         "to someone. Changed rooms keep your order."))
+
+
+def act_plans_help(req):
+    hk.send_help(req.conn, req.account, req.f("id"), req.f("who"))
+    raise Redirect("/plans", ("ok", _("Help is on the way.")))
+
+
+def page_training(req):
+    from datetime import date, timedelta
+    acc, conn = req.account, req.conn
+    today = services.today(conn, acc)
+    until = (date.fromisoformat(today) + timedelta(days=30)).isoformat()
+    staff = conn.execute("SELECT id, full_name, role FROM accounts WHERE "
+                         "hotel_id=? AND active=1 ORDER BY full_name",
+                         (acc["hotel_id"],)).fetchall()
+
+    def select(name, empty):
+        return ('<select name="%s">%s%s</select>'
+                % (name, '<option value="">%s</option>' % esc(empty)
+                   if empty else "", "".join(
+                       '<option value="%d">%s · %s</option>'
+                       % (p["id"], esc(p["full_name"]),
+                          esc(roles_mod.title(p["role"]))) for p in staff)))
+    form = ('<form method="post" action="/training/add"><div class="grid '
+            'grid-4">%s%s%s%s%s</div><button class="btn gold" type="submit">'
+            '%s</button></form>'
+            % (csrf_field(acc),
+               field(_("Day"), '<input type="date" name="date" value="%s" '
+                     'required>' % esc(today)),
+               field(_("Trainer"), select("trainer", "")),
+               field(_("New employee (optional)"), select("trainee",
+                                                          _("— not set —"))),
+               field(_("Note"), '<input name="note" maxlength="200" '
+                     'placeholder="%s">' % esc(_("Check-out cleaning, "
+                                                 "first week"))),
+               esc(_("Assign trainer"))))
+    rows = [[esc(t["date"]), esc("%s · %s" % (t["trainer"], roles_mod.title(
+        t["trainer_role"]))), esc(t["trainee"] or "—"), esc(t["note"]),
+        _post(acc, "/training/delete", _("Remove"), "btn small",
+              {"id": t["id"]})]
+        for t in hk.trainings(conn, acc["hotel_id"], today, until)]
+    return req.page(_("Training"), card(form, _("Assign a trainer"), _(
+        "A housekeeper who trains gets a quarter less work that day; the new "
+        "person works beside the trainer and gets no rooms of her own.")) +
+        card(table([_("Day"), _("Trainer"), _("New employee"), _("Note"), ""],
+                   rows, _("No training days planned.")),
+             _("Next 30 days")))
+
+
+def act_training_add(req):
+    hk.set_training(req.conn, req.account, req.f("date"), req.f("trainer"),
+                    req.f("trainee") or None, req.f("note"))
+    raise Redirect("/training", ("ok", _("Saved.")))
+
+
+def act_training_delete(req):
+    hk.delete_training(req.conn, req.account, req.f("id"))
+    raise Redirect("/training", ("ok", _("Removed.")))
 
 
 def act_plans_move(req):
@@ -1290,6 +1443,13 @@ def _register(app):
     app.add(P, "/hk/room/photos", CAP, act_room_photos)
     app.add(P, "/hk/room/stop", CAP, act_room_stop)
     app.add(P, "/hk/room/dnd", CAP, act_room_dnd)
+    app.add(P, "/hk/help/start", CAP, act_help_start)
+    app.add(P, "/hk/help/done", CAP, act_help_done)
+    app.add(P, "/plans/help", "HOTEL:rooms.assign", act_plans_help)
+    app.add(G, "/training", "HOTEL:training.manage", page_training)
+    app.add(P, "/training/add", "HOTEL:training.manage", act_training_add)
+    app.add(P, "/training/delete", "HOTEL:training.manage",
+            act_training_delete)
     app.add(P, "/hk/room/guests-in", CAP, act_room_guests_in)
     app.add(G, "/timesheets", "HOTEL:timesheets.edit", page_timesheets)
     app.add(P, "/timesheets/edit", "HOTEL:timesheets.edit", act_timesheet_edit)
