@@ -13,6 +13,7 @@ Every minute it runs the due jobs; each job records its last run in
   housekeeping  -- purge expired sessions / challenges / reset links
   backup        -- daily backup of database + photos/reports (rotation 14)
   backup_check  -- daily full restore check of the newest backup
+  hotel_checks  -- nightly read-only check of each hotel at 3-5 hotel time
 
 A job that fails is recorded in the error log and the others go on.
 """
@@ -21,7 +22,8 @@ import time
 from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
-from . import mailer, modules, opsconsole, pms, services, staffing
+from . import hotelcheck, mailer, modules, opsconsole, pms, services
+from . import staffing
 
 
 def _mark(conn, job, status, detail=""):
@@ -79,6 +81,8 @@ def run_once(db_path, backup_dir, storage_dir=None):
                 db_path, backup_dir, storage_dir=storage_dir)),
             ("backup_check", 24 * 60, lambda: backup_mod.check_latest(
                 backup_dir)),
+            ("hotel_checks", 15, lambda: hotelcheck.nightly(
+                conn, db_path, storage_dir, backup_dir)),
         ]
         for name, every, fn in jobs:
             if every and not _older_than(conn, name, every):

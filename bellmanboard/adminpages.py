@@ -6,6 +6,7 @@ import os
 import urllib.parse
 
 from . import auth, clock, integrations, mailer, opsconsole, pms, services
+from . import hotelcheck, xlsxio
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, auth_card, card, csrf_field, esc,
@@ -1807,6 +1808,121 @@ def root(req):
 
 # ------------------------------------------------------------- register
 
+
+# ------------------------------------------------- per-hotel health check
+
+LEVEL_PILL = {"ok": ("OK", "green"), "warn": ("Attention", "amber"),
+              "bad": ("Problem", "red")}
+
+
+def _level_pill(level):
+    text, color = LEVEL_PILL.get(level, ("—", "gray"))
+    return pill(_(text), color)
+
+
+def page_hotel_checks(req):
+    conn = req.conn
+    last = hotelcheck.latest(conn)
+    rows = []
+    for h in conn.execute("SELECT id, name FROM hotels ORDER BY name"):
+        c = last.get(h["id"])
+        rows.append([
+            esc(h["name"]),
+            _level_pill(c["level"]) if c else esc(_("not checked yet")),
+            esc("%s · %s" % (clock.local_hm(conn, h["id"], c["finished_at"])
+                             + " " + c["finished_at"][:10],
+                             _("night") if c["trigger"] == "nightly"
+                             else _("by hand"))) if c else "",
+            (esc(_("%d problems, %d warnings") % (c["problems"],
+                                                  c["warnings"]))
+             if c else ""),
+            post_button(req.account, "/operator/hotel-checks/run",
+                        {"hotel": h["id"]}, _("Check"), "btn small navy") +
+            (' <a class="btn small" href="/operator/hotel-checks/%d">%s</a>'
+             % (c["id"], esc(_("Result"))) if c else "")])
+    intro = ('<p class="sub">%s</p><div class="q-actions">%s</div>' % (
+        esc(_("Checks only read the hotel's data: staff working in the "
+              "hotel do not notice them. Every night at 3:00-5:00 hotel "
+              "time each hotel is checked by itself; on a problem the owner "
+              "and operators get an e-mail.")),
+        post_button(req.account, "/operator/hotel-checks/run",
+                    {"hotel": "all"}, _("Check all hotels"), "btn gold")))
+    return req.page(_("Hotel checks"), card(intro) + card(table(
+        [_("Hotel"), _("Result"), _("When"), _("Found"), ""], rows,
+        _("No hotels yet.")), _("Hotels")), active="/operator/hotel-checks")
+
+
+def act_hotel_checks_run(req):
+    app = _app(req)
+    which = req.f("hotel")
+    if which == "all":
+        ids = hotelcheck.run_all(req.conn, app.db_path, app.storage_dir,
+                                 app.backup_dir, req.account)
+        req.audit("hotel_check", detail="all (%d)" % len(ids))
+        raise Redirect("/operator/hotel-checks",
+                       ("ok", _("%d hotels checked.") % len(ids)))
+    cid = hotelcheck.run(req.conn, app.db_path, int(which or 0),
+                         app.storage_dir, app.backup_dir, req.account)
+    req.audit("hotel_check", target=which)
+    raise Redirect("/operator/hotel-checks/%d" % cid)
+
+
+def page_hotel_check(req):
+    conn = req.conn
+    c = hotelcheck.get(conn, req.params["id"])
+    results = json.loads(c["results"])
+    blocks = []
+    for key, title in hotelcheck.GROUPS:
+        items = [r for r in results if r["group"] == key]
+        if not items:
+            continue
+        blocks.append(card(table([_("Check"), _("Result"), _("What we "
+                                                             "found"),
+                                  _("What to do")], [
+            [esc(_(r["title"])), _level_pill(r["level"]), esc(r["detail"]),
+             esc(r["action"]) or "—"] for r in items]), _(title)))
+    hist = table([_("When"), _("How"), _("By"), _("Result"), ""], [
+        [esc(h["finished_at"][:16].replace("T", " ")),
+         esc(_("night") if h["trigger"] == "nightly" else _("by hand")),
+         esc(h["by_name"] or "—"), _level_pill(h["level"]),
+         '<a href="/operator/hotel-checks/%d">%s</a>' % (h["id"],
+                                                        esc(_("Open")))]
+        for h in hotelcheck.history(conn, c["hotel_id"])])
+    head = ('<div class="q-actions">%s <a class="btn small" href="/operator/'
+            'hotel-checks/%d.xlsx">%s</a> <a class="btn small" href="/'
+            'operator/hotel-checks">%s</a></div><p class="sub mt">%s</p>' % (
+                post_button(req.account, "/operator/hotel-checks/run",
+                            {"hotel": c["hotel_id"]}, _("Check again"),
+                            "btn small navy"), c["id"],
+                esc(_("Download report")), esc(_("All hotels")),
+                esc(_("%s · %s · %d problems, %d warnings") % (
+                    c["finished_at"][:16].replace("T", " ") + " UTC",
+                    _("night") if c["trigger"] == "nightly" else
+                    _("by hand") + (" (%s)" % c["by_name"] if c["by_name"]
+                                    else ""),
+                    c["problems"], c["warnings"]))))
+    return req.page(_("Hotel check: %s") % c["hotel_name"],
+                    card(head) + "".join(blocks) + card(hist, _("History")),
+                    active="/operator/hotel-checks")
+
+
+def hotel_check_xlsx(req):
+    c = hotelcheck.get(req.conn, req.params["id"])
+    rows = [[_("Hotel check"), c["hotel_name"]],
+            [_("When (UTC)"), c["finished_at"].replace("T", " ")],
+            [_("Result"), _(LEVEL_PILL[c["level"]][0])], [],
+            [_("Area"), _("Check"), _("Result"), _("What we found"),
+             _("What to do")]]
+    names = dict(hotelcheck.GROUPS)
+    for r in json.loads(c["results"]):
+        rows.append([_(names.get(r["group"], r["group"])), _(r["title"]),
+                     _(LEVEL_PILL[r["level"]][0]), r["detail"], r["action"]])
+    return Response(xlsxio.write_rows(rows, "Check"), 200,
+                    "application/vnd.openxmlformats-officedocument."
+                    "spreadsheetml.sheet",
+                    {"Content-Disposition": 'attachment; filename="hotel-'
+                     'check-%d.xlsx"' % c["id"]})
+
 def register(app):
     G, P = "GET", "POST"
     app.add(G, "/", "AUTH", root, public=True)
@@ -1905,5 +2021,12 @@ def register(app):
     app.add(G, r"/operator/hotel/(?P<id>\d+)", "platform.view_hotels",
             page_operator_hotel)
     app.add(G, "/operator/audit", "platform.tech", page_operator_audit)
+    app.add(G, "/operator/hotel-checks", "platform.tech", page_hotel_checks)
+    app.add(P, "/operator/hotel-checks/run", "platform.tech",
+            act_hotel_checks_run)
+    app.add(G, r"/operator/hotel-checks/(?P<id>\d+)", "platform.tech",
+            page_hotel_check)
+    app.add(G, r"/operator/hotel-checks/(?P<id>\d+)\.xlsx", "platform.tech",
+            hotel_check_xlsx)
     app.add(G, r"/api/v1/(?P<resource>[a-z]+)", "AUTH", api_handler,
             raw=True, public=True)

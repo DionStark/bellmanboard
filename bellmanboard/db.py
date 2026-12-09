@@ -108,6 +108,22 @@ CREATE TABLE IF NOT EXISTS saved_views (
 
 -- Hotel chains: only a grouping in the owner's list (one owner, several
 -- hotels).  Gives nobody access to anything.
+-- Per-hotel health checks (System -> Hotel checks): read-only checks,
+-- the result kept for history.
+CREATE TABLE IF NOT EXISTS hotel_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    by_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    trigger TEXT NOT NULL DEFAULT 'manual',   -- manual | nightly
+    level TEXT NOT NULL,                      -- ok | warn | bad
+    problems INTEGER NOT NULL DEFAULT 0,
+    warnings INTEGER NOT NULL DEFAULT 0,
+    results TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS ix_hotel_checks_hotel ON hotel_checks(hotel_id, id);
+
 CREATE TABLE IF NOT EXISTS chains (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,

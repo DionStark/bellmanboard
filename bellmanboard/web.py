@@ -181,6 +181,8 @@ NAV = [
      "Platform"),
     ("/operator/audit", "Audit log", "platform.tech", "gm-reports",
      "Platform"),
+    ("/operator/hotel-checks", "Hotel checks", "platform.tech",
+     "owner-system", "Platform"),
     ("/profile", "Profile", "AUTH", "gm-settings", "Account"),
 ]
 
@@ -213,8 +215,9 @@ NAV_GROUPS = [
     ("Reports", "gm-analytics", ["/stats", "/reports", "/history"]),
     ("Settings", "gm-settings", ["/settings"]),
     ("Chain", "owner-hotels", ["/admin/hotels", "/admin/operators"]),
-    ("System", "owner-system", ["/operator", "/operator/hotels",
-                                "/operator/errors", "/operator/audit"]),
+    ("System", "owner-system", ["/operator", "/operator/hotel-checks",
+                                "/operator/hotels", "/operator/errors",
+                                "/operator/audit"]),
     ("Profile", "gm-settings", ["/profile"]),
 ]
 # Phone screens open from a button in their section instead of the menu.
