@@ -1032,4 +1032,5 @@ FR_EXTRA = {
     'ready for sale: %s · sent back: %s': 'prêtes à la vente : %s · renvoyées : %s',
     'Cleaned / ready / to clean': 'Faites / prêtes / à faire',
     'rooms to clean, cleaned and ready for sale': 'chambres à faire, faites et prêtes à la vente',
+    "%d photos were not accepted (see below). Take them again; remove the refused ones.": "%d photos n’ont pas été acceptées (voir ci-dessous). Reprenez-les ; retirez celles refusées.",
 }

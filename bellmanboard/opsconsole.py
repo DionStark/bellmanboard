@@ -229,6 +229,19 @@ def health(conn, db_path, backup_dir):
                 c["last_detail"][:120]),
             "" if level == "ok" else explain("PMS", c["last_detail"])
             ["action"]))
+    stale = clock.iso(clock.now_utc() - timedelta(minutes=30))
+    for w in conn.execute(
+            "SELECT h.name, COUNT(*) AS n, MIN(o.created_at) AS oldest, "
+            "MAX(o.error) AS err FROM pms_outbox o JOIN hotels h ON "
+            "h.id=o.hotel_id WHERE o.sent_at IS NULL AND o.created_at<? "
+            "GROUP BY o.hotel_id", (stale,)):
+        checks.append(_status(
+            "warn", "PMS status back: %s" % w["name"],
+            "%d room statuses not sent to the PMS since %s%s" % (
+                w["n"], w["oldest"][:16].replace("T", " "),
+                ("; last error: %s" % w["err"][:100]) if w["err"] else ""),
+            "Check the hotel's PMS connection; statuses are sent again "
+            "in order when it answers."))
     failed = conn.execute(
         "SELECT COUNT(*) AS n FROM webhook_deliveries WHERE status='failed'"
     ).fetchone()["n"]
@@ -246,7 +259,12 @@ def health(conn, db_path, backup_dir):
     else:
         stuck = (m["oldest_minutes"] or 0) > 30
         mail_level = "warn" if (stuck or m["failed"]) else "ok"
-        mail_text = "%d waiting%s, %d failed%s" % (
+        hotels = [r[0] for r in conn.execute(
+            "SELECT DISTINCT h.name FROM mail_outbox m JOIN hotels h ON "
+            "h.id=m.hotel_id WHERE m.status IN ('queued','sending','failed') "
+            "AND m.error<>''")]
+        mail_text = ("hotels: %s · " % ", ".join(hotels) if hotels else "") \
+            + "%d waiting%s, %d failed%s" % (
             m["pending"], (", oldest %d min" % m["oldest_minutes"])
             if m["oldest_minutes"] is not None else "", m["failed"],
             ("; last error: %s" % m["last_error"]) if m["last_error"]

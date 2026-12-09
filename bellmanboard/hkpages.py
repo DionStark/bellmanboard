@@ -145,6 +145,8 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
              "others": _("%d photos taken by another person wait on this "
                          "phone. They are sent when that person signs in."),
              "onphone": _("Photos on this phone"),
+             "refusedNote": _("%d photos were not accepted (see below). "
+                              "Take them again; remove the refused ones."),
              "waiting": _("waiting for connection"),
              "rejected": _("not accepted"),
              "remove": _("Remove"),

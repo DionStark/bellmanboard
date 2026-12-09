@@ -1971,8 +1971,9 @@ def _attention(req):
     if not items:
         return ""
     return card("".join(
-        '<div class="log-line"><span>%s</span><span>%s <a href="%s"%s>%s</a>'
-        '</span></div>' % (pill(_("Now") if lvl == "red" else _("Check"),
+        '<div class="alert-line"><span>%s</span><span>%s <a class="btn '
+        'small" href="%s"%s>%s</a></span></div>' % (
+            pill(_("Now") if lvl == "red" else _("Check"),
                                 "red" if lvl == "red" else "amber"),
                            esc(text), esc(href),
                            ' target="_blank" rel="noopener"'

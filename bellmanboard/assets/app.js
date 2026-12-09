@@ -201,6 +201,8 @@
       setTimeout(function () { location.href = location.pathname; }, 600);
     } else if (!own.length) {
       banner("");
+    } else {
+      banner(t("refusedNote").replace("%d", own.length));
     }
   }
 

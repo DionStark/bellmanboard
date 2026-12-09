@@ -296,6 +296,8 @@
       .def-row td .ver{font-family:"IBM Plex Mono",monospace;font-size:12px;background:#eef2f8;border:1px solid var(--line);padding:1px 7px;border-radius:6px;color:var(--navy)}
       .log-line{font-family:"IBM Plex Mono",monospace;font-size:12px;padding:7px 0;border-bottom:1px solid var(--line-soft);display:flex;gap:12px;flex-wrap:wrap}
       .log-line:last-child{border-bottom:0}
+      .alert-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line-soft);font-size:14px}
+      .alert-line:last-child{border-bottom:0}
       .log-line .lt{color:var(--faint);flex:0 0 auto}
       .lvl{font-weight:700;font-size:11px;padding:1px 6px;border-radius:5px}
       .lvl.err{background:var(--red-bg);color:var(--red)} .lvl.warn{background:var(--amber-bg);color:var(--amber)} .lvl.info{background:var(--blue-bg);color:var(--blue)}
