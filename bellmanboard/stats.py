@@ -665,6 +665,8 @@ def team_scores(conn, hotel_id, date_from, date_to):
                      "tickets_opened": opened, "tickets_closed": closed,
                      "ooo": ooo, "hours": round(worked / 60.0, 1),
                      "overtime": round(over / 60.0, 1),
+                     "late": t["late"], "due": t["due"],
+                     "stayovers": t["stayovers"],
                      "minutes": round(t["minutes"]),
                      "standard": round(t["standard"])})
         for k in ("rooms", "ready", "returned", "minutes", "standard",

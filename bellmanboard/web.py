@@ -456,8 +456,16 @@ def multi_line_chart(series, label, unit="", reference=None):
 
     def y(v):
         return h - pad - (v / top) * (h - 2 * pad)
+    peak = max(v for _d, v in points)
     parts = ['<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#dbe1ec"/>'
-             % (pad, h - pad, w - pad, h - pad)]
+             % (pad, h - pad, w - pad, h - pad),
+             '<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#eef1f6"/>'
+             '<text x="%d" y="%.1f" font-size="11" fill="#8494ad" text-anchor'
+             '="end">%s</text><text x="%d" y="%d" font-size="11" fill="#8494'
+             'ad" text-anchor="end">0</text>'
+             % (pad, y(peak), w - pad, y(peak), pad - 6, y(peak) + 4,
+                esc(round(peak, 1) if isinstance(peak, float) else peak),
+                pad - 6, h - pad + 4)]
     if reference:
         parts.append('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#8494'
                      'ad" stroke-dasharray="5 4"/><text x="%d" y="%.1f" font-'

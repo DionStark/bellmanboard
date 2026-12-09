@@ -1428,13 +1428,51 @@ def page_stats_team(req):
                        '</div></div>' % (esc(a), esc(b), esc(c))
                        for a, b, c in kpis)
     overall = [(_("Team efficiency"), "#1f2a44",
-                [(d["date"][5:], d["score"]) for d in days
+                [(d["date"], d["score"]) for d in days
                  if d["score"] is not None])]
-    parts = [(names[k], colours[i % len(colours)],
-              [(d["date"][5:], d["parts"][k]) for d in days
-               if k in d["parts"]])
-             for i, (k, _l, _h) in enumerate(stats.SCORE_PARTS)]
-    parts = [s for s in parts if s[2]]
+    navy, gold, green, purple, red, orange, teal, brown = colours
+
+    def line(key):
+        return [(d["date"], d[key]) for d in days]
+
+    def part_line(key):
+        return [(d["date"], d["parts"][key]) for d in days
+                if key in d["parts"]]
+
+    def small(key, title, note, series, unit=""):
+        sc = tot["parts"].get(key)
+        head = _("score %s%%") % sc if sc is not None else _("no data yet")
+        return card('<div class="chart-wrap">%s</div>' % multi_line_chart(
+            series, title, unit), title, "%s · %s" % (head, note))
+    smalls = [
+        small("completion", _("Cleaning"), _("rooms to clean and made ready"),
+              [(_("To clean"), "#9aa6bb", line("rooms")),
+               (_("Ready"), navy, line("ready"))]),
+        small("speed", _("Time against standard"),
+              _("minutes of cleaning, all rooms"),
+              [(_("Standard, min"), "#9aa6bb", line("standard")),
+               (_("Actual, min"), gold, line("minutes"))]),
+        small("quality", _("Quality"), _("rooms sent back by checks"),
+              [(_("Sent back"), red, line("returned")),
+               (_("Score"), green, part_line("quality"))]),
+        small("on_time", _("Ready by check-in"),
+              _("departures and arrivals late for check-in"),
+              [(_("Departures and arrivals"), "#9aa6bb", line("due")),
+               (_("Late"), purple, line("late"))]),
+        small("repairs", _("Repairs"), _("repair tickets by day"),
+              [(_("Opened"), "#9aa6bb", line("tickets_opened")),
+               (_("Closed"), orange, line("tickets_closed"))]),
+        small("in_service", _("Out of order"),
+              _("rooms out of order each day"),
+              [(_("Out of order"), red, line("ooo"))]),
+        small("service", _("Do Not Disturb"),
+              _("stayovers and those left behind DND"),
+              [(_("Stayovers"), "#9aa6bb", line("stayovers")),
+               (_("DND left"), teal, line("dnd_left"))]),
+        small("hours", _("Time worked"), _("hours worked and overtime"),
+              [(_("Hours"), brown, line("hours")),
+               (_("Overtime, h"), red, line("overtime"))]),
+    ]
     bars = [(names[k], tot["parts"][k], colours[i % len(colours)])
             for i, (k, _l, _h) in enumerate(stats.SCORE_PARTS)
             if k in tot["parts"]]
@@ -1450,9 +1488,10 @@ def page_stats_team(req):
     body = (_period_form("/stats/team", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
             card('<div class="chart-wrap">%s</div>' % multi_line_chart(
-                overall + parts, _("Score"), "%", reference=100),
+                overall, _("Score"), "%", reference=100),
                 _("Team efficiency by day"),
-                _("overall score (dark line) and each part, 0-100")) +
+                _("one score from all the data below, 0-100")) +
+            '<div class="grid grid-2">%s</div>' % "".join(smalls) +
             '<div class="grid grid-2">%s%s</div>' % (
                 card(bar_chart(bars, "%"), _("Parts of the score"),
                      _("average over the period")),
