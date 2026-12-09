@@ -438,6 +438,58 @@ def line_chart(points, label):
                esc(points[-1][0]), pad - 8, esc(top), path, dots))
 
 
+def multi_line_chart(series, label, unit="", reference=None):
+    """Several measures over the same days on one SVG, with a legend.
+    series: [(name, colour, [(day, value), ...]), ...]; `reference`
+    draws a dashed line (e.g. 100% = the standard)."""
+    points = [p for _n, _c, pts in series for p in pts]
+    days = sorted({d for d, _v in points})
+    if len(days) < 2:
+        return '<div class="empty-note">%s</div>' % esc(
+            _("Not enough days for a trend yet.") if days else
+            _("Nothing found."))
+    w, h, pad = 640, 220, 38
+    top = max([v for _d, v in points] + [reference or 0]) or 1
+    top = top * 1.1
+    step = (w - 2 * pad) / (len(days) - 1)
+    x = {d: pad + i * step for i, d in enumerate(days)}
+
+    def y(v):
+        return h - pad - (v / top) * (h - 2 * pad)
+    parts = ['<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#dbe1ec"/>'
+             % (pad, h - pad, w - pad, h - pad)]
+    if reference:
+        parts.append('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#8494'
+                     'ad" stroke-dasharray="5 4"/><text x="%d" y="%.1f" font-'
+                     'size="11" fill="#5d6d88" text-anchor="end">%s%s</text>'
+                     % (pad, y(reference), w - pad, y(reference), w - pad,
+                        y(reference) - 4, esc(reference), esc(unit)))
+    legend = []
+    for name, colour, pts in series:
+        pts = sorted(pts)
+        if not pts:
+            continue
+        path = " ".join("%s%.1f,%.1f" % ("M" if i == 0 else "L", x[d], y(v))
+                        for i, (d, v) in enumerate(pts))
+        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="2.5"'
+                     '/>' % (path, colour))
+        parts.extend('<circle cx="%.1f" cy="%.1f" r="3.5" fill="%s"><title>'
+                     '%s %s: %s%s</title></circle>'
+                     % (x[d], y(v), colour, esc(name), esc(d), esc(v),
+                        esc(unit)) for d, v in pts)
+        legend.append('<span style="display:inline-flex;gap:6px;align-items:'
+                      'center;margin-right:14px"><span class="swatch" style="'
+                      'background:%s"></span>%s</span>' % (colour, esc(name)))
+    parts.append('<text x="%d" y="%d" font-size="11" fill="#8494ad">%s</text>'
+                 '<text x="%d" y="%d" font-size="11" fill="#8494ad" text-'
+                 'anchor="end">%s</text>' % (pad, h - 12, esc(days[0][5:]),
+                                             w - pad, h - 12,
+                                             esc(days[-1][5:])))
+    return ('<svg class="chart-fig" viewBox="0 0 %d %d" role="img" aria-label'
+            '="%s">%s</svg><div class="sub" style="margin-top:6px">%s</div>'
+            % (w, h, esc(label), "".join(parts), "".join(legend)))
+
+
 def donut(parts):
     total = sum(v for _l, v, _c in parts)
     if not total:

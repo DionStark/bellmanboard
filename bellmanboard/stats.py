@@ -6,6 +6,8 @@ History is kept forever; every query takes a free date range of
 hotel-local dates.  Cleaning time comes from cleaning_sessions, so
 re-cleans and help are counted, not overwritten.
 """
+from datetime import timedelta
+
 from . import clock, services
 
 
@@ -478,3 +480,208 @@ def team_average(rows):
             "rooms_per_hour", "hours")
     return {k: round(sum(r[k] for r in active) / len(active), 1)
             for k in keys}
+
+
+def team_efficiency_days(conn, hotel_id, date_from, date_to):
+    """Per day for the whole housekeeping team: time against the
+    standard (actual ÷ standard, %), share of rooms within the standard,
+    and rooms per hour worked by housekeepers."""
+    days = {}
+    for r in conn.execute(
+            "SELECT dr.id, dr.date, dr.kind, rm.building FROM day_rooms dr "
+            "JOIN rooms rm ON rm.id=dr.room_id WHERE dr.hotel_id=? AND "
+            "dr.date>=? AND dr.date<=? AND dr.status IN ('done', "
+            "'awaiting_check') AND dr.kind<>'vacant_clean'",
+            (hotel_id, date_from, date_to)):
+        mins = sum(clock.minutes_between(s["started_at"], s["finished_at"])
+                   or 0 for s in conn.execute(
+                       "SELECT started_at, finished_at FROM cleaning_sessions"
+                       " WHERE day_room_id=? AND finished_at IS NOT NULL",
+                       (r["id"],)))
+        if not mins:
+            continue
+        std = services.standard_minutes(conn, hotel_id, r["kind"],
+                                        r["building"])
+        d = days.setdefault(r["date"], {"rooms": 0, "minutes": 0.0,
+                                        "standard": 0.0, "within": 0,
+                                        "worked": 0.0})
+        d["rooms"] += 1
+        d["minutes"] += mins
+        d["standard"] += std
+        if mins <= std:
+            d["within"] += 1
+    for s in conn.execute(
+            "SELECT s.date, s.started_at, s.ended_at, s.break_minutes FROM "
+            "shifts s JOIN accounts a ON a.id=s.account_id WHERE "
+            "s.hotel_id=? AND s.date>=? AND s.date<=? AND "
+            "a.role='HOUSEKEEPER'", (hotel_id, date_from, date_to)):
+        if s["date"] in days:
+            days[s["date"]]["worked"] += max(0.0, (clock.minutes_between(
+                s["started_at"], s["ended_at"] or services._iso()) or 0)
+                - (s["break_minutes"] or 0))
+    out = []
+    for day in sorted(days):
+        d = days[day]
+        out.append({
+            "date": day, "rooms": d["rooms"],
+            "efficiency": round(100.0 * d["minutes"] / d["standard"])
+            if d["standard"] else 0,
+            "within_pct": round(100.0 * d["within"] / d["rooms"]),
+            "rooms_per_hour": round(d["rooms"] / (d["worked"] / 60.0), 2)
+            if d["worked"] >= 30 else 0})
+    return out
+
+
+# ------------------------------------------- overall team efficiency
+
+SCORE_PARTS = [
+    ("completion", "Rooms ready", "rooms made ready out of all to clean"),
+    ("speed", "Speed", "standard minutes ÷ actual minutes (max 100)"),
+    ("quality", "Quality", "rooms not sent back by checks"),
+    ("on_time", "Ready by check-in", "departures and arrivals ready before "
+     "check-in time"),
+    ("repairs", "Repairs", "repair tickets of the day closed"),
+    ("in_service", "Rooms in service", "rooms not out of order"),
+    ("service", "Service given", "stayovers not left behind Do Not Disturb"),
+    ("hours", "Hours without overtime", "worked time that is not overtime"),
+]
+
+
+def team_scores(conn, hotel_id, date_from, date_to):
+    """One score per day (0-100) for the whole team, made of everything
+    that happened: cleaning, speed, quality, check-in readiness, repairs,
+    out-of-order rooms, DND service and overtime.  Each part is 0-100;
+    the day's score is the average of the parts that had something to
+    measure.  Returns (days, totals)."""
+    from datetime import date as _d
+    rules = conn.execute("SELECT * FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
+    total_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE hotel_id=?",
+                               (hotel_id,)).fetchone()[0] or 1
+    cur, end = _d.fromisoformat(date_from), _d.fromisoformat(date_to)
+    days, totals = [], {"rooms": 0, "ready": 0, "returned": 0,
+                        "minutes": 0.0, "standard": 0.0, "dnd_left": 0,
+                        "stayovers": 0, "tickets_opened": 0,
+                        "tickets_closed": 0, "ooo_room_days": 0,
+                        "worked": 0.0, "overtime": 0.0, "late": 0,
+                        "due": 0}
+    ot_limit = float(rules["ot_daily_hours"] or 0) * 60
+    today = clock.hotel_today(conn, hotel_id)
+    while cur <= end:
+        day = cur.isoformat()
+        rows = conn.execute(
+            "SELECT dr.*, rm.building FROM day_rooms dr JOIN rooms rm ON "
+            "rm.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? AND "
+            "dr.kind<>'vacant_clean'", (hotel_id, day)).fetchall()
+        parts = {}
+        t = {"rooms": len(rows), "ready": 0, "returned": 0, "minutes": 0.0,
+             "standard": 0.0, "dnd_left": 0, "stayovers": 0, "late": 0,
+             "due": 0}
+        checkin = rules["checkin_time"] or "15:00"
+        for r in rows:
+            if r["status"] in ("done", "awaiting_check"):
+                t["ready"] += 1
+                mins = sum(clock.minutes_between(s["started_at"],
+                                                 s["finished_at"]) or 0
+                           for s in conn.execute(
+                               "SELECT started_at, finished_at FROM "
+                               "cleaning_sessions WHERE day_room_id=? AND "
+                               "helping=0 AND finished_at IS NOT NULL",
+                               (r["id"],)))
+                if mins:
+                    t["minutes"] += mins
+                    t["standard"] += services.standard_minutes(
+                        conn, hotel_id, r["kind"], r["building"])
+            t["returned"] += r["returned_count"] or 0
+            if r["kind"] in ("stayover", "stayover_full"):
+                t["stayovers"] += 1
+                if r["dnd"] and r["status"] == "pending":
+                    t["dnd_left"] += 1
+            if r["kind"] in ("checkout", "arrival"):
+                t["due"] += 1
+                fin = clock.local_hm(conn, hotel_id, r["finished_at"]) \
+                    if r["finished_at"] else ""
+                if r["status"] not in ("done", "awaiting_check") or \
+                        (fin and fin > checkin):
+                    t["late"] += 1
+        if t["rooms"]:
+            parts["completion"] = 100.0 * t["ready"] / t["rooms"]
+        if t["minutes"]:
+            parts["speed"] = min(100.0, 100.0 * t["standard"] / t["minutes"])
+        if t["ready"]:
+            parts["quality"] = max(0.0, 100.0 - 100.0 * t["returned"]
+                                   / max(t["ready"], t["returned"]))
+        if t["due"]:
+            parts["on_time"] = 100.0 * (t["due"] - t["late"]) / t["due"]
+        if t["stayovers"]:
+            parts["service"] = 100.0 * (t["stayovers"] - t["dnd_left"]) \
+                / t["stayovers"]
+        opened = closed = 0
+        for tk in conn.execute(
+                "SELECT created_at, closed_at FROM tickets WHERE hotel_id=? "
+                "AND deleted_at=''", (hotel_id,)):
+            if _local_date(conn, hotel_id, tk["created_at"]) == day:
+                opened += 1
+                if tk["closed_at"] and _local_date(
+                        conn, hotel_id, tk["closed_at"]) == day:
+                    closed += 1
+        if opened:
+            parts["repairs"] = 100.0 * closed / opened
+        ooo = 0
+        for tk in conn.execute(
+                "SELECT DISTINCT room_id, created_at, closed_at FROM tickets "
+                "WHERE hotel_id=? AND triage='ooo' AND deleted_at='' AND "
+                "room_id IS NOT NULL", (hotel_id,)):
+            c = _local_date(conn, hotel_id, tk["created_at"])
+            x = _local_date(conn, hotel_id, tk["closed_at"]) \
+                if tk["closed_at"] else "9999"
+            if c <= day <= x:
+                ooo += 1
+        if t["rooms"] or ooo:
+            parts["in_service"] = 100.0 * max(0, total_rooms - ooo) \
+                / total_rooms
+        worked = over = 0.0
+        for s in conn.execute(
+                "SELECT started_at, ended_at, break_minutes FROM shifts "
+                "WHERE hotel_id=? AND date=?", (hotel_id, day)):
+            m = max(0.0, (clock.minutes_between(
+                s["started_at"], s["ended_at"] or services._iso()) or 0)
+                - (s["break_minutes"] or 0))
+            worked += m
+            if ot_limit:
+                over += max(0.0, m - ot_limit)
+        if worked:
+            parts["hours"] = 100.0 * (worked - over) / worked
+        if day >= today:
+            # the day is still running: rooms, check-in readiness, DND and
+            # repairs are judged once the day is over, not at noon
+            for key in ("completion", "on_time", "service", "repairs"):
+                parts.pop(key, None)
+        score = round(sum(parts.values()) / len(parts)) if parts else None
+        days.append({"date": day, "score": score, "open": day >= today,
+                     "parts": {k: round(v) for k, v in parts.items()},
+                     "rooms": t["rooms"], "ready": t["ready"],
+                     "returned": t["returned"], "dnd_left": t["dnd_left"],
+                     "tickets_opened": opened, "tickets_closed": closed,
+                     "ooo": ooo, "hours": round(worked / 60.0, 1),
+                     "overtime": round(over / 60.0, 1),
+                     "minutes": round(t["minutes"]),
+                     "standard": round(t["standard"])})
+        for k in ("rooms", "ready", "returned", "minutes", "standard",
+                  "dnd_left", "stayovers", "late", "due"):
+            totals[k] += t[k]
+        totals["tickets_opened"] += opened
+        totals["tickets_closed"] += closed
+        totals["ooo_room_days"] += ooo
+        totals["worked"] += worked
+        totals["overtime"] += over
+        cur += timedelta(days=1)
+    scored = [d["score"] for d in days if d["score"] is not None]
+    totals["score"] = round(sum(scored) / len(scored)) if scored else None
+    part_avg = {}
+    for key, _l, _h in SCORE_PARTS:
+        vals = [d["parts"][key] for d in days if key in d["parts"]]
+        if vals:
+            part_avg[key] = round(sum(vals) / len(vals))
+    totals["parts"] = part_avg
+    return days, totals

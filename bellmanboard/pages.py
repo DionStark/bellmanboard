@@ -10,7 +10,7 @@ from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, bar_chart, card, csrf_field, donut,
                   esc, field, line_chart, options, pill, post_button, seg,
-                  table, bare_page)
+                  table, bare_page, multi_line_chart)
 
 # Board display (etalon status classes)
 def display_state(r):
@@ -1191,14 +1191,120 @@ def _period(req):
     return d_from, d_to
 
 
-def _period_form(action, d_from, d_to):
-    return ('<form method="get" action="%s" style="display:flex;gap:10px;'
-            'align-items:end;flex-wrap:wrap">%s%s<button class="btn navy" '
-            'type="submit">%s</button></form>'
-            % (action, field(_("From"), '<input type="date" name="from" '
-                             'value="%s">' % esc(d_from)),
-               field(_("To"), '<input type="date" name="to" value="%s">'
-                     % esc(d_to)), esc(_("Show"))))
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+           "August", "September", "October", "November", "December")
+_WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+
+
+def _period_form(action, d_from, d_to, req=None):
+    """Period picker: quick choices, a calendar (tap the first day, then
+    the last) and the two date fields.  Works without any script."""
+    import calendar
+    from urllib.parse import urlencode
+    keep = {}
+    q = req.query if req is not None else {}
+    if q.get("room"):
+        keep["room"] = q["room"]
+
+    def href(**params):
+        params.update(keep)
+        return "%s?%s" % (action, urlencode(params))
+    today = date_cls.fromisoformat(req.today()) if req is not None \
+        else date_cls.fromisoformat(d_to)
+    monday = today - timedelta(days=today.weekday())
+    first = today.replace(day=1)
+    last_month_end = first - timedelta(days=1)
+    presets = [
+        (_("Today"), today, today),
+        (_("Yesterday"), today - timedelta(days=1),
+         today - timedelta(days=1)),
+        (_("This week"), monday, today),
+        (_("Last week"), monday - timedelta(days=7),
+         monday - timedelta(days=1)),
+        (_("This month"), first, today),
+        (_("Last month"), last_month_end.replace(day=1), last_month_end),
+        (_("Last 30 days"), today - timedelta(days=29), today),
+    ]
+    chips = "".join(
+        '<a class="btn small%s" href="%s">%s</a>'
+        % (" navy" if (f.isoformat(), t.isoformat()) == (d_from, d_to)
+           else "", esc(href(**{"from": f.isoformat(),
+                                "to": t.isoformat()})), esc(label))
+        for label, f, t in presets)
+    # calendar month
+    try:
+        shown = date_cls.fromisoformat((q.get("cal") or d_to[:7]) + "-01")
+    except ValueError:
+        shown = date_cls.fromisoformat(d_to[:7] + "-01")
+    picked = q.get("a", "")
+    try:
+        date_cls.fromisoformat(picked)
+    except ValueError:
+        picked = ""
+    prev_m = (shown - timedelta(days=1)).replace(day=1)
+    next_m = (shown + timedelta(days=32)).replace(day=1)
+
+    def month_link(m, text):
+        params = {"cal": m.isoformat()[:7], "from": d_from, "to": d_to}
+        if picked:
+            params["a"] = picked
+        return '<a class="btn small" href="%s" aria-label="%s">%s</a>' % (
+            esc(href(**params)), esc(_(_MONTHS[m.month - 1])), text)
+    cells = []
+    for week in calendar.Calendar(0).monthdatescalendar(shown.year,
+                                                        shown.month):
+        for d in week:
+            iso = d.isoformat()
+            if picked:
+                lo, hi = sorted((picked, iso))
+                link = href(**{"from": lo, "to": hi})
+            else:
+                link = href(cal=shown.isoformat()[:7], a=iso,
+                            **{"from": d_from, "to": d_to})
+            style = "display:flex;align-items:center;justify-content:center;" \
+                "height:36px;border-radius:8px;text-decoration:none;" \
+                "font-variant-numeric:tabular-nums;"
+            if iso == picked:
+                style += "background:#0d2149;color:#fff;font-weight:700;"
+            elif d_from <= iso <= d_to:
+                style += "background:#e6edf8;color:#173463;font-weight:600;"
+            else:
+                style += "color:%s;" % ("#1b2a47" if d.month == shown.month
+                                        else "#b0bacb")
+            if d == today:
+                style += "box-shadow:inset 0 0 0 1.5px #b98c2e;"
+            cells.append('<a href="%s" style="%s">%d</a>'
+                         % (esc(link), style, d.day))
+    cal = ('<div style="max-width:330px"><div style="display:flex;align-items:'
+           'center;justify-content:space-between;margin-bottom:8px">%s<b>%s %d'
+           '</b>%s</div><div style="display:grid;grid-template-columns:repeat('
+           '7,minmax(0,1fr));gap:2px;text-align:center;font-size:12px;color:'
+           '#8494ad;margin-bottom:2px">%s</div><div style="display:grid;'
+           'grid-template-columns:repeat(7,minmax(0,1fr));gap:2px">%s</div>'
+           '<div class="sub" style="margin-top:8px">%s</div></div>'
+           % (month_link(prev_m, "‹"), esc(_(_MONTHS[shown.month - 1])),
+              shown.year, month_link(next_m, "›"),
+              "".join("<span>%s</span>" % esc(_(w)) for w in _WEEKDAYS),
+              "".join(cells),
+              esc(_("Now tap the last day.") if picked else
+                  _("Tap the first day, then the last day."))))
+    fields = ('<form method="get" action="%s" style="display:flex;gap:10px;'
+              'align-items:end;flex-wrap:wrap">%s%s%s<button class="btn navy" '
+              'type="submit">%s</button></form>'
+              % (action, "".join('<input type="hidden" name="%s" value="%s">'
+                                 % (k, esc(v)) for k, v in keep.items()),
+                 field(_("From"), '<input type="date" name="from" value="%s">'
+                       % esc(d_from)),
+                 field(_("To"), '<input type="date" name="to" value="%s">'
+                       % esc(d_to)), esc(_("Show"))))
+    open_cal = " open" if (q.get("cal") or picked) else ""
+    return ('<div class="card card-pad" style="display:flex;flex-direction:'
+            'column;gap:12px"><div style="display:flex;gap:6px;flex-wrap:wrap">'
+            '%s</div><details%s><summary class="btn small" style="display:'
+            'inline-flex;list-style:none;cursor:pointer">%s · %s — %s</summary>'
+            '<div style="margin-top:12px">%s</div></details>%s</div>'
+            % (chips, open_cal, esc(_("Calendar")), esc(d_from), esc(d_to),
+               cal, fields))
 
 
 def page_stats(req):
@@ -1239,7 +1345,7 @@ def page_stats(req):
                      esc(p["cleans"]), esc(p["hours"]), esc(p["avg"]),
                      "%s%%" % esc(p["within_pct"]), esc(p["helping"]),
                      esc(p["laundry_minutes"]), esc(p["area_minutes"])])
-    body = (_period_form("/stats", d_from, d_to) +
+    body = (_period_form("/stats", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
             '<div class="grid grid-2">%s%s</div>' % (
                 card('<div class="chart-wrap">%s</div>' % line_chart(
@@ -1260,7 +1366,10 @@ def page_stats(req):
                  _("By employee")))
     return req.page(_("Statistics"), body,
                     subtitle="%s — %s" % (d_from, d_to),
-                    head_actions=('<a class="btn" href="/stats/housekeepers?'
+                    head_actions=('<a class="btn primary" href="/stats/team?'
+                                  'from=%s&to=%s">%s</a> ' % (
+                                      esc(d_from), esc(d_to),
+                                      esc(_("Team efficiency")))) + ('<a class="btn" href="/stats/housekeepers?'
                                   'from=%s&to=%s">%s</a> ' % (
                                       esc(d_from), esc(d_to),
                                       esc(_("By housekeeper")))
@@ -1268,6 +1377,99 @@ def page_stats(req):
                     '<a class="btn" href="/stats/rooms?from=%s'
                     '&to=%s">%s</a>' % (esc(d_from), esc(d_to),
                                         esc(_("By room"))))
+
+
+def page_stats_team(req):
+    """Overall team efficiency: everything of the period in one score --
+    cleaning, speed, quality, ready by check-in, repairs, out-of-order
+    rooms, Do Not Disturb service and overtime -- with the calendar."""
+    acc, conn = req.account, req.conn
+    d_from, d_to = _period(req)
+    days, tot = stats.team_scores(conn, acc["hotel_id"], d_from, d_to)
+    span = (date_cls.fromisoformat(d_to) -
+            date_cls.fromisoformat(d_from)).days + 1
+    p_to = date_cls.fromisoformat(d_from) - timedelta(days=1)
+    p_from = p_to - timedelta(days=span - 1)
+    _pd, prev = stats.team_scores(conn, acc["hotel_id"], p_from.isoformat(),
+                                  p_to.isoformat())
+    score = tot["score"]
+    if score is None:
+        delta = _("no data yet")
+    elif prev["score"] is None:
+        delta = _("no earlier data to compare")
+    else:
+        d = score - prev["score"]
+        delta = _("%s%s points vs previous %s days") % (
+            "+" if d >= 0 else "", d, span)
+    colours = ["#2f5aa8", "#b98c2e", "#177a45", "#64449b", "#a8322a",
+               "#d97316", "#0e7c86", "#7a5b2e"]
+    names = {k: _(label) for k, label, _h in stats.SCORE_PARTS}
+    worked = round(tot["worked"] / 60.0, 1)
+    kpis = [
+        (_("Team efficiency"), "%s%%" % score if score is not None else "—",
+         delta),
+        (_("Rooms ready"), "%s / %s" % (tot["ready"], tot["rooms"]),
+         _("sent back: %s") % tot["returned"]),
+        (_("Repairs"), "%s / %s" % (tot["tickets_closed"],
+                                    tot["tickets_opened"]),
+         _("closed the same day / opened")),
+        (_("Out of order"), tot["ooo_room_days"], _("room-days")),
+        (_("DND left"), tot["dnd_left"],
+         _("of %s stayovers") % tot["stayovers"]),
+        (_("Late for check-in"), tot["late"],
+         _("of %s departures and arrivals") % tot["due"]),
+        (_("Hours worked"), "%s h" % worked,
+         _("overtime: %s h") % round(tot["overtime"] / 60.0, 1)),
+        (_("Cleaning time"), "%s h" % round(tot["minutes"] / 60.0, 1),
+         _("standard: %s h") % round(tot["standard"] / 60.0, 1)),
+    ]
+    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
+                       '<div class="k-value">%s</div><div class="k-note">%s'
+                       '</div></div>' % (esc(a), esc(b), esc(c))
+                       for a, b, c in kpis)
+    overall = [(_("Team efficiency"), "#1f2a44",
+                [(d["date"][5:], d["score"]) for d in days
+                 if d["score"] is not None])]
+    parts = [(names[k], colours[i % len(colours)],
+              [(d["date"][5:], d["parts"][k]) for d in days
+               if k in d["parts"]])
+             for i, (k, _l, _h) in enumerate(stats.SCORE_PARTS)]
+    parts = [s for s in parts if s[2]]
+    bars = [(names[k], tot["parts"][k], colours[i % len(colours)])
+            for i, (k, _l, _h) in enumerate(stats.SCORE_PARTS)
+            if k in tot["parts"]]
+    legend = "".join("<li><b>%s</b> — %s</li>" % (esc(_(l)), esc(_(h)))
+                     for _k, l, h in stats.SCORE_PARTS)
+    rows = [[esc(d["date"]) + (' <span class="pill">%s</span>' % esc(
+        _("in progress")) if d["open"] else ""),
+             "<b>%s%%</b>" % d["score"] if d["score"] is not None else "—",
+             "%s / %s" % (d["ready"], d["rooms"]), esc(d["returned"]),
+             "%s / %s" % (d["tickets_closed"], d["tickets_opened"]),
+             esc(d["ooo"]), esc(d["dnd_left"]), esc(d["hours"]),
+             esc(d["overtime"])] for d in reversed(days)]
+    body = (_period_form("/stats/team", d_from, d_to, req) +
+            '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+            card('<div class="chart-wrap">%s</div>' % multi_line_chart(
+                overall + parts, _("Score"), "%", reference=100),
+                _("Team efficiency by day"),
+                _("overall score (dark line) and each part, 0-100")) +
+            '<div class="grid grid-2">%s%s</div>' % (
+                card(bar_chart(bars, "%"), _("Parts of the score"),
+                     _("average over the period")),
+                card('<ul class="plain">%s</ul><p class="muted">%s</p>' % (
+                    legend, esc(_("The day's score is the average of the "
+                                  "parts that had something to measure. "
+                                  "Today counts only speed, quality, rooms "
+                                  "in service and hours until the day is "
+                                  "over."))),
+                     _("How it is counted"))) +
+            card(table([_("Day"), _("Score"), _("Ready"), _("Sent back"),
+                        _("Repairs"), _("Out of order"), _("DND left"),
+                        _("Hours"), _("Overtime, h")], rows), _("By day")))
+    return req.page(_("Team efficiency"), body,
+                    subtitle="%s — %s" % (d_from, d_to),
+                    head_actions='<a class="btn" href="/stats?from=%s&to=%s">'
+                    '%s</a>' % (esc(d_from), esc(d_to), esc(_("Statistics"))))
 
 
 def page_stats_rooms(req):
@@ -1344,7 +1546,7 @@ def page_stats_rooms(req):
                    "%s / %s" % (r["avg"], r["avg_standard"]),
                    str(r["returns"]), str(r["dnd"]), str(r["guests_in"]),
                    str(r["tickets"])] for r in rooms]
-    body = (_period_form("/stats/rooms", d_from, d_to) +
+    body = (_period_form("/stats/rooms", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
             card(choose) + detail +
             '<div class="grid grid-2">%s%s</div>' % (
@@ -1413,7 +1615,7 @@ def page_stats_housekeepers(req):
         str(r["overtime_hours"]), str(r["help_sessions"]),
         "%s / %s" % (r["dnd"], r["guests_in"]), str(r["auto_closed"])]
         for r in rows]
-    body = (_period_form("/stats/housekeepers", d_from, d_to) +
+    body = (_period_form("/stats/housekeepers", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % _kpis([
                 (_("Housekeepers working"), len(work), _("in the period")),
                 (_("Rooms per person"), avg.get("cleans", 0),
@@ -1502,7 +1704,8 @@ def _housekeeper_page(req, person, d_from, d_to):
         [esc(_("Rooms sent back")), esc(", ".join(
             "%s (%s)" % (n, d[5:]) for d, n in p["returned_rooms"][:30])
             or "—")]]), _("Other"))
-    body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to) +
+    body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to,
+                         req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi +
             '<div class="grid grid-2">%s%s</div>' % (
                 card('<div class="chart-wrap">%s</div>' % line_chart(
@@ -1551,7 +1754,7 @@ def page_history(req):
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     rows = services.history_cleans(conn, acc, d_from, d_to)
-    return req.page(_("History"), _period_form("/history", d_from, d_to) +
+    return req.page(_("History"), _period_form("/history", d_from, d_to, req) +
                     card(table([_("Date"), _("Room"), _("Type"),
                                 _("Cleaned by"), _("Checked by"),
                                 _("Returned")], [
@@ -2094,6 +2297,7 @@ def register(app):
             report_file)
     app.add(G, "/stats", hp + "stats.view", page_stats)
     app.add(G, "/stats/rooms", hp + "stats.view", page_stats_rooms)
+    app.add(G, "/stats/team", hp + "stats.view", page_stats_team)
     app.add(G, "/stats/housekeepers", hp + "stats.person",
             page_stats_housekeepers)
     app.add(G, r"/stats/person/(?P<id>\d+)", hp + "stats.person",

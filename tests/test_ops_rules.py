@@ -125,7 +125,8 @@ class RulesTest(unittest.TestCase):
     def test_photos_are_kept_seven_days(self):
         storage = tempfile.mkdtemp()
         for name in ("old.jpg", "new.jpg"):
-            open(os.path.join(storage, name), "wb").write(b"x")
+            with open(os.path.join(storage, name), "wb") as fh:
+                fh.write(b"x")
         dr = self.board["101"]["id"]
         now = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
         for name, at in (("old.jpg", now - timedelta(days=8)),

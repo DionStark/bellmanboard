@@ -225,6 +225,40 @@ class PlanningRulesTest(unittest.TestCase):
         self.assertEqual(m["hours"], 2.0)
         self.assertEqual(m["cleans"], 0)        # sent back: not finished
 
+    def test_team_efficiency_score(self):
+        from bellmanboard import stats
+        start = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        clock.set_now(start)
+        hk.start_shift(self.conn, self.maria, "rooms")
+        room, _m = hk.current(self.conn, self.maria)
+        hk.start_room(self.conn, self.maria, room["id"])
+        clock.set_now(start + timedelta(minutes=25))
+        hk.add_photos(self.conn, self.maria, room["id"],
+                      [("p%d.jpg" % i, "image/jpeg") for i in range(6)])
+        clock.set_now(start + timedelta(hours=1))
+        day = services.today(self.conn, self.gm)
+        days, tot = stats.team_scores(self.conn, self.hid, day, day)
+        self.assertEqual(len(days), 1)
+        d = days[0]
+        self.assertGreaterEqual(d["ready"], 1)
+        self.assertTrue(d["open"])              # today is still running
+        self.assertNotIn("completion", d["parts"])
+        self.assertIn("speed", d["parts"])
+        clock.set_now(start + timedelta(days=1))  # tomorrow: judged fully
+        d = stats.team_scores(self.conn, self.hid, day, day)[0][0]
+        self.assertFalse(d["open"])
+        self.assertIn("completion", d["parts"])
+        self.assertTrue(0 <= d["score"] <= 100)
+        self.assertEqual(stats.team_scores(self.conn, self.hid, day, day)[1]
+                         ["score"], d["score"])
+        for v in d["parts"].values():
+            self.assertTrue(0 <= v <= 100)
+        # an empty period has no score, not zero
+        e, et = stats.team_scores(self.conn, self.hid, "2020-01-01",
+                                  "2020-01-03")
+        self.assertEqual([x["score"] for x in e], [None, None, None])
+        self.assertIsNone(et["score"])
+
     def test_daily_summary(self):
         hk.start_shift(self.conn, self.maria, "rooms")
         room, _m = hk.current(self.conn, self.maria)
@@ -317,6 +351,7 @@ class PlanningHttpTest(unittest.TestCase):
         g.login("gm@test.example")
         for path in ("/plans", "/staffing", "/reports/daily", "/fix",
                      "/hk-setup", "/training", "/stats/housekeepers",
+                     "/stats/team", "/stats/team?from=2026-11-01&to=2026-11-30",
                      "/stats/person/%d" % self.ids["maria"]):
             st, page, _h, _d = g.request("GET", path)
             self.assertEqual(st, 200, path)
