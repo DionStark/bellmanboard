@@ -90,3 +90,32 @@ Operator console → System: database integrity, last backup, background
 jobs, PMS sync per hotel, webhook and mail queues, error rate. Every
 error page shows a request ID; Operator → System → "Find by request ID"
 opens the recorded error with a plain cause and what to do.
+
+## Automatic updates from GitHub
+Every push to `main` runs the tests on GitHub and then calls the server
+over SSH. The key may only run `deploy/update.sh` (forced command), which:
+backs up and verifies -> fetches `main` -> runs the tests on the server ->
+restarts -> checks that the site answers. A failed step before the restart
+leaves the old version running; a site that does not answer after the
+restart gets the old version and the step-1 backup back.
+
+Server side, once (as root):
+```bash
+# read-only access to the private repo for the server
+sudo -u bellman ssh-keygen -t ed25519 -N '' -f /opt/bellmanboard/.ssh/github
+#   -> add /opt/bellmanboard/.ssh/github.pub to GitHub: repo Settings ->
+#      Deploy keys -> Add (read-only)
+printf 'Host github.com\n  IdentityFile ~/.ssh/github\n' | sudo -u bellman tee /opt/bellmanboard/.ssh/config
+# GitHub Actions may call only the update script
+ssh-keygen -t ed25519 -N '' -f /root/bb-actions        # private half -> secret DEPLOY_KEY
+echo "command=\"/opt/bellmanboard/app/deploy/update.sh\",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding $(cat /root/bb-actions.pub)" \
+  | sudo -u bellman tee -a /opt/bellmanboard/.ssh/authorized_keys
+chmod 600 /opt/bellmanboard/.ssh/authorized_keys
+# the script may restart the service, nothing else
+echo 'bellman ALL=(root) NOPASSWD: /usr/bin/systemctl restart bellmanboard, /usr/bin/systemctl stop bellmanboard, /usr/bin/systemctl start bellmanboard' > /etc/sudoers.d/bellmanboard
+chmod 440 /etc/sudoers.d/bellmanboard && visudo -c
+```
+GitHub secrets: `DEPLOY_HOST`, `DEPLOY_USER` (bellman), `DEPLOY_KEY`
+(contents of `/root/bb-actions`, then delete that file), `DEPLOY_KNOWN_HOSTS`
+(`ssh-keyscan <server>`), optional `DEPLOY_PORT`.
+Run by hand: `sudo -u bellman /opt/bellmanboard/app/deploy/update.sh`.

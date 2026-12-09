@@ -1,0 +1,57 @@
+# Every push to main: run the tests here, then update the server.
+# Secrets (repo Settings -> Secrets and variables -> Actions):
+#   DEPLOY_HOST         server address (IP or name)
+#   DEPLOY_USER         bellman
+#   DEPLOY_KEY          private SSH key whose public half is in the
+#                       server's authorized_keys with the forced command
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <server>` (pins the server)
+# Optional: DEPLOY_PORT (default 22).  Without DEPLOY_HOST the deploy step
+# is skipped, so the tests still run.
+name: test-and-deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Tests
+        env:
+          BB_PBKDF2_ROUNDS: "1000"
+        run: python3 -m unittest discover -s tests -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_NAME: ${{ secrets.DEPLOY_USER }}
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "DEPLOY_HOST not set: deploy skipped."
+            exit 0
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -p "${PORT:-22}" -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes "$USER_NAME@$HOST" update
