@@ -1585,7 +1585,9 @@ def page_operator(req):
              'style="display:flex;gap:10px;align-items:end">%s<button '
              'class="btn navy" type="submit">%s</button></form>'
              % (post_button(req.account, "/operator/backup", {},
-                            _("Back up now"), "btn small navy"),
+                            _("Back up now"), "btn small navy") + " " +
+                post_button(req.account, "/operator/cleanup", {},
+                            _("Free up space"), "btn small"),
                 esc(_("Download support bundle")), esc(_("Mail queue")),
                 field(_("Find by request ID"), '<input name="id" '
                       'placeholder="e.g. 3f9a1c2b7d01">'), esc(_("Find"))))
@@ -1657,6 +1659,19 @@ def act_operator_backup(req):
     req.audit("backup", detail=os.path.basename(target))
     raise Redirect("/operator", ("ok", _("Backup written: %s")
                                  % os.path.basename(target)))
+
+
+def act_operator_cleanup(req):
+    from . import diskcare
+    app = _app(req)
+    res = diskcare.cleanup(req.conn, app.db_path, app.storage_dir,
+                           app.backup_dir)
+    st = diskcare.disk_state(os.path.dirname(os.path.abspath(app.db_path)))
+    req.audit("cleanup", detail=diskcare.human(res["freed"]))
+    raise Redirect("/operator", ("ok", _(
+        "Freed %s. Free now: %s (%.0f %%). Backups and hotel data were not "
+        "touched.") % (diskcare.human(res["freed"]), diskcare.human(
+            st["free"]), st["pct"])))
 
 
 def operator_bundle(req):
@@ -2023,6 +2038,7 @@ def register(app):
     app.add(G, "/operator/request", "platform.tech", page_operator_request)
     app.add(P, "/operator/resolve", "platform.tech", act_operator_resolve)
     app.add(P, "/operator/backup", "platform.tech", act_operator_backup)
+    app.add(P, "/operator/cleanup", "platform.tech", act_operator_cleanup)
     app.add(G, "/operator/bundle", "platform.tech", operator_bundle)
     app.add(G, "/operator/mail", "platform.tech", page_operator_mail)
     app.add(G, "/operator/hotels", "platform.view_hotels",

@@ -186,6 +186,21 @@ def cmd_restore(args):
     return 0
 
 
+def cmd_cleanup(args):
+    from . import diskcare
+    conn = db.connect(args.db)
+    try:
+        res = diskcare.cleanup(conn, args.db, args.storage, args.dir or
+                               os.path.join(os.path.dirname(os.path.abspath(
+                                   args.db)), "backups"))
+    finally:
+        conn.close()
+    st = diskcare.disk_state(os.path.dirname(os.path.abspath(args.db)))
+    print("Freed %s; free now %s (%.0f %%)." % (
+        diskcare.human(res["freed"]), diskcare.human(st["free"]), st["pct"]))
+    return 0
+
+
 def cmd_run_jobs(args):
     from . import scheduler
     backup_dir = os.path.join(os.path.dirname(os.path.abspath(args.db)),
@@ -226,6 +241,11 @@ def main(argv=None):
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--storage")
     p.set_defaults(fn=cmd_restore)
+    p = sub.add_parser("cleanup", help="safe clean-up to free disk space")
+    p.add_argument("--db", required=True)
+    p.add_argument("--storage", required=True)
+    p.add_argument("--dir", default=None, help="backup folder")
+    p.set_defaults(fn=cmd_cleanup)
     p = sub.add_parser("run-jobs")
     p.add_argument("--db", required=True)
     p.set_defaults(fn=cmd_run_jobs)

@@ -158,7 +158,19 @@ def _status(level, title, detail, action=""):
 
 
 def health(conn, db_path, backup_dir):
+    from . import diskcare
     checks = []
+    try:
+        st = diskcare.disk_state(os.path.dirname(os.path.abspath(db_path)))
+        checks.append(_status(
+            st["level"], "Disk space", "%s free of %s (%.0f %%)" % (
+                diskcare.human(st["free"]), diskcare.human(st["total"]),
+                st["pct"]),
+            "" if st["level"] == "ok" else
+            "Press Free up space. If it stays low, the server needs a "
+            "bigger disk from the hosting provider."))
+    except OSError as exc:
+        checks.append(_status("warn", "Disk space", str(exc), ""))
     try:
         ok = conn.execute("PRAGMA quick_check").fetchone()[0]
     except sqlite3.Error as exc:

@@ -129,3 +129,27 @@ GitHub secrets: `DEPLOY_HOST`, `DEPLOY_USER` (bellman), `DEPLOY_KEY`
 (contents of `/root/bb-actions`, then delete that file), `DEPLOY_KNOWN_HOSTS`
 (`ssh-keyscan <server>`), optional `DEPLOY_PORT`.
 Run by hand: `sudo -u bellman /opt/bellmanboard/app/deploy/update.sh`.
+
+
+## Disk space and the watchdog
+- System -> Health shows "Disk space"; under 20 % / 10 % free the owner,
+  operators and the addresses in `BB_ALERT_EMAILS` (env.production,
+  comma-separated) get an e-mail once a day.
+- Every night (and System -> "Free up space", or
+  `python3 -m bellmanboard cleanup --db ... --storage ... --dir ...`) a
+  safe clean-up removes cleaning photos older than 7 days, technical
+  pre-update copies beyond the newest 5, logs older than 90 days (hotel
+  checks: 180), expired sessions and upload files no record points to.
+  Daily backups and hotel data are never removed.
+- Watchdog (root, every 5 minutes, separate from the site): fixes owner
+  and mode of the database and data folders, runs the clean-up under 5 %
+  free, restarts the site after two failed answers in a row.
+  ```bash
+  sudo cp deploy/bellmanboard-watchdog.service deploy/bellmanboard-watchdog.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now bellmanboard-watchdog.timer
+  journalctl -t bb-watchdog -n 30      # what it did
+  ```
+- Outside check: an uptime service (e.g. UptimeRobot, free) opens
+  https://bellmanboard.com/login every minute and sends SMS / e-mail to the
+  owner and Miko when it does not answer -- this works even when the whole
+  server is off.

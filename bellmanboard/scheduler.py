@@ -15,15 +15,18 @@ Every minute it runs the due jobs; each job records its last run in
   backup_check  -- daily full restore check of the newest backup
   hotel_checks  -- nightly read-only check of each hotel at 3-5 hotel time
   contract_reminders -- owner e-mail 60 days before a hotel contract ends
+  disk_watch    -- e-mail when free disk space falls under 20 % / 10 %
+  cleanup       -- nightly safe clean-up (old photos, logs, technical copies)
 
 A job that fails is recorded in the error log and the others go on.
 """
+import os
 import threading
 import time
 from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
-from . import hotelcheck, hotelinfo, mailer, modules, opsconsole, pms, services
+from . import diskcare, hotelcheck, hotelinfo, mailer, modules, opsconsole, pms, services
 from . import staffing
 
 
@@ -86,6 +89,10 @@ def run_once(db_path, backup_dir, storage_dir=None):
                 conn, db_path, storage_dir, backup_dir)),
             ("contract_reminders", 12 * 60, lambda:
                 hotelinfo.remind_contracts(conn)),
+            ("disk_watch", 60, lambda: diskcare.watch(
+                conn, os.path.dirname(os.path.abspath(db_path)))),
+            ("cleanup", 24 * 60, lambda: _cleanup_line(diskcare.cleanup(
+                conn, db_path, storage_dir, backup_dir))),
         ]
         for name, every, fn in jobs:
             if every and not _older_than(conn, name, every):
@@ -125,3 +132,9 @@ def start(db_path, backup_dir, interval=60, storage_dir=None):
                               daemon=True)
     thread.start()
     return thread
+
+
+def _cleanup_line(res):
+    return "freed %s: %s" % (diskcare.human(res["freed"]), ", ".join(
+        "%s %d" % (k, v) for k, v in res["items"].items() if v) or
+        "nothing to remove")

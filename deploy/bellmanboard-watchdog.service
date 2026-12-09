@@ -1,0 +1,6 @@
+[Unit]
+Description=BellmanBoard watchdog: permissions, disk, site answers
+
+[Service]
+Type=oneshot
+ExecStart=/opt/bellmanboard/app/deploy/watchdog.sh

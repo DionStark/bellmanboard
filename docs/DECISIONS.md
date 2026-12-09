@@ -299,3 +299,16 @@ functions or design. When a requirement is unclear, ask the owner.
 - Miko's tools are in the repository: tools/qa_full.py, qa_load.py,
   qa_extreme.py, simulate_month.py. Server items (SSH root/password login,
   database file mode) are fixed on the server, not in the code.
+
+## Disk space and self-repair (owner, 09.12)
+
+A button on the site cannot fix a full disk or broken permissions: then
+the site itself is down. So: System -> Health shows disk space; e-mail to
+the owner, operators and BB_ALERT_EMAILS at 20 % / 10 % free (once a
+day per level); a nightly safe clean-up and a "Free up space" button
+(old photos by the 7-day rule, technical pre-update copies beyond 5, old
+logs, expired sessions, files no record points to; never daily backups
+or hotel data); a root watchdog every 5 minutes, separate from the site,
+fixes permissions, cleans up under 5 % free and restarts the site after
+two failed answers; an outside uptime service alerts the owner even when
+the server is off.

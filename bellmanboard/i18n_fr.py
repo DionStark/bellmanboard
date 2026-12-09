@@ -1186,4 +1186,7 @@ FR_EXTRA = {
     "hotel connected": "hôtel connecté",
     "Contacts, contract and payment are filled on the hotel's card.": "Contacts, contrat et paiement se remplissent sur la fiche de l'hôtel.",
     "Rooms: %d · floors: %d · out of order: %d": "Chambres : %d · étages : %d · hors service : %d",
+    "Free up space": "Libérer de l'espace",
+    "Freed %s. Free now: %s (%.0f %%). Backups and hotel data were not touched.": "%s libérés. Libre maintenant : %s (%.0f %%). Sauvegardes et données des hôtels intactes.",
+    "The service is temporarily unavailable. Please try again in a few minutes.": "Le service est temporairement indisponible. Réessayez dans quelques minutes.",
 }
