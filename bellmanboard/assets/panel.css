@@ -104,6 +104,25 @@
       .subtabs a:not(.btn):hover{background:#f2f5fa}
       .subtabs a.on{background:#e9eef7;color:var(--navy);font-weight:600}
       .subtabs .spacer{flex:1}
+      .card-anchors{position:sticky;top:0;background:var(--bg,#eef2f7);z-index:5;padding-top:6px}
+      #status,#contacts,#billing,#contract,#passport,#notes,#settings{scroll-margin-top:64px}
+      td a:not(.btn){color:var(--navy);font-weight:600;text-decoration:none}
+      td a:not(.btn):hover{text-decoration:underline}
+      .field textarea{resize:vertical;display:block}
+      .contact-row{display:grid;grid-template-columns:150px repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line-soft,#eef1f6)}
+      .contact-row:last-child{border-bottom:0}
+      .contact-row.gm{grid-template-columns:150px 1fr;align-items:center}
+      .contact-row .ct-label{font-weight:600;color:var(--navy);padding-bottom:9px}
+      .contact-row.gm .ct-label{padding-bottom:0}
+      .contact-row .field{margin:0}
+      .checklist{list-style:none;margin:0;padding:0}
+      .checklist li{padding:7px 0;border-bottom:1px solid var(--line-soft,#eef1f6);font-size:14px}
+      .checklist li:last-child{border-bottom:0}
+      .checklist .tick{display:inline-block;width:20px;color:var(--faint);font-weight:700}
+      .checklist li.done .tick{color:var(--green)}
+      .note-item{padding:10px 0;border-bottom:1px solid var(--line-soft,#eef1f6);white-space:pre-wrap}
+      .note-item:last-child{border-bottom:0}
+      @media (max-width:900px){.contact-row{grid-template-columns:1fr 1fr}.contact-row .ct-label{grid-column:1/-1;padding:0}}
 
       /* ---------- Generic components ---------- */
       .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
@@ -179,10 +198,10 @@
       .seg button.active{background:var(--panel);color:var(--navy);box-shadow:0 1px 3px rgba(13,33,73,.18)}
 
       .field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:5px;letter-spacing:.02em}
-      .field select,.field input{
+      .field select,.field input,.field textarea{
         width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);color:var(--ink);font-size:13.5px;
       }
-      .field select:focus,.field input:focus{outline:2px solid #b9c8e2;outline-offset:0;border-color:#9db2d4}
+      .field select:focus,.field input:focus,.field textarea:focus{outline:2px solid #b9c8e2;outline-offset:0;border-color:#9db2d4}
 
       /* toggle switch */
       .switch{position:relative;width:42px;height:24px;flex:0 0 42px;border:0;background:#cbd5e4;border-radius:20px;transition:background .15s;padding:0}

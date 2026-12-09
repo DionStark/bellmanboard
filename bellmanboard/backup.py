@@ -47,6 +47,7 @@ FILE_TABLES = (
     ("ticket_photos", "stored_name"),
     ("lostfound_photos", "stored_name"),
     ("report_runs", "stored_name"),
+    ("hotel_profiles", "contract_file"),
 )
 
 
@@ -96,7 +97,7 @@ def _referenced_files(snapshot):
             if table not in tables:
                 continue
             for r in conn.execute(
-                    "SELECT id, hotel_id, %s AS name FROM %s WHERE %s<>''"
+                    "SELECT rowid AS id, hotel_id, %s AS name FROM %s WHERE %s<>''"
                     % (col, table, col)):
                 out.append({"table": table, "row": r["id"],
                             "hotel_id": r["hotel_id"],

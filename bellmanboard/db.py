@@ -108,6 +108,56 @@ CREATE TABLE IF NOT EXISTS saved_views (
 
 -- Hotel chains: only a grouping in the owner's list (one owner, several
 -- hotels).  Gives nobody access to anything.
+-- The hotel's business card for the owner (Our hotels -> a hotel):
+-- address, legal entity, tariff, payment, contract, status.
+CREATE TABLE IF NOT EXISTS hotel_profiles (
+    hotel_id INTEGER PRIMARY KEY REFERENCES hotels(id) ON DELETE CASCADE,
+    city TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    legal_name TEXT NOT NULL DEFAULT '',
+    tax_id TEXT NOT NULL DEFAULT '',
+    billing_address TEXT NOT NULL DEFAULT '',
+    tariff_amount REAL,
+    tariff_unit TEXT NOT NULL DEFAULT 'room_month',  -- | hotel_month
+    currency TEXT NOT NULL DEFAULT 'CAD',
+    payment_status TEXT NOT NULL DEFAULT '',          -- paid | due | overdue
+    payment_note TEXT NOT NULL DEFAULT '',
+    contract_no TEXT NOT NULL DEFAULT '',
+    contract_start TEXT NOT NULL DEFAULT '',
+    contract_end TEXT NOT NULL DEFAULT '',
+    auto_renew INTEGER NOT NULL DEFAULT 0,
+    contract_terms TEXT NOT NULL DEFAULT '',
+    contract_file TEXT NOT NULL DEFAULT '',           -- stored PDF name
+    contract_reminded_for TEXT NOT NULL DEFAULT '',   -- end date reminded
+    status TEXT NOT NULL DEFAULT 'onboarding',
+    training_done INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS hotel_contacts (
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                  -- owner | accounting | tech
+    name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    preferred TEXT NOT NULL DEFAULT '',  -- phone | email | text | whatsapp
+    PRIMARY KEY (hotel_id, kind)
+);
+CREATE TABLE IF NOT EXISTS hotel_status_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    at TEXT NOT NULL,
+    by_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS hotel_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    by_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    text TEXT NOT NULL
+);
+
 -- Per-hotel health checks (System -> Hotel checks): read-only checks,
 -- the result kept for history.
 CREATE TABLE IF NOT EXISTS hotel_checks (

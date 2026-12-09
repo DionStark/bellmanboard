@@ -1158,6 +1158,10 @@ class Request:
             return None, None
         if kind == "image":
             ctype, ext = services.sniff_image(data)
+        elif kind == "pdf":
+            if not data.startswith(b"%PDF-"):
+                raise ValueError("the file is not a PDF")
+            ctype, ext = "application/pdf", ".pdf"
         else:
             raise ValueError("unsupported upload")
         stored = "%s%s" % (secrets.token_hex(16), ext)

@@ -6,7 +6,7 @@ import os
 import urllib.parse
 
 from . import auth, clock, integrations, mailer, opsconsole, pms, services
-from . import hotelcheck, xlsxio
+from . import hotelcheck, hotelinfo, xlsxio
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, auth_card, card, csrf_field, esc,
@@ -1136,152 +1136,164 @@ def act_rooms_planned(req):
 
 # --------------------------------------------------------- platform: owner
 
-def page_admin_hotels(req):
+def hotel_settings_html(req, h, chains):
+    """Settings of one hotel: rooms, chain, roles, integrations, GM,
+    vacations, PMS (shown on the hotel's card)."""
     acc, conn = req.account, req.conn
-    hotels = services.list_hotels(conn, acc)
-    chains = services.list_chains(conn, acc)
-    blocks = []
-    for h in hotels:
-        enabled = services.hotel_enabled_roles(conn, h["id"])
-        toggles = " ".join(
-            post_button(acc, "/admin/hotels/role", {
-                "hotel": h["id"], "role": r,
-                "on": "0" if r in enabled else "1"},
-                ("✓ " if r in enabled else "+ ") + roles_mod.title(r),
-                "btn small navy" if r in enabled else "btn small")
-            for r in roles_mod.hotel_roles())
-        gms = conn.execute(
-            "SELECT full_name, email, active FROM accounts WHERE hotel_id=? "
-            "AND role='GM'", (h["id"],)).fetchall()
-        integ = " ".join(
-            post_button(acc, "/admin/hotels/integration", {
-                "hotel": h["id"], "kind": kind, "on": "0" if h[col] else "1"},
-                ("✓ " if h[col] else "+ ") + label,
-                "btn small navy" if h[col] else "btn small")
-            for kind, col, label in (("api", "api_enabled", "API"),
-                                     ("webhooks", "webhooks_enabled",
-                                      "Webhooks"),
-                                     ("sso", "sso_enabled", "SSO")))
-        vac = table([_("From"), _("To"), ""], [
-            [esc(v["start_date"]), esc(v["end_date"]),
-             pill(_("cancelled"), "gray") if v["cancelled_at"] else
-             post_button(acc, "/settings/vacation-cancel", {
-                 "id": v["id"], "back": "/admin/hotels"}, _("Cancel"))]
-            for v in services.list_vacations(conn, h["id"])])
-        sso_form = ""
-        if h["sso_enabled"]:
-            cfg = conn.execute("SELECT * FROM sso_configs WHERE hotel_id=?",
-                               (h["id"],)).fetchone()
-            g = (lambda k: esc(cfg[k]) if cfg else "")
-            sso_form = (
-                '<details class="mt"><summary>%s</summary><form method="post"'
-                ' action="/admin/hotels/sso">%s<input type="hidden" '
-                'name="hotel" value="%d"><div class="grid grid-2">%s%s%s%s%s'
-                '%s%s</div><button class="btn navy" type="submit">%s</button>'
-                '</form></details>'
-                % (esc(_("Single sign-on (OpenID Connect)")), csrf_field(acc),
-                   h["id"],
-                   field("Issuer", '<input name="issuer" value="%s">'
-                         % g("issuer")),
-                   field("Client ID", '<input name="client_id" value="%s">'
-                         % g("client_id")),
-                   field("Client secret", '<input type="password" '
-                         'name="client_secret" placeholder="%s">'
-                         % esc(_("unchanged") if cfg else "")),
-                   field("Authorize URL", '<input name="authorize_url" '
-                         'value="%s">' % g("authorize_url")),
-                   field("Token URL", '<input name="token_url" value="%s">'
-                         % g("token_url")),
-                   field("JWKS URL", '<input name="jwks_url" value="%s">'
-                         % g("jwks_url")),
-                   field(_("Allowed e-mail domain"), '<input '
-                         'name="email_domain" value="%s">'
-                         % g("email_domain")), esc(_("Save"))))
-        n_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE hotel_id=?",
-                               (h["id"],)).fetchone()[0]
-        stock_line = (
-            '<div class="sub" style="display:flex;gap:10px;align-items:center;'
-            'flex-wrap:wrap">%s <a class="btn small navy" href="/admin/rooms?'
-            'hotel=%d">%s</a> <a class="btn small" href="/admin/hotels/delete'
-            '?hotel=%d">%s</a></div>'
-            % (esc(_("Rooms: %d set up") % n_rooms + (
-                " " + _("of %d planned") % h["planned_rooms"]
-                if h["planned_rooms"] else "")), h["id"],
-               esc(_("Room stock")), h["id"], esc(_("Delete hotel…"))))
-        chain_form = (
-            '<form method="post" action="/admin/hotels/chain" class="mt" '
-            'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">%s'
-            '<input type="hidden" name="hotel" value="%d">%s<button class="'
-            'btn small" type="submit">%s</button></form>' % (
-                csrf_field(acc), h["id"],
-                field(_("Chain"), '<select name="chain"><option value="">%s'
-                      '</option>%s</select>' % (
-                          esc(_("Independent hotel")), "".join(
-                              '<option value="%d"%s>%s</option>' % (
-                                  c["id"], " selected" if c["id"] ==
-                                  h["chain_id"] else "", esc(c["name"]))
-                              for c in chains))),
-                esc(_("Move"))))
-        blocks.append((h, card(
-            stock_line + chain_form +
-            '<div class="sub">%s: %s</div><div class="mt"><div class="side-'
-            'label">%s</div>%s</div><div class="mt"><div class="side-label">'
-            '%s</div>%s<div class="help">%s</div></div>%s<div class="mt"><div '
-            'class="side-label">%s</div>%s</div><form method="post" action="'
-            '/admin/hotels/gm" class="mt" style="display:flex;gap:10px;'
-            'align-items:end;flex-wrap:wrap">%s<input type="hidden" '
-            'name="hotel" value="%d">%s%s%s<button class="btn gold" '
-            'type="submit">%s</button></form><form method="post" action="'
-            '/settings/vacation" class="mt" style="display:flex;gap:10px;'
-            'align-items:end">%s<input type="hidden" name="hotel" value="%d">'
-            '<input type="hidden" name="back" value="/admin/hotels">%s%s'
-            '<button class="btn" type="submit">%s</button></form>%s'
-            % (esc(_("General Manager")), esc(", ".join(
-                "%s <%s>" % (g["full_name"], g["email"]) for g in gms)
-                or _("not invited yet")),
-               esc(_("Roles in this hotel")), toggles,
-               esc(_("Integrations")), integ,
-               esc(_("API: the chain pulls data into its own reporting. "
-                     "Webhooks: the chain's systems are told about events "
-                     "(room ready, new repair). SSO: staff sign in with the "
-                     "chain's company accounts. Switch on only when the "
-                     "client asks.")), sso_form,
-               esc(_("GM vacations")), vac, csrf_field(acc), h["id"],
-               field(_("GM name"), '<input name="name" required>'),
-               field(_("GM e-mail"), '<input type="email" name="email" '
-                     'required>'),
-               field(_("Temporary password"), '<input type="password" '
-                     'name="password" minlength="10" required>'),
-               esc(_("Invite General Manager")), csrf_field(acc), h["id"],
-               field(_("Vacation from"), '<input type="date" name="from" '
-                     'required>'),
-               field(_("to"), '<input type="date" name="to" required>'),
-               esc(_("Set GM vacation")),
-               _pms_block(req, h["id"], "/admin/hotels")),
-            h["name"], "%s · %s" % (h["timezone"], _("created %s")
-                                    % h["created_at"][:10]),
-            extra_cls='" id="hotel-%d' % h["id"])))
-    create = card(
-        '<form method="post" action="/admin/hotels/create">%s%s%s<div '
-        'class="field"><label>%s</label>%s</div><button class="btn gold" '
-        'type="submit">%s</button></form>'
-        % (csrf_field(acc), field(_("Hotel name"), '<input name="name" '
-                                  'required>') + field(
-            _("Total rooms"), '<input type="number" name="planned" min="0" '
-            'max="20000" placeholder="120">',
-            _("Floors, buildings and numbering are set up next, in the "
-              "hotel's Room stock.")),
+    enabled = services.hotel_enabled_roles(conn, h["id"])
+    toggles = " ".join(
+        post_button(acc, "/admin/hotels/role", {
+            "hotel": h["id"], "role": r,
+            "on": "0" if r in enabled else "1"},
+            ("✓ " if r in enabled else "+ ") + roles_mod.title(r),
+            "btn small navy" if r in enabled else "btn small")
+        for r in roles_mod.hotel_roles())
+    gms = conn.execute(
+        "SELECT full_name, email, active FROM accounts WHERE hotel_id=? "
+        "AND role='GM'", (h["id"],)).fetchall()
+    integ = " ".join(
+        post_button(acc, "/admin/hotels/integration", {
+            "hotel": h["id"], "kind": kind, "on": "0" if h[col] else "1"},
+            ("✓ " if h[col] else "+ ") + label,
+            "btn small navy" if h[col] else "btn small")
+        for kind, col, label in (("api", "api_enabled", "API"),
+                                 ("webhooks", "webhooks_enabled",
+                                  "Webhooks"),
+                                 ("sso", "sso_enabled", "SSO")))
+    vac = table([_("From"), _("To"), ""], [
+        [esc(v["start_date"]), esc(v["end_date"]),
+         pill(_("cancelled"), "gray") if v["cancelled_at"] else
+         post_button(acc, "/settings/vacation-cancel", {
+             "id": v["id"], "back": "/admin/hotels/%d" % h["id"]}, _("Cancel"))]
+        for v in services.list_vacations(conn, h["id"])])
+    sso_form = ""
+    if h["sso_enabled"]:
+        cfg = conn.execute("SELECT * FROM sso_configs WHERE hotel_id=?",
+                           (h["id"],)).fetchone()
+        g = (lambda k: esc(cfg[k]) if cfg else "")
+        sso_form = (
+            '<details class="mt"><summary>%s</summary><form method="post"'
+            ' action="/admin/hotels/sso">%s<input type="hidden" '
+            'name="hotel" value="%d"><div class="grid grid-2">%s%s%s%s%s'
+            '%s%s</div><button class="btn navy" type="submit">%s</button>'
+            '</form></details>'
+            % (esc(_("Single sign-on (OpenID Connect)")), csrf_field(acc),
+               h["id"],
+               field("Issuer", '<input name="issuer" value="%s">'
+                     % g("issuer")),
+               field("Client ID", '<input name="client_id" value="%s">'
+                     % g("client_id")),
+               field("Client secret", '<input type="password" '
+                     'name="client_secret" placeholder="%s">'
+                     % esc(_("unchanged") if cfg else "")),
+               field("Authorize URL", '<input name="authorize_url" '
+                     'value="%s">' % g("authorize_url")),
+               field("Token URL", '<input name="token_url" value="%s">'
+                     % g("token_url")),
+               field("JWKS URL", '<input name="jwks_url" value="%s">'
+                     % g("jwks_url")),
+               field(_("Allowed e-mail domain"), '<input '
+                     'name="email_domain" value="%s">'
+                     % g("email_domain")), esc(_("Save"))))
+    n_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE hotel_id=?",
+                           (h["id"],)).fetchone()[0]
+    stock_line = (
+        '<div class="sub" style="display:flex;gap:10px;align-items:center;'
+        'flex-wrap:wrap">%s <a class="btn small navy" href="/admin/rooms?'
+        'hotel=%d">%s</a> <a class="btn small" href="/admin/hotels/delete'
+        '?hotel=%d">%s</a></div>'
+        % (esc(_("Rooms: %d set up") % n_rooms + (
+            " " + _("of %d planned") % h["planned_rooms"]
+            if h["planned_rooms"] else "")), h["id"],
+           esc(_("Room stock")), h["id"], esc(_("Delete hotel…"))))
+    chain_form = (
+        '<form method="post" action="/admin/hotels/chain" class="mt" '
+        'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">%s'
+        '<input type="hidden" name="hotel" value="%d">%s<button class="'
+        'btn small" type="submit">%s</button></form>' % (
+            csrf_field(acc), h["id"],
+            field(_("Chain"), '<select name="chain"><option value="">%s'
+                  '</option>%s</select>' % (
+                      esc(_("Independent hotel")), "".join(
+                          '<option value="%d"%s>%s</option>' % (
+                              c["id"], " selected" if c["id"] ==
+                              h["chain_id"] else "", esc(c["name"]))
+                          for c in chains))),
+            esc(_("Move"))))
+    return (
+        stock_line + chain_form +
+        '<div class="sub">%s: %s</div><div class="mt"><div class="side-'
+        'label">%s</div>%s</div><div class="mt"><div class="side-label">'
+        '%s</div>%s<div class="help">%s</div></div>%s<div class="mt"><div '
+        'class="side-label">%s</div>%s</div><form method="post" action="'
+        '/admin/hotels/gm" class="mt" style="display:flex;gap:10px;'
+        'align-items:end;flex-wrap:wrap">%s<input type="hidden" '
+        'name="hotel" value="%d">%s%s%s<button class="btn gold" '
+        'type="submit">%s</button></form><form method="post" action="'
+        '/settings/vacation" class="mt" style="display:flex;gap:10px;'
+        'align-items:end">%s<input type="hidden" name="hotel" value="%d">'
+        '<input type="hidden" name="back" value="/admin/hotels/%d">%s%s'
+        '<button class="btn" type="submit">%s</button></form>%s'
+        % (esc(_("General Manager")), esc(", ".join(
+            "%s <%s>" % (g["full_name"], g["email"]) for g in gms)
+            or _("not invited yet")),
+           esc(_("Roles in this hotel")), toggles,
+           esc(_("Integrations")), integ,
+           esc(_("API: the chain pulls data into its own reporting. "
+                 "Webhooks: the chain's systems are told about events "
+                 "(room ready, new repair). SSO: staff sign in with the "
+                 "chain's company accounts. Switch on only when the "
+                 "client asks.")), sso_form,
+           esc(_("GM vacations")), vac, csrf_field(acc), h["id"],
+           field(_("GM name"), '<input name="name" required>'),
+           field(_("GM e-mail"), '<input type="email" name="email" '
+                 'required>'),
+           field(_("Temporary password"), '<input type="password" '
+                 'name="password" minlength="10" required>'),
+           esc(_("Invite General Manager")), csrf_field(acc), h["id"],
+           h["id"],
+           field(_("Vacation from"), '<input type="date" name="from" '
+                 'required>'),
+           field(_("to"), '<input type="date" name="to" required>'),
+           esc(_("Set GM vacation")),
+           _pms_block(req, h["id"], "/admin/hotels/%d" % h["id"])))
+
+
+def create_hotel_card(req):
+    """Connect a hotel: the basics and the owner's contact at once; the
+    rest is filled on the hotel's card."""
+    acc = req.account
+    chains = services.list_chains(req.conn, acc)
+    return card(
+        '<form method="post" action="/admin/hotels/create"><div class="grid '
+        'grid-2">%s%s%s%s%s%s</div><div class="grid grid-3">%s%s%s</div>'
+        '<div class="field"><label>%s</label>%s</div><button class="btn '
+        'gold" type="submit">%s</button></form>'
+        % (csrf_field(acc) + field(_("Hotel name"), '<input name="name" '
+                                   'required>'),
+           field(_("City"), '<input name="city">'),
+           field(_("Total rooms"), '<input type="number" name="planned" '
+                 'min="0" max="20000" placeholder="120">',
+                 _("Floors, buildings and numbering are set up next, in the "
+                   "hotel's Room stock.")),
            field(_("Time zone"), '<select name="tz">%s</select>' % options(
                [(z, z) for z in TIMEZONES], "America/Edmonton")),
+           field(_("Chain"), '<select name="chain">%s</select>' % options(
+               [(c["id"], c["name"]) for c in chains],
+               blank=_("Independent hotel"))),
+           field(_("Status"), '<select name="status">%s</select>' % options(
+               [(k, _(t)) for k, t in hotelinfo.STATUSES], "onboarding")),
+           field(_("Owner's name"), '<input name="owner_name">'),
+           field(_("Owner's phone"), '<input type="tel" name="owner_phone">'),
+           field(_("Owner's e-mail"), '<input type="email" '
+                 'name="owner_email">'),
            esc(_("Roles")), "".join(
                '<label style="display:inline-block;margin:0 12px 6px 0">'
                '<input type="checkbox" name="roles" value="%s" checked> %s'
                '</label>' % (r, esc(roles_mod.title(r)))
                for r in roles_mod.hotel_roles()),
-           esc(_("Connect hotel"))), _("Connect a hotel"))
-    return req.page(_("Our hotels"),
-                    _chains_overview(req, chains, hotels) +
-                    _grouped_hotels(chains, blocks) + create)
+           esc(_("Connect hotel"))), _("Connect a hotel"),
+        _("Contacts, contract and payment are filled on the hotel's card."))
 
 
 def _chains_overview(req, chains, hotels):
@@ -1293,7 +1305,7 @@ def _chains_overview(req, chains, hotels):
         by_chain.setdefault(h["chain_id"], []).append(h)
 
     def links(items):
-        return ", ".join('<a href="#hotel-%d">%s</a>' % (h["id"],
+        return ", ".join('<a href="/admin/hotels/%d">%s</a>' % (h["id"],
                                                          esc(h["name"]))
                          for h in items) or '<span class="sub">%s</span>' \
             % esc(_("no hotels yet"))
@@ -1342,24 +1354,6 @@ def _chains_overview(req, chains, hotels):
                   "It gives nobody access to any hotel's data."))
 
 
-def _grouped_hotels(chains, blocks):
-    out = []
-    for c in chains:
-        cards = [html for h, html in blocks if h["chain_id"] == c["id"]]
-        if cards:
-            out.append('<h2 class="mt" style="margin-top:28px">%s <span '
-                       'class="sub">· %s · %s</span></h2>%s' % (
-                           esc(c["name"]), esc(c["owner_name"] or
-                                               _("owner not set")),
-                           esc(_("%d hotels") % len(cards)), "".join(cards)))
-    alone = [html for h, html in blocks if not h["chain_id"]]
-    if alone:
-        title = _("Independent hotels") if out else ""
-        out.append(('<h2 class="mt" style="margin-top:28px">%s</h2>'
-                    % esc(title) if title else "") + "".join(alone))
-    return "".join(out)
-
-
 def act_chain_save(req):
     cid = services.save_chain(req.conn, req.account, req.f("name"),
                               req.f("owner"), req.f("contact"),
@@ -1379,7 +1373,7 @@ def act_hotel_chain(req):
     services.set_hotel_chain(req.conn, req.account, req.f("hotel"),
                              req.f("chain"))
     req.audit("hotel_chain", target=req.f("hotel"), detail=req.f("chain"))
-    raise Redirect("/admin/hotels#hotel-%d" % int(req.f("hotel")),
+    raise Redirect("/admin/hotels/%d" % int(req.f("hotel")),
                    ("ok", _("Saved.")))
 
 
@@ -1387,9 +1381,22 @@ def act_hotel_create(req):
     hid = services.create_hotel(req.conn, req.account, req.f("name"),
                                 req.multi("roles"), req.f("tz"),
                                 req.f("planned") or 0)
+    if req.f("chain"):
+        services.set_hotel_chain(req.conn, req.account, hid,
+                                 int(req.f("chain")))
+    hotelinfo.save_profile(req.conn, req.account, hid,
+                           {"city": req.f("city")})
+    hotelinfo.set_status(req.conn, req.account, hid,
+                         req.f("status") or "onboarding",
+                         _("hotel connected"))
+    if req.f("owner_name") or req.f("owner_phone") or req.f("owner_email"):
+        hotelinfo.save_contact(req.conn, req.account, hid, "owner",
+                               req.f("owner_name"), req.f("owner_phone"),
+                               req.f("owner_email"), "")
     req.audit("hotel_created", target=hid, detail=req.f("name"))
     raise Redirect("/admin/rooms?hotel=%d" % hid, ("ok", _(
-        "Hotel connected. Now set up its rooms.")))
+        "Hotel connected. Now set up its rooms; the hotel's card is in Our "
+        "hotels.")))
 
 
 def page_hotel_delete(req):
@@ -1461,7 +1468,7 @@ def act_hotel_role(req):
                                     req.f("on") == "1")
     req.audit("hotel_role", target=req.f("hotel"),
               detail="%s=%s" % (req.f("role"), req.f("on")))
-    raise Redirect("/admin/hotels")
+    raise Redirect("/admin/hotels/%d" % int(req.f("hotel")))
 
 
 def act_hotel_integration(req):
@@ -1470,7 +1477,7 @@ def act_hotel_integration(req):
                                        req.f("on") == "1")
     req.audit("hotel_integration", target=req.f("hotel"),
               detail="%s=%s" % (req.f("kind"), req.f("on")))
-    raise Redirect("/admin/hotels")
+    raise Redirect("/admin/hotels/%d" % int(req.f("hotel")))
 
 
 def act_hotel_sso(req):
@@ -1480,7 +1487,7 @@ def act_hotel_sso(req):
         authorize_url=req.f("authorize_url"), token_url=req.f("token_url"),
         jwks_url=req.f("jwks_url"), email_domain=req.f("email_domain"))
     req.audit("sso_saved", target=req.f("hotel"))
-    raise Redirect("/admin/hotels", ("ok", _("Saved.")))
+    raise Redirect("/admin/hotels/%d" % int(req.f("hotel")), ("ok", _("Saved.")))
 
 
 def act_hotel_gm(req):
@@ -1493,7 +1500,7 @@ def act_hotel_gm(req):
                         password=req.f("password"), hotel_id=hotel_id,
                         created_by=req.account["id"], must_change=True)
     req.audit("gm_invited", target=hotel_id, detail=req.f("email"))
-    raise Redirect("/admin/hotels", ("ok", _("General Manager account "
+    raise Redirect("/admin/hotels/%d" % int(req.f("hotel")), ("ok", _("General Manager account "
                                              "created.")))
 
 
@@ -1992,7 +1999,9 @@ def register(app):
     app.add(P, "/admin/hotels/delete", "hotels.manage", act_hotel_delete)
     app.add(P, "/room-stock/toggle", "HOTEL:roomstock.manage",
             act_room_toggle)
-    app.add(G, "/admin/hotels", "hotels.manage", page_admin_hotels)
+    from . import hotelcard
+    app.add(G, "/admin/hotels", "hotels.manage", hotelcard.page_list)
+    hotelcard.register(app)
     app.add(P, "/admin/hotels/create", "hotels.manage", act_hotel_create)
     app.add(P, "/admin/hotels/role", "hotels.manage", act_hotel_role)
     app.add(P, "/admin/hotels/integration", "hotels.manage",

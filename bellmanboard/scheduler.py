@@ -14,6 +14,7 @@ Every minute it runs the due jobs; each job records its last run in
   backup        -- daily backup of database + photos/reports (rotation 14)
   backup_check  -- daily full restore check of the newest backup
   hotel_checks  -- nightly read-only check of each hotel at 3-5 hotel time
+  contract_reminders -- owner e-mail 60 days before a hotel contract ends
 
 A job that fails is recorded in the error log and the others go on.
 """
@@ -22,7 +23,7 @@ import time
 from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
-from . import hotelcheck, mailer, modules, opsconsole, pms, services
+from . import hotelcheck, hotelinfo, mailer, modules, opsconsole, pms, services
 from . import staffing
 
 
@@ -83,6 +84,8 @@ def run_once(db_path, backup_dir, storage_dir=None):
                 backup_dir)),
             ("hotel_checks", 15, lambda: hotelcheck.nightly(
                 conn, db_path, storage_dir, backup_dir)),
+            ("contract_reminders", 12 * 60, lambda:
+                hotelinfo.remind_contracts(conn)),
         ]
         for name, every, fn in jobs:
             if every and not _older_than(conn, name, every):

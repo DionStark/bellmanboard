@@ -250,3 +250,35 @@ current BellmanBoard repository, the approved decisions in this file and
 new instructions from the owner. Miko's archives stay where they are, but
 are no longer opened to analyse, compare or carry over code, tests,
 functions or design. When a requirement is unclear, ask the owner.
+
+## Night of 08.12 -> 09.12 (owner's four tasks)
+
+- **No typed lists.** The day's rooms are a table: a type per room
+  (buttons) and DND / guests in / urgent marks; PMS value mapping is rows
+  (value -> day type); route checkpoints are separate fields. No textarea
+  asks for "101 checkout"-style lines, and no field uses a monospace font.
+- **TV board on a second screen.** Rooms -> "Open on a second screen"
+  opens the board in its own window; drag it to the TV or monitor, press
+  Full screen. It refreshes every 30 s without reloading, says when the
+  connection is lost (keeps the last picture), groups rooms by floor,
+  marks arrivals and urgent rooms, and dims at night (22:00-06:00 hotel
+  time; a button switches it). No sign-in of its own: the window uses the
+  manager's session (12 h); when it ends, the board says so.
+- **Hotel checks** (System -> Hotel checks). Per hotel: data, connections,
+  people and access, backup. Checks only read, through a separate
+  read-only connection, so staff never notice them. By hand (one hotel or
+  all), and every night at 3:00-5:00 hotel time; a problem e-mails the
+  owner and operators. History, a hint per problem, xlsx report.
+- **Hotel card** (Our hotels -> a hotel). List with search, filters
+  (chain, status, city), marks for contracts ending within 60 days and
+  overdue payment. Card: status chain (Connecting -> Test -> Pilot ->
+  Live -> Paused -> Switched off) with history; contacts (owner,
+  accounting, technical; GM from the GM's account); legal entity, tariff,
+  payment status; contract dates, auto-renewal, terms, PDF (in backups);
+  e-mail to the owner 60 days before the end; technical passport and live
+  numbers; notes; a connection checklist that ticks itself (training by
+  hand). Connecting a hotel asks for city, chain, status and the owner's
+  contact at once.
+- Tests run on a fixed day (Tue 8 Dec 2026, 11:00 Edmonton), so the
+  suite gives the same result at any hour: the server's update script
+  runs it at night too.
