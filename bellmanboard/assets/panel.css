@@ -99,6 +99,11 @@
       .view-head h1{font-size:24px;font-weight:700;color:var(--navy);margin:0;letter-spacing:-.3px}
       .view-head p{margin:3px 0 0;color:var(--muted);font-size:13.5px}
       .view-head .spacer{flex:1}
+      .subtabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:-6px 0 16px;padding-bottom:10px;border-bottom:1px solid var(--line,#e3e8f0)}
+      .subtabs a:not(.btn){padding:6px 12px;border-radius:999px;color:var(--muted,#5b6577);text-decoration:none;font-size:13.5px;white-space:nowrap}
+      .subtabs a:not(.btn):hover{background:#f2f5fa}
+      .subtabs a.on{background:#e9eef7;color:var(--navy);font-weight:600}
+      .subtabs .spacer{flex:1}
 
       /* ---------- Generic components ---------- */
       .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}

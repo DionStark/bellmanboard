@@ -150,7 +150,6 @@ NAV = [
     ("/incidents", "Incidents", "incidents.view", "owner-system",
      "Operations"),
     ("/rounds", "Rounds", "rounds.view", "fom-today", "Operations"),
-    ("/minibar", "Minibar", "minibar.view", "owner-defs", "Operations"),
     ("/lost-found", "Lost & found", "lostfound.view", "owner-defs",
      "Operations"),
     ("/announcements", "Announcements", "announcements.view",
@@ -197,6 +196,78 @@ def nav_items(account):
     return out
 
 
+# The sidebar shows these sections only; the pages of a section are tabs
+# at the top of the page (owner decision 08.12: forty menu lines were too
+# many). A path missing here still opens, it just has no menu line.
+NAV_GROUPS = [
+    ("Today", "fom-today", ["/day", "/plans", "/alerts", "/handover",
+                            "/day-log", "/announcements",
+                            "/guest-requests"]),
+    ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/room-inspections",
+                            "/photos", "/hk-setup", "/lost-found"]),
+    ("Repairs", "fom-maintenance", ["/tickets", "/maintenance-plan",
+                                    "/incidents", "/rounds"]),
+    ("Stock", "owner-defs", ["/supplies", "/room-stock"]),
+    ("People", "gm-people", ["/staff", "/staffing", "/training",
+                             "/timesheets", "/payroll"]),
+    ("Reports", "gm-analytics", ["/stats", "/reports", "/history"]),
+    ("Settings", "gm-settings", ["/settings"]),
+    ("Chain", "owner-hotels", ["/admin/hotels", "/admin/operators"]),
+    ("System", "owner-system", ["/operator", "/operator/hotels",
+                                "/operator/errors", "/operator/audit"]),
+    ("Profile", "gm-settings", ["/profile"]),
+]
+# Phone screens open from a button in their section instead of the menu.
+PHONE_LINKS = {"Rooms": ("/inspect", "Room checks on the phone"),
+               "Repairs": ("/fix", "Repairs on the phone")}
+
+
+def nav_groups(account):
+    """[(label, icon, first path, [(path, label), ...])] the account may
+    open, in menu order; a section with no allowed page is left out."""
+    allowed = {path: label for path, label, _ico, _s in nav_items(account)}
+    out = []
+    for label, ico, paths in NAV_GROUPS:
+        pages = [(p, allowed[p]) for p in paths if p in allowed]
+        if pages:
+            out.append((label, ico, pages[0][0], pages))
+    return out
+
+
+def _owns(page, path):
+    return path == page or path.startswith(page.rstrip("/") + "/")
+
+
+def current_group(groups, path):
+    """The section and page the path belongs to (longest match wins)."""
+    best = (None, None, -1)
+    for group in groups:
+        for page, _label in group[3]:
+            if _owns(page, path) and len(page) > best[2]:
+                best = (group, page, len(page))
+    return best[0], best[1]
+
+
+def section_tabs(account, groups, group, page):
+    if group is None:
+        return ""
+    tabs = []
+    if len(group[3]) > 1:
+        for path, label in group[3]:
+            tabs.append('<a class="%s" href="%s">%s</a>' % (
+                "on" if path == page else "", path, esc(_(label))))
+    phone = PHONE_LINKS.get(group[0])
+    extra = ""
+    if phone and account is not None and any(
+            p == phone[0] for p, _l, _i, _s in nav_items(account)):
+        extra = '<a class="btn small" href="%s">%s</a>' % (
+            phone[0], esc(_(phone[1])))
+    if not tabs and not extra:
+        return ""
+    return ('<nav class="subtabs" aria-label="%s">%s<span class="spacer">'
+            '</span>%s</nav>' % (esc(_(group[0])), "".join(tabs), extra))
+
+
 # Files of the phone app, served without signing in.
 STATIC_FILES = {
     "/assets/app.js": ("app.js", "application/javascript; charset=utf-8",
@@ -229,17 +300,16 @@ def layout(account, title, body, active="", subtitle="", flash=None,
            head_actions=""):
     lang = i18n.get_lang()
     links, mobile = [], []
-    current_section = None
-    for path, label, ico, section in nav_items(account) if account else []:
-        if section != current_section:
-            links.append('<div class="side-label%s">%s</div>' % (
-                " mt" if current_section else "", esc(_(section))))
-            current_section = section
-        cls = "nav-item active" if path == active else "nav-item"
+    groups = nav_groups(account) if account else []
+    group, page = current_group(groups, active or "")
+    for label, ico, first, _pages in groups:
+        on = group is not None and group[0] == label
         links.append('<a class="%s" href="%s">%s<span>%s</span></a>'
-                     % (cls, path, icon(ico), esc(_(label))))
+                     % ("nav-item active" if on else "nav-item", first,
+                        icon(ico), esc(_(label))))
         mobile.append('<a class="%s" href="%s">%s</a>' % (
-            "active" if path == active else "", path, esc(_(label))))
+            "active" if on else "", first, esc(_(label))))
+    tabs = section_tabs(account, groups, group, page)
     who = ""
     if account is not None:
         hotel = account.get("hotel_name") or ""
@@ -288,10 +358,11 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="shell"><aside class="sidebar">%s</aside>'
         '<main class="main"><section class="view active">'
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
-        '<div class="spacer"></div>%s</div>%s%s'
+        '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
         % (lang, esc(title), css(), esc(brand_sub), who, "".join(mobile),
-           "".join(links), esc(title), sub, head_actions, flash_html, body))
+           "".join(links), esc(title), sub, head_actions, tabs, flash_html,
+           body))
 
 
 def bare_page(title, body, refresh=None):

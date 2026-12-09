@@ -316,3 +316,163 @@ def verify_latest(backup_dir):
         names[-1], info["files"],
         (", %d already missing at backup time" % len(info["missing"]))
         if info["missing"] else "")
+
+
+# ------------------------------------------------ one hotel back in time
+
+# rows that stay as they are when one hotel is rolled back: the audit
+# trail, errors, mail and outgoing queues (never re-sent or erased)
+KEEP_LIVE = {"audit_log", "error_log", "mail_outbox", "pms_outbox",
+             "pms_sync_log", "webhook_deliveries", "sso_states"}
+# sign-in state of the hotel's people: cleared, not brought back
+CLEAR_ONLY = {"sessions", "login_challenges", "password_resets"}
+BY_ACCOUNT = {"upload_receipts", "saved_views", "account_security",
+              "announcement_acks"}
+
+
+def _cols(conn, schema, table):
+    return [r[1] for r in conn.execute("PRAGMA %s.table_info(%s)"
+                                       % (schema, table))]
+
+
+def restore_hotel(bundle, db_path, storage_dir, hotel_id, backup_dir=None):
+    """Put ONE hotel back to the state of a backup while every other
+    hotel keeps running untouched.  The backup is checked first; a full
+    safety backup of the current state is written before anything
+    changes; the hotel's rows are replaced inside one transaction that
+    is rolled back if any reference would break.  Its people are signed
+    out.  The audit log, errors and outgoing queues are kept as they are.
+    Returns a summary dict."""
+    hotel_id = int(hotel_id)
+    work = tempfile.mkdtemp(prefix="bb-hotel-restore-")
+    try:
+        manifest = _extract_checked(bundle, work)
+        snap = os.path.join(work, "db.sqlite")
+        bk = sqlite3.connect(snap)
+        try:
+            row = bk.execute("SELECT name FROM hotels WHERE id=?",
+                             (hotel_id,)).fetchone()
+        finally:
+            bk.close()
+        if row is None:
+            raise BackupError("this hotel is not in that backup")
+        safety = None
+        if backup_dir:
+            safety = make_backup(db_path, backup_dir, keep=0,
+                                 storage_dir=storage_dir)
+        conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        counts = {}
+        try:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute("ATTACH DATABASE ? AS bk", (snap,))
+            live_tables = {r[0] for r in conn.execute(
+                "SELECT name FROM main.sqlite_master WHERE type='table'")}
+            bk_tables = {r[0] for r in conn.execute(
+                "SELECT name FROM bk.sqlite_master WHERE type='table'")}
+            files_before = _hotel_files(conn, "main", hotel_id)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                live_acc = [r[0] for r in conn.execute(
+                    "SELECT id FROM main.accounts WHERE hotel_id=?",
+                    (hotel_id,))]
+                bk_acc = [r[0] for r in conn.execute(
+                    "SELECT id FROM bk.accounts WHERE hotel_id=?",
+                    (hotel_id,))]
+
+                def ids(lst):
+                    return ",".join(str(int(i)) for i in lst) or "NULL"
+                for t in sorted(live_tables):
+                    if t.startswith("sqlite_") or t in KEEP_LIVE or \
+                            t == "hotels":
+                        continue
+                    cols = _cols(conn, "main", t)
+                    if "hotel_id" in cols:
+                        where_live = "hotel_id=%d" % hotel_id
+                        where_bk = where_live
+                    elif t in BY_ACCOUNT or t in CLEAR_ONLY:
+                        where_live = "account_id IN (%s)" % ids(live_acc)
+                        where_bk = "account_id IN (%s)" % ids(bk_acc)
+                    elif t == "report_template_roles":
+                        where_live = ("template_id IN (SELECT id FROM "
+                                      "main.report_templates WHERE "
+                                      "hotel_id=%d)" % hotel_id)
+                        where_bk = where_live.replace("main.", "bk.")
+                    else:
+                        continue
+                    gone = conn.execute("DELETE FROM main.%s WHERE %s"
+                                        % (t, where_live)).rowcount
+                    back = 0
+                    if t not in CLEAR_ONLY and t in bk_tables:
+                        common = [c for c in cols
+                                  if c in _cols(conn, "bk", t)]
+                        cl = ", ".join('"%s"' % c for c in common)
+                        if t == "report_template_roles":
+                            where_bk = ("template_id IN (SELECT id FROM "
+                                        "bk.report_templates WHERE "
+                                        "hotel_id=%d)" % hotel_id)
+                        back = conn.execute(
+                            "INSERT INTO main.%s (%s) SELECT %s FROM bk.%s "
+                            "WHERE %s" % (t, cl, cl, t, where_bk)).rowcount
+                    if gone or back:
+                        counts[t] = (gone, back)
+                common = [c for c in _cols(conn, "main", "hotels")
+                          if c in _cols(conn, "bk", "hotels") and
+                          c not in ("id", "chain_id")]
+                conn.execute(
+                    "UPDATE main.hotels SET %s WHERE id=?" % ", ".join(
+                        '"%s"=(SELECT "%s" FROM bk.hotels WHERE id=?)'
+                        % (c, c) for c in common),
+                    tuple([hotel_id] * len(common)) + (hotel_id,))
+                broken = conn.execute("PRAGMA main.foreign_key_check"
+                                      ).fetchall()
+                if broken:
+                    raise BackupError(
+                        "the hotel's rows would break %d references (first:"
+                        " %s); nothing was changed" % (len(broken),
+                                                       tuple(broken[0])))
+                conn.execute("COMMIT")
+            except sqlite3.IntegrityError as exc:
+                conn.execute("ROLLBACK")
+                raise BackupError("rows of the backup clash with current "
+                                  "data (%s); nothing was changed" % exc)
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+            files_after = _hotel_files(conn, "main", hotel_id)
+            conn.execute("DETACH DATABASE bk")
+        finally:
+            conn.close()
+        os.makedirs(storage_dir, exist_ok=True)
+        copied = 0
+        for f in manifest["files"]:
+            if f.get("hotel_id") == hotel_id and f["name"] in files_after:
+                shutil.copy2(os.path.join(work, "files", f["name"]),
+                             os.path.join(storage_dir, f["name"]))
+                copied += 1
+        # the hotel's newer files nothing points to any more
+        removed = 0
+        for name in files_before - files_after:
+            path = os.path.join(storage_dir, name)
+            if os.path.isfile(path):
+                os.remove(path)
+                removed += 1
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return {"hotel": row[0], "tables": counts, "files": copied,
+            "files_removed": removed, "safety_backup": safety,
+            "missing": [m for m in manifest["missing"]
+                        if m.get("hotel_id") == hotel_id]}
+
+
+def _hotel_files(conn, schema, hotel_id):
+    names = set()
+    tables = {r[0] for r in conn.execute(
+        "SELECT name FROM %s.sqlite_master WHERE type='table'" % schema)}
+    for table, col in FILE_TABLES:
+        if table in tables:
+            names |= {os.path.basename(r[0]) for r in conn.execute(
+                "SELECT %s FROM %s.%s WHERE hotel_id=? AND %s<>''"
+                % (col, schema, table, col), (hotel_id,))}
+    return names

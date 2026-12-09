@@ -230,3 +230,13 @@
   стандарты, правила, время итога. Номера и люди не копируются.
 - «Глазами роли» — демо-отель с вымышленными данными и входом под каждой ролью;
   реальные отели владелец не видит.
+
+## Menu: sections with tabs (08.12)
+
+Owner: about forty menu lines were too many. The sidebar now shows up to
+ten sections (Today, Rooms, Repairs, Stock, People, Reports, Settings,
+Chain, System, Profile); the pages of a section are tabs at the top of the
+page (web.NAV_GROUPS). Each role sees only sections with pages it may
+open. Phone screens (room checks, repairs) left the menu and open from a
+button in their section. Minibar is hidden from the menu for the pilot;
+its pages still work by address.
