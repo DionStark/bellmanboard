@@ -321,3 +321,160 @@ def room_history(conn, hotel_id, room_id, date_from, date_to):
              for k, v in sorted(days.items())],
             sorted(((n, c, col) for n, (c, col) in people.items()),
                    key=lambda x: -x[1]))
+
+
+# ---------------------------------------------------- per housekeeper
+
+def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
+    """Everything about each housekeeper's work in the period.  Times are
+    actual cleaning minutes (pauses excluded); 'efficiency' is actual
+    against the standard (100% = exactly the standard, lower = faster)."""
+    from . import hk
+    rules = conn.execute("SELECT ot_daily_hours FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
+    people = conn.execute(
+        "SELECT id, full_name, color, active FROM accounts WHERE hotel_id=? "
+        "AND role='HOUSEKEEPER'" + (" AND id=?" if person_id else "") +
+        " ORDER BY full_name", (hotel_id, person_id) if person_id
+        else (hotel_id,)).fetchall()
+    out = {}
+    for p in people:
+        out[p["id"]] = {
+            "id": p["id"], "name": p["full_name"], "color": p["color"],
+            "active": p["active"], "cleans": 0, "minutes": 0.0,
+            "standard": 0.0, "within": 0, "returned": 0, "dnd": 0,
+            "guests_in": 0, "help_sessions": 0, "help_minutes": 0.0,
+            "worked_minutes": 0.0, "overtime_minutes": 0.0,
+            "auto_closed": 0, "shifts": 0, "laundry_minutes": 0,
+            "area_minutes": 0, "by_kind": {}, "days": {},
+            "returned_rooms": []}
+    if not out:
+        return []
+
+    def day(p, d):
+        return p["days"].setdefault(d, {"date": d, "cleans": 0,
+                                        "minutes": 0.0, "standard": 0.0,
+                                        "worked": 0.0, "returned": 0})
+    for r in conn.execute(
+            "SELECT dr.id, dr.date, dr.kind, dr.assignee_id, "
+            "dr.returned_count, rm.number, rm.building FROM day_rooms dr "
+            "JOIN rooms rm ON rm.id=dr.room_id WHERE dr.hotel_id=? AND "
+            "dr.date>=? AND dr.date<=? AND dr.status IN ('done', "
+            "'awaiting_check') AND dr.kind<>'vacant_clean'",
+            (hotel_id, date_from, date_to)):
+        p = out.get(r["assignee_id"])
+        if p is None:
+            continue
+        std = services.standard_minutes(conn, hotel_id, r["kind"],
+                                        r["building"])
+        mins = sum(clock.minutes_between(s["started_at"], s["finished_at"])
+                   or 0 for s in conn.execute(
+                       "SELECT started_at, finished_at FROM cleaning_sessions"
+                       " WHERE day_room_id=? AND cleaner_id=? AND helping=0 "
+                       "AND finished_at IS NOT NULL", (r["id"], p["id"])))
+        p["cleans"] += 1
+        p["minutes"] += mins
+        p["standard"] += std
+        if mins and mins <= std:
+            p["within"] += 1
+        k = p["by_kind"].setdefault(r["kind"], [0, 0.0, 0.0])
+        k[0] += 1
+        k[1] += mins
+        k[2] += std
+        d = day(p, r["date"])
+        d["cleans"] += 1
+        d["minutes"] += mins
+        d["standard"] += std
+    # rooms a check sent back count against the housekeeper who cleaned
+    # them, finished again or not
+    for r in conn.execute(
+            "SELECT dr.date, dr.assignee_id, dr.returned_count, rm.number "
+            "FROM day_rooms dr JOIN rooms rm ON rm.id=dr.room_id WHERE "
+            "dr.hotel_id=? AND dr.date>=? AND dr.date<=? AND "
+            "dr.returned_count>0", (hotel_id, date_from, date_to)):
+        p = out.get(r["assignee_id"])
+        if p is None:
+            continue
+        p["returned"] += r["returned_count"]
+        p["returned_rooms"].append((r["date"], r["number"]))
+        day(p, r["date"])["returned"] += r["returned_count"]
+    for s in conn.execute(
+            "SELECT cs.cleaner_id, cs.started_at, cs.finished_at FROM "
+            "cleaning_sessions cs JOIN day_rooms dr ON dr.id=cs.day_room_id "
+            "WHERE cs.hotel_id=? AND cs.helping=1 AND dr.date>=? AND "
+            "dr.date<=? AND cs.finished_at IS NOT NULL",
+            (hotel_id, date_from, date_to)):
+        p = out.get(s["cleaner_id"])
+        if p is not None:
+            p["help_sessions"] += 1
+            p["help_minutes"] += clock.minutes_between(
+                s["started_at"], s["finished_at"]) or 0
+    for e in conn.execute(
+            "SELECT actor_id, action, COUNT(*) AS n FROM day_log WHERE "
+            "hotel_id=? AND date>=? AND date<=? AND action IN ('dnd_on', "
+            "'guests_in') GROUP BY actor_id, action",
+            (hotel_id, date_from, date_to)):
+        p = out.get(e["actor_id"])
+        if p is not None:
+            p["dnd" if e["action"] == "dnd_on" else "guests_in"] += e["n"]
+    limit = float(rules["ot_daily_hours"] or 0) * 60
+    for s in conn.execute(
+            "SELECT * FROM shifts WHERE hotel_id=? AND date>=? AND date<=?",
+            (hotel_id, date_from, date_to)):
+        p = out.get(s["account_id"])
+        if p is None:
+            continue
+        mins = max(0.0, (clock.minutes_between(
+            s["started_at"], s["ended_at"] or services._iso()) or 0)
+            - (s["break_minutes"] or 0))
+        p["worked_minutes"] += mins
+        p["shifts"] += 1
+        p["auto_closed"] += s["auto_closed"] or 0
+        day(p, s["date"])["worked"] += mins
+    for p in out.values():
+        if limit:
+            p["overtime_minutes"] = sum(max(0.0, d["worked"] - limit)
+                                        for d in p["days"].values())
+    for table, key in (("laundry_records", "laundry_minutes"),
+                       ("public_area_records", "area_minutes")):
+        for r in conn.execute(
+                "SELECT performer_id, SUM(minutes) AS m FROM %s WHERE "
+                "hotel_id=? AND date>=? AND date<=? GROUP BY performer_id"
+                % table, (hotel_id, date_from, date_to)):
+            p = out.get(r["performer_id"])
+            if p is not None:
+                p[key] = r["m"] or 0
+    result = []
+    for p in out.values():
+        c = p["cleans"]
+        p["avg"] = round(p["minutes"] / c, 1) if c else 0
+        p["avg_standard"] = round(p["standard"] / c, 1) if c else 0
+        p["efficiency"] = round(100.0 * p["minutes"] / p["standard"]) \
+            if p["standard"] and p["minutes"] else 0
+        p["within_pct"] = round(100.0 * p["within"] / c) if c else 0
+        p["returned_pct"] = round(100.0 * p["returned"] / max(
+            c, p["returned"]), 1) if p["returned"] else 0
+        p["hours"] = round(p["worked_minutes"] / 60.0, 1)
+        p["rooms_per_hour"] = round(c / (p["worked_minutes"] / 60.0), 2) \
+            if p["worked_minutes"] >= 30 else 0
+        p["overtime_hours"] = round(p["overtime_minutes"] / 60.0, 1)
+        p["help_minutes"] = round(p["help_minutes"])
+        p["days"] = [p["days"][k] for k in sorted(p["days"])]
+        for d in p["days"]:
+            d["avg"] = round(d["minutes"] / d["cleans"], 1) \
+                if d["cleans"] else 0
+            d["avg_standard"] = round(d["standard"] / d["cleans"], 1) \
+                if d["cleans"] else 0
+            d["hours"] = round(d["worked"] / 60.0, 1)
+        result.append(p)
+    return result
+
+
+def team_average(rows):
+    active = [r for r in rows if r["cleans"]]
+    if not active:
+        return {}
+    keys = ("cleans", "avg", "efficiency", "within_pct", "returned_pct",
+            "rooms_per_hour", "hours")
+    return {k: round(sum(r[k] for r in active) / len(active), 1)
+            for k in keys}

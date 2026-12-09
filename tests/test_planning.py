@@ -193,6 +193,38 @@ class PlanningRulesTest(unittest.TestCase):
         self.assertEqual(services.unread_notifications(self.conn,
                                                        self.anna), [])
 
+    def test_housekeeper_statistics(self):
+        from bellmanboard import stats
+        self.conn.execute("UPDATE hotels SET inspect_percent=100")
+        self.conn.commit()
+        start = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        clock.set_now(start)
+        hk.start_shift(self.conn, self.maria, "rooms")
+        hk.start_shift(self.conn, self.anna, "rooms")
+        room, _m = hk.current(self.conn, self.maria)
+        hk.start_room(self.conn, self.maria, room["id"])
+        aroom, _m = hk.current(self.conn, self.anna)
+        hk.send_help(self.conn, self.gm, room["id"], self.ids["anna"])
+        h = hk.open_help(self.conn, self.anna)
+        hk.start_help(self.conn, self.anna, h["id"])
+        clock.set_now(start + timedelta(minutes=20))
+        hk.add_photos(self.conn, self.maria, room["id"],
+                      [("p%d.jpg" % i, "image/jpeg") for i in range(6)])
+        checker = acct(self.conn, self.ids["checker"])
+        services.add_inspection_photo(self.conn, checker, room["id"],
+                                      "c.jpg", "image/jpeg")
+        services.check_room(self.conn, checker, room["id"], passed=False)
+        clock.set_now(start + timedelta(hours=2))
+        day = services.today(self.conn, self.gm)
+        rows = {r["name"]: r for r in stats.housekeeper_stats(
+            self.conn, self.hid, day, day)}
+        m, a = rows["Maria"], rows["Anna"]
+        self.assertEqual(m["returned"], 1)
+        self.assertEqual(a["help_sessions"], 1)
+        self.assertEqual(a["help_minutes"], 20)
+        self.assertEqual(m["hours"], 2.0)
+        self.assertEqual(m["cleans"], 0)        # sent back: not finished
+
     def test_daily_summary(self):
         hk.start_shift(self.conn, self.maria, "rooms")
         room, _m = hk.current(self.conn, self.maria)
@@ -284,7 +316,8 @@ class PlanningHttpTest(unittest.TestCase):
         g = Client(self.port)
         g.login("gm@test.example")
         for path in ("/plans", "/staffing", "/reports/daily", "/fix",
-                     "/hk-setup", "/training"):
+                     "/hk-setup", "/training", "/stats/housekeepers",
+                     "/stats/person/%d" % self.ids["maria"]):
             st, page, _h, _d = g.request("GET", path)
             self.assertEqual(st, 200, path)
         st, _t, h, data = g.request("GET", "/reports/daily.xlsx")
@@ -311,6 +344,7 @@ class PlanningHttpTest(unittest.TestCase):
         st, page, _h, _d = f.request("GET", "/notifications")
         self.assertIn("08:00", page)
         self.assertEqual(f.request("GET", "/staffing")[0], 403)
+        self.assertEqual(f.request("GET", "/stats/housekeepers")[0], 403)
 
     def test_maintenance_phone_flow(self):
         gm = acct(self.conn, self.ids["gm"])
