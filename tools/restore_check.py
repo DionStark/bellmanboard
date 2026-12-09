@@ -108,7 +108,8 @@ def main():
         args += ["--storage", storage]
     code, out = cli(*args)
     check("backup command", code == 0, out.splitlines()[-1] if out else "")
-    bundle = os.path.join(backups, sorted(os.listdir(backups))[-1])
+    bundle = max((os.path.join(backups, f) for f in os.listdir(backups)),
+                 key=os.path.getmtime)
 
     # a fresh place: only the backup file is brought over
     fresh = tempfile.mkdtemp(prefix="bb-fresh-")
@@ -162,7 +163,8 @@ def main():
     os.remove(os.path.join(storage, "foundA.jpg"))
     code, out = cli("backup", "--db", ids["_db"], "--dir", backups,
                     "--storage", storage)
-    newest = os.path.join(backups, sorted(os.listdir(backups))[-1])
+    newest = max((os.path.join(backups, f) for f in os.listdir(backups)),
+                 key=os.path.getmtime)
     code2, vout = cli("verify", "--from", newest)
     check("file missing at backup time is reported, backup still usable",
           code == 0 and code2 == 0 and "missing" in vout, vout)
