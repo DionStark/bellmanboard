@@ -803,14 +803,22 @@ def assign_room(conn, account, day_room_id, assignee_id):
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
     if dr["status"] != "pending":
         raise ValueError("cleaning already started")
+    # the write re-checks the state: a housekeeper may have pressed
+    # Start between our read and this write (then the move is refused)
     if assignee_id in ("", None, 0, "0"):
         # back to the system: it will plan the room again
-        conn.execute("UPDATE day_rooms SET assignee_id=NULL, pinned=0, "
-                     "offered=0 WHERE id=?", (dr["id"],))
+        cur = conn.execute("UPDATE day_rooms SET assignee_id=NULL, pinned=0, "
+                           "offered=0 WHERE id=? AND status='pending'",
+                           (dr["id"],))
     else:
         target = _person(conn, account, assignee_id, ("HOUSEKEEPER",))
-        conn.execute("UPDATE day_rooms SET assignee_id=?, pinned=1, "
-                     "offered=0 WHERE id=?", (target["id"], dr["id"]))
+        cur = conn.execute("UPDATE day_rooms SET assignee_id=?, pinned=1, "
+                           "offered=0 WHERE id=? AND status='pending'",
+                           (target["id"], dr["id"]))
+    if cur.rowcount != 1:
+        conn.rollback()
+        raise ValueError("cleaning already started")
+    if assignee_id not in ("", None, 0, "0"):
         _log(conn, account, dr["date"], "room_assigned", dr["room_id"],
              details=target["full_name"])
     conn.commit()
@@ -855,23 +863,27 @@ def _transition(dr, allowed_from):
                          % dr["status"].replace("_", " "))
 
 
-def start_clean(conn, account, day_room_id):
+def start_clean(conn, account, day_room_id, expect_assignee=None):
+    """expect_assignee: the housekeeper the phone showed the room to; if
+    the room was moved to someone else in the meantime, nothing starts."""
     require_cap(account, "rooms.clean")
     dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
     _transition(dr, ("pending",))
     if dr["dnd"]:
         raise ValueError("the room is marked Do not disturb")
+    owner = dr["assignee_id"] if expect_assignee is None else expect_assignee
     now = _iso()
     cur = conn.execute(
         "UPDATE day_rooms SET status='in_progress', started_at=?, "
-        "finished_at=NULL WHERE id=? AND status='pending'", (now, dr["id"]))
+        "finished_at=NULL WHERE id=? AND status='pending' AND dnd=0 AND "
+        "assignee_id IS ?", (now, dr["id"], owner))
     if cur.rowcount != 1:
+        conn.rollback()
         raise ValueError("somebody changed this room a moment ago")
     conn.execute(
         "INSERT INTO cleaning_sessions(hotel_id, day_room_id, cleaner_id, "
         "recorded_by, started_at) VALUES (?,?,?,?,?)",
-        (account["hotel_id"], dr["id"], dr["assignee_id"], account["id"],
-         now))
+        (account["hotel_id"], dr["id"], owner, account["id"], now))
     _log(conn, account, dr["date"], "clean_start", dr["room_id"],
          started_at=now)
     _emit(conn, account["hotel_id"], "room.cleaning_started",

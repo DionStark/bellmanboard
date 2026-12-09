@@ -316,6 +316,10 @@ def rebalance(conn, hotel_id):
     possible.  URGENT rooms are handed out first (see _dispatch_urgent).
     Safe to call at any time and from anywhere."""
     day = _today(conn, hotel_id)
+    if not conn.in_transaction:
+        # read the board and write the plan under one write lock, so a
+        # Start pressed meanwhile is never overwritten by a stale plan
+        conn.execute("BEGIN IMMEDIATE")
     trainees = _trainees_today(conn, hotel_id)
     trainers = _trainers_today(conn, hotel_id)
     # "guests still in" holds expire by themselves
@@ -333,7 +337,7 @@ def rebalance(conn, hotel_id):
                 r["assignee_id"] not in ids and not r["pinned"] and \
                 r["paused_at"] is None:
             conn.execute("UPDATE day_rooms SET assignee_id=NULL, offered=0 "
-                         "WHERE id=?", (r["id"],))
+                         "WHERE id=? AND status='pending'", (r["id"],))
     if not workers:
         conn.commit()
         return
@@ -358,7 +362,8 @@ def rebalance(conn, hotel_id):
                     (r["not_before"] and r["not_before"] > _now()):
                 if who is not None:
                     conn.execute("UPDATE day_rooms SET assignee_id=NULL "
-                                 "WHERE id=?", (r["id"],))
+                                 "WHERE id=? AND status='pending'",
+                                 (r["id"],))
                 continue
             movable.append((r, mins))
     movable.sort(key=lambda x: (-x[0]["priority"], -x[0]["urgent"],
@@ -373,8 +378,11 @@ def rebalance(conn, hotel_id):
         load[best] += mins
         last_floor[best] = floor
         if r["assignee_id"] != best:
-            conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=?",
-                         (best, r["id"]))
+            # guarded: only if nobody started or took it meanwhile
+            conn.execute("UPDATE day_rooms SET assignee_id=? WHERE id=? AND "
+                         "status='pending' AND offered=0 AND pinned=0 AND "
+                         "assignee_id IS ?", (best, r["id"],
+                                              r["assignee_id"]))
     conn.commit()
 
 
@@ -409,7 +417,7 @@ def _dispatch_urgent(conn, hotel_id, day, workers):
                      "assignee_id=? AND status='pending' AND offered=1",
                      (hotel_id, best["id"]))
         conn.execute("UPDATE day_rooms SET assignee_id=?, offered=1 WHERE "
-                     "id=?", (best["id"], room["id"]))
+                     "id=? AND status='pending'", (best["id"], room["id"]))
         services._log(conn, {"id": best["id"], "hotel_id": hotel_id}, day,
                       "urgent_dispatched", room["room_id"],
                       details=best["full_name"])
@@ -526,7 +534,7 @@ def start_room(conn, account, day_room_id):
         services._log(conn, act, dr["date"], "clean_resume", dr["room_id"])
         conn.commit()
         return
-    services.start_clean(conn, act, dr["id"])
+    services.start_clean(conn, act, dr["id"], expect_assignee=act["id"])
 
 
 STAYOVER_KINDS = ("stayover", "stayover_full")
