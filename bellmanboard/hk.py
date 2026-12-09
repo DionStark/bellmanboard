@@ -972,6 +972,24 @@ def _last(s):
     return s["last_activity"] or s["started_at"]
 
 
+def _activity(conn, hotel_id, s):
+    """Last action of a shift.  A trainee shadows her trainer and presses
+    nothing herself: she counts as active while her trainer is."""
+    last = _last(s)
+    trainer = conn.execute(
+        "SELECT trainer_id FROM training_days WHERE hotel_id=? AND date=? "
+        "AND trainee_id=?", (hotel_id, s["date"], s["account_id"])
+    ).fetchone()
+    if trainer:
+        t = conn.execute("SELECT * FROM shifts WHERE account_id=? AND date=? "
+                         "ORDER BY id DESC LIMIT 1",
+                         (trainer["trainer_id"], s["date"])).fetchone()
+        if t is not None:
+            last = max(last, _last(t) if t["ended_at"] is None
+                       else t["ended_at"])
+    return last
+
+
 def close_idle_shifts(conn, hotel_id):
     """Countermeasure for a forgotten End Shift: an app shift with no
     action for `idle_close_hours` is closed at the time of the last
@@ -985,7 +1003,7 @@ def close_idle_shifts(conn, hotel_id):
             "SELECT s.*, a.full_name FROM shifts s JOIN accounts a ON "
             "a.id=s.account_id WHERE s.hotel_id=? AND s.ended_at IS NULL "
             "AND s.source='app'", (hotel_id,)).fetchall():
-        last = _last(s)
+        last = _activity(conn, hotel_id, s)
         if (clock.minutes_between(last, _now()) or 0) < limit * 60:
             continue
         conn.execute("UPDATE shift_breaks SET ended_at=? WHERE shift_id=? "
@@ -1050,7 +1068,8 @@ def manager_alerts(conn, hotel_id):
             "breaks FROM shifts s JOIN accounts a ON a.id=s.account_id "
             "WHERE s.hotel_id=? AND s.ended_at IS NULL", (hotel_id,)):
         name = s["full_name"]
-        idle = clock.minutes_between(_last(s), _now()) or 0
+        idle = clock.minutes_between(_activity(conn, hotel_id, s),
+                                     _now()) or 0
         if s["source"] == "app" and not s["on_break"] and \
                 idle >= int(rules["idle_alert_minutes"] or 0) > 0:
             out.append(("amber", _("%s: no action in the app for %d min — "

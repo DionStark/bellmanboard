@@ -92,6 +92,26 @@ class RulesTest(unittest.TestCase):
         self.assertTrue(any("closed it at the last action" in a[1]
                             for a in hk.manager_alerts(self.conn, self.hid)))
 
+    def test_trainee_is_not_idle_while_her_trainer_works(self):
+        start = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        clock.set_now(start)
+        day = clock.hotel_today(self.conn, self.hid)
+        hk.set_training(self.conn, self.gm, day, self.ids["anna"],
+                        self.ids["maria"])
+        anna = acct(self.conn, self.ids["anna"])
+        hk.start_shift(self.conn, anna, "rooms")
+        hk.start_shift(self.conn, self.maria, "rooms")   # the trainee
+        for h in range(1, 6):
+            clock.set_now(start + timedelta(hours=h))
+            hk.touch(self.conn, anna)
+            self.assertEqual(hk.close_idle_shifts(self.conn, self.hid), 0)
+            self.assertFalse(any("Maria" in a[1] and "forgot" in a[1]
+                                 for a in hk.manager_alerts(self.conn,
+                                                            self.hid)))
+        # the trainer stops: three hours later both are closed
+        clock.set_now(start + timedelta(hours=8, minutes=1))
+        self.assertEqual(hk.close_idle_shifts(self.conn, self.hid), 2)
+
     def test_overtime_and_break_warnings(self):
         start = datetime(2026, 12, 8, 14, 0, tzinfo=timezone.utc)
         clock.set_now(start)
