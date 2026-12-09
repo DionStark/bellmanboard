@@ -1060,4 +1060,12 @@ FR_EXTRA = {
     "Checkpoints": "Points de contrôle",
     "Checkpoint %d": "Point de contrôle %d",
     "Fill as many as the route has.": "Remplissez autant que le parcours en compte.",
+    "Open on a second screen": "Ouvrir sur un second écran",
+    "Updated %s": "Mis à jour %s",
+    "No connection since %s — showing the last picture": "Pas de connexion depuis %s — dernière image affichée",
+    "Signed out — open the board again from Rooms": "Session terminée — rouvrez le tableau depuis Chambres",
+    "Full screen": "Plein écran",
+    "Night mode": "Mode nuit",
+    "No rooms on the board today yet.": "Aucune chambre au tableau aujourd'hui.",
+    "Arrival": "Arrivée",
 }

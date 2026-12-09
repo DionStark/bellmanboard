@@ -312,6 +312,42 @@
       .tv .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
       .tv .btn:hover{background:rgba(255,255,255,.12)}
 
+      /* TV board in its own window (second monitor / TV) */
+      body.tv-screen{background:#0f2350;color:#fff;margin:0;min-height:100vh}
+      .tv-screen .tv-body{padding:clamp(14px,2.2vw,40px)}
+      .tv-screen .tv-head{display:flex;align-items:center;gap:clamp(10px,1.6vw,28px);flex-wrap:wrap}
+      .tv-screen h1{color:#fff;font-size:clamp(22px,2.6vw,52px);margin:0}
+      .tv-screen .tv-clock{font-size:clamp(20px,2.2vw,44px);font-weight:700;font-variant-numeric:tabular-nums;opacity:.9}
+      .tv-screen .tv-state{font-size:clamp(12px,.95vw,18px);opacity:.75}
+      .tv-screen .tv-state.off,.tv-screen .tv-state.login{opacity:1;background:#a8322a;color:#fff;padding:6px 12px;border-radius:8px;font-weight:600}
+      .tv-screen .tv-tools{margin-left:auto;display:flex;gap:8px}
+      .tv-screen.is-full .tv-tools{display:none}
+      .tv-screen .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
+      .tv-screen .btn:hover{background:rgba(255,255,255,.12)}
+      .tv-screen .tv-counts{display:grid;grid-template-columns:repeat(6,1fr);gap:clamp(8px,1vw,18px);margin:clamp(14px,1.8vw,32px) 0}
+      .tv-screen .tv-count{border-radius:14px;padding:clamp(10px,1.2vw,22px);background:rgba(255,255,255,.08);border-top:6px solid rgba(255,255,255,.35)}
+      .tv-screen .tv-count .n{font-size:clamp(30px,3.6vw,76px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+      .tv-screen .tv-count .l{margin-top:6px;font-size:clamp(13px,1.1vw,22px);opacity:.9}
+      .tv-screen .tv-count.st-ready{border-top-color:#2fbf71}.tv-screen .tv-count.st-toclean{border-top-color:#e0a526}
+      .tv-screen .tv-count.st-cleaning{border-top-color:#3d8bfd}.tv-screen .tv-count.st-stayover{border-top-color:#8b6cf0}
+      .tv-screen .tv-count.st-dnd{border-top-color:#9aa6b8}.tv-screen .tv-count.st-oos{border-top-color:#e0534a}
+      .tv-screen .tv-floor h2{color:#fff;opacity:.75;font-size:clamp(13px,1.05vw,20px);letter-spacing:.1em;text-transform:uppercase;margin:clamp(12px,1.4vw,26px) 0 10px}
+      .tv-screen .room-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(96px,8.5vw,190px),1fr));gap:clamp(8px,.8vw,14px)}
+      .tv-screen .room{border:0;border-radius:12px;padding:clamp(10px,1vw,18px) 6px;cursor:default;color:#fff;background:#5d6b82}
+      .tv-screen .room:hover{box-shadow:none}
+      .tv-screen .room .rn{color:#fff;font-size:clamp(20px,2vw,40px)}
+      .tv-screen .room .rs{color:#fff!important;font-size:clamp(11px,.95vw,18px);opacity:.95}
+      .tv-screen .room.st-ready{background:#1f9d5a}.tv-screen .room.st-toclean{background:#c98a10}
+      .tv-screen .room.st-cleaning{background:#2f6fd6}.tv-screen .room.st-stayover{background:#6c52d9}
+      .tv-screen .room.st-dnd{background:#6b778b}.tv-screen .room.st-oos{background:#b23a32}
+      .tv-screen .mks{display:flex;gap:4px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+      .tv-screen .mk{font-size:clamp(10px,.8vw,15px);font-weight:700;padding:2px 7px;border-radius:999px;background:#fff;color:#0f2350}
+      .tv-screen .mk.urg{background:#ffd34d}
+      .tv-screen .tv-empty{font-size:clamp(16px,1.4vw,28px);opacity:.8;margin-top:30px}
+      body.tv-screen.night{background:#05080f}
+      .tv-screen.night .tv-body{filter:brightness(.55)}
+      @media (max-width:900px){.tv-screen .tv-counts{grid-template-columns:repeat(3,1fr)}}
+
       .def-row td .ver{font-family:"IBM Plex Mono",monospace;font-size:12px;background:#eef2f8;border:1px solid var(--line);padding:1px 7px;border-radius:6px;color:var(--navy)}
       .log-line{font-family:"IBM Plex Mono",monospace;font-size:12px;padding:7px 0;border-bottom:1px solid var(--line-soft);display:flex;gap:12px;flex-wrap:wrap}
       .log-line:last-child{border-bottom:0}

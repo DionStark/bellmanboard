@@ -122,7 +122,9 @@ def page_rooms(req):
     manage = _rooms_actions(req, shown, day)
     actions = ""
     if roles_mod.has_cap(acc, "tv.view"):
-        actions = '<a class="btn" href="/rooms/tv">%s</a>' % esc(_("TV mode"))
+        actions = ('<a class="btn" href="/rooms/tv" target="bellman-tv" '
+                   'rel="noopener">%s</a>' % esc(_("Open on a second "
+                                                    "screen")))
     attention = _attention(req) if day == req.today() else ""
     return req.page(_("Rooms"), attention + _date_form("/rooms", day) +
                     '<div class="grid grid-6 mt">%s</div>' % tiles + board
@@ -271,29 +273,79 @@ def act_room_flag(req):
     raise Redirect(req.h._back_target(req.path))
 
 
-def page_tv(req):
-    """Lobby screen: statuses only, never times."""
+def _tv_floor_key(group):
+    (building, floor), _rooms = group
+    digits = "".join(ch for ch in floor if ch.isdigit())
+    return (building, int(digits) if digits else 0, floor)
+
+
+def tv_board_html(req):
+    """The live part of the TV board: counts and rooms by floor. Statuses
+    only, never cleaning times or names of who is slow."""
     acc, conn = req.account, req.conn
     day = req.today()
     rows = services.day_board(conn, acc, day)
+    where = {r["id"]: (r["building"] or "", r["floor"] or "")
+             for r in conn.execute("SELECT id, building, floor FROM rooms "
+                                   "WHERE hotel_id=?", (acc["hotel_id"],))}
     counts = {k: 0 for k, *_r in TILE_ORDER}
-    tiles = []
+    floors = {}
     for r in rows:
         state, label, _c = display_state(r)
         counts[state] += 1
-        tiles.append('<div class="room st-%s"><div class="rn">%s</div>'
-                     '<div class="rs"><span class="dot"></span>%s</div></div>'
-                     % (state, esc(r["number"]), esc(label)))
-    head = "".join('<div class="tv-count"><div class="n">%d</div><div '
-                   'class="l">%s</div></div>' % (counts[k], esc(_(label)))
+        marks = ""
+        if r["kind"] == "arrival" and r["status"] != "done":
+            marks += '<span class="mk arr">%s</span>' % esc(_("Arrival"))
+        if (r["urgent"] or r["priority"]) and r["status"] != "done":
+            marks += '<span class="mk urg">%s</span>' % esc(_("Urgent"))
+        floors.setdefault(where.get(r["room_id"], ("", "")), []).append(
+            '<div class="room st-%s"><div class="rn">%s</div><div class="rs">'
+            '<span class="dot"></span>%s</div>%s</div>' % (
+                state, esc(r["number"]), esc(label),
+                '<div class="mks">%s</div>' % marks if marks else ""))
+    head = "".join('<div class="tv-count st-%s"><div class="n">%d</div>'
+                   '<div class="l">%s</div></div>' % (k, counts[k],
+                                                      esc(_(label)))
                    for k, label, _d, _c in TILE_ORDER)
-    body = ('<div class="tv-body"><div style="display:flex;justify-content:'
-            'space-between;align-items:center"><h1 style="color:#fff">%s</h1>'
-            '<a class="btn" href="/rooms">%s</a></div><div class="tv-counts" '
-            'style="display:flex;gap:12px;margin:12px 0">%s</div><div '
-            'class="room-grid">%s</div></div>'
-            % (esc(acc["hotel_name"]), esc(_("Exit")), head, "".join(tiles)))
-    return bare_page(_("TV board"), body, refresh=30)
+    blocks = []
+    for (building, floor), tiles in sorted(floors.items(),
+                                           key=_tv_floor_key):
+        title = " · ".join(x for x in (building, floor and _("Floor %s")
+                                       % floor) if x)
+        blocks.append('<section class="tv-floor">%s<div class="room-grid">'
+                      '%s</div></section>' % (
+                          '<h2>%s</h2>' % esc(title) if title else "",
+                          "".join(tiles)))
+    if not blocks:
+        blocks.append('<div class="tv-empty">%s</div>' % esc(
+            _("No rooms on the board today yet.")))
+    return ('<div class="tv-counts">%s</div>%s' % (head, "".join(blocks)))
+
+
+def page_tv(req):
+    """Board for a TV or a second monitor: open it in its own window, drag
+    the window to that screen, press Full screen.  It refreshes itself;
+    without a connection it says so and keeps the last picture."""
+    acc = req.account
+    if req.query.get("part") == "1":
+        return Response(tv_board_html(req), 200, "text/html; charset=utf-8",
+                        {"Cache-Control": "no-store"})
+    body = (
+        '<div class="tv-body" data-hotel-tz="%s"><header class="tv-head">'
+        '<h1>%s</h1><div class="tv-clock" id="tv-clock"></div>'
+        '<div class="tv-state" id="tv-state" data-ok="%s" data-off="%s" '
+        'data-login="%s"></div><div class="tv-tools"><button class="btn" '
+        'type="button" id="tv-full">%s</button><button class="btn" '
+        'type="button" id="tv-night">%s</button><a class="btn" href="/rooms"'
+        ' id="tv-exit">%s</a></div></header><main id="tv-live">%s</main>'
+        '</div><script src="/assets/tv.js" defer></script>' % (
+            esc(str(clock.hotel_tz(req.conn, acc["hotel_id"]))),
+            esc(acc["hotel_name"]), esc(_("Updated %s")),
+            esc(_("No connection since %s — showing the last picture")),
+            esc(_("Signed out — open the board again from Rooms")),
+            esc(_("Full screen")), esc(_("Night mode")), esc(_("Exit")),
+            tv_board_html(req)))
+    return bare_page(_("TV board"), body, body_class="tv-screen")
 
 
 def page_floorplan(req):

@@ -270,6 +270,8 @@ def section_tabs(account, groups, group, page):
 
 # Files of the phone app, served without signing in.
 STATIC_FILES = {
+    "/assets/tv.js": ("tv.js", "application/javascript; charset=utf-8",
+                      {}),
     "/assets/app.js": ("app.js", "application/javascript; charset=utf-8",
                        {}),
     "/sw.js": ("sw.js", "application/javascript; charset=utf-8", {}),
@@ -365,14 +367,15 @@ def layout(account, title, body, active="", subtitle="", flash=None,
            body))
 
 
-def bare_page(title, body, refresh=None):
+def bare_page(title, body, refresh=None, body_class=""):
     meta = '<meta http-equiv="refresh" content="%d">' % refresh \
         if refresh else ""
     return ('<!doctype html><html lang="%s"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, '
             'initial-scale=1">%s<title>%s · BellmanBoard</title>'
-            '<style>%s</style></head><body>%s</body></html>'
-            % (i18n.get_lang(), meta, esc(title), css(), body))
+            '<style>%s</style></head><body%s>%s</body></html>'
+            % (i18n.get_lang(), meta, esc(title), css(),
+               ' class="%s"' % esc(body_class) if body_class else "", body))
 
 
 def auth_card(title, inner, error=None, note=None):
@@ -734,10 +737,12 @@ def make_handler(app):
         # -------------------------------------------------------- output
         def _security_headers(self, cache=None):
             # The phone app (/hk, /inspect) runs one script of our own
-            # (assets/app.js); every other page runs no script at all.
+            # (assets/app.js) and the TV board its own (assets/tv.js);
+            # every other page runs no script at all.
             path = self.path.split("?", 1)[0]
             app_page = path.startswith(("/hk", "/inspect", "/fix",
-                                        "/notifications", "/sw.js"))
+                                        "/notifications", "/sw.js",
+                                        "/rooms/tv"))
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
