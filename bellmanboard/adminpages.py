@@ -1,5 +1,6 @@
 """Sign-in, profile, staff, settings, room stock, platform administration,
 the Operator console and the read-only API."""
+import re
 import json
 import os
 import urllib.parse
@@ -490,7 +491,7 @@ def page_settings(req):
     blocks = []
     if roles_mod.has_cap(acc, "settings.manage"):
         blocks.append(card(
-            '<form method="post" action="/settings/hotel">%s%s%s%s%s<button '
+            '<form method="post" action="/settings/hotel">%s%s%s%s%s%s<button '
             'class="btn navy" type="submit">%s</button></form>'
             % (csrf_field(acc), field(_("Time zone"), '<select name="tz">%s'
                                       '</select>' % options(
@@ -503,7 +504,12 @@ def page_settings(req):
                      'name="win_from" value="%s">'
                      % esc(hotel["spot_window_start"])),
                field(_("to"), '<input type="time" name="win_to" value="%s">'
-                     % esc(hotel["spot_window_end"])), esc(_("Save"))),
+                     % esc(hotel["spot_window_end"])),
+               field(_("Daily summary to the GM at"), '<input type="time" '
+                     'name="day_report" value="%s">'
+                     % esc(hotel["day_report_time"]),
+                     _("Hotel time. The GM gets the day's summary under the "
+                       "bell and by e-mail.")), esc(_("Save"))),
             _("Hotel"), hotel["name"]))
     if roles_mod.has_cap(acc, "standards.manage"):
         std_rows = [[esc(s["name"]), esc(_(services.KIND_LABEL.get(
@@ -746,10 +752,13 @@ def act_settings_hotel(req):
     w_from, w_to = req.f("win_from") or "09:00", req.f("win_to") or "17:00"
     if w_from >= w_to:
         raise ValueError(_("The window must start before it ends."))
+    rep = (req.f("day_report") or "23:30")[:5]
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", rep):
+        raise ValueError(_("Enter the time as HH:MM."))
     req.conn.execute(
         "UPDATE hotels SET spot_checks_per_day=?, spot_window_start=?, "
-        "spot_window_end=? WHERE id=?", (spots, w_from[:5], w_to[:5],
-                                         acc["hotel_id"]))
+        "spot_window_end=?, day_report_time=? WHERE id=?",
+        (spots, w_from[:5], w_to[:5], rep, acc["hotel_id"]))
     req.conn.commit()
     req.audit("hotel_settings")
     raise Redirect("/settings", ("ok", _("Saved.")))

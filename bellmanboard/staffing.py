@@ -7,6 +7,7 @@ clean; one housekeeper gives `productive_hours` of cleaning per shift.
 Suggestions put first the people with the fewest hours this week --
 housekeepers for rooms, and any other role (FOM included) the GM wants
 to add to the shift."""
+import json
 from datetime import date, timedelta
 from math import ceil
 
@@ -215,3 +216,82 @@ def day_summary(conn, account, day):
         "per_person": sorted(((n, c, col) for n, (c, col) in per.items()),
                              key=lambda x: -x[1]),
     }
+
+
+# ------------------------------------------- end-of-day summary to GM
+
+def _system_reader(conn, hotel_id):
+    """Read-only identity for the scheduler to build a hotel's summary."""
+    return {"id": None, "hotel_id": hotel_id, "role": "GM",
+            "_caps": {"reports.view"}}
+
+
+def deliver_day_report(conn, hotel_id, day, sender=None):
+    """Make (or refresh) the hotel's summary for `day` and tell its GM(s):
+    a notification under the bell, and an e-mail with the link.  One row
+    per hotel and day; a second call updates it and counts the sending."""
+    reader = sender if sender is not None else _system_reader(conn,
+                                                               hotel_id)
+    data = day_summary(conn, reader, day)
+    now = services._iso()
+    row = conn.execute("SELECT id FROM day_reports WHERE hotel_id=? AND "
+                       "date=?", (hotel_id, day)).fetchone()
+    payload = json.dumps(data)
+    sid = sender["id"] if sender is not None else None
+    if row:
+        conn.execute("UPDATE day_reports SET data=?, sent_by=?, sent_at=?, "
+                     "times_sent=times_sent+1 WHERE id=?",
+                     (payload, sid, now, row["id"]))
+    else:
+        conn.execute("INSERT INTO day_reports(hotel_id, date, data, "
+                     "created_at, sent_by, sent_at) VALUES (?,?,?,?,?,?)",
+                     (hotel_id, day, payload, now, sid, now))
+    who = sender["full_name"] if sender is not None else _("automatically")
+    text = _("Daily summary for %s: %d of %d rooms ready, %d not ready, "
+             "%d repairs open (%s).") % (
+        day, data["done"], data["rooms"],
+        len(data["not_ready"]) + len(data["waiting_check"]),
+        data["tickets_open"], who)
+    for gm in conn.execute("SELECT id FROM accounts WHERE hotel_id=? AND "
+                           "role='GM' AND active=1", (hotel_id,)):
+        if sender is not None and gm["id"] == sender["id"]:
+            continue
+        services.notify(conn, hotel_id, gm["id"], text,
+                        "/reports/daily?date=%s" % day,
+                        mail_subject=_("BellmanBoard: daily summary %s")
+                        % day)
+    conn.commit()
+    return data
+
+
+def run_day_reports(conn):
+    """Scheduler: at each hotel's day_report_time make today's summary;
+    catch up yesterday's if the server was off at that time."""
+    from datetime import date as _date, timedelta as _td
+    made = 0
+    for h in conn.execute("SELECT id, day_report_time FROM hotels"):
+        now = clock.hotel_now(conn, h["id"])
+        today = now.date().isoformat()
+        yesterday = (now.date() - _td(days=1)).isoformat()
+        due = [yesterday]
+        if now.strftime("%H:%M") >= (h["day_report_time"] or "23:30"):
+            due.append(today)
+        for day in due:
+            if conn.execute("SELECT 1 FROM day_reports WHERE hotel_id=? AND "
+                            "date=?", (h["id"], day)).fetchone():
+                continue
+            if not conn.execute("SELECT 1 FROM day_rooms WHERE hotel_id=? "
+                                "AND date=? LIMIT 1", (h["id"], day)
+                                ).fetchone():
+                continue                     # no board that day: nothing
+            deliver_day_report(conn, h["id"], day)
+            made += 1
+    _ = _date
+    return made
+
+
+def day_report_row(conn, hotel_id, day):
+    return conn.execute(
+        "SELECT dr.*, a.full_name AS sender FROM day_reports dr LEFT JOIN "
+        "accounts a ON a.id=dr.sent_by WHERE dr.hotel_id=? AND dr.date=?",
+        (hotel_id, day)).fetchone()

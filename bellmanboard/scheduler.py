@@ -9,6 +9,7 @@ Every minute it runs the due jobs; each job records its last run in
   pm_tickets    -- preventive-maintenance tickets that fell due
   webhooks      -- deliver queued webhook messages
   mail          -- send queued e-mail over SMTP (retries with backoff)
+  day_report    -- the GM's daily summary at each hotel's set time
   housekeeping  -- purge expired sessions / challenges / reset links
   backup        -- daily backup of database + photos/reports (rotation 14)
   backup_check  -- daily full restore check of the newest backup
@@ -20,7 +21,7 @@ import time
 from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
-from . import mailer, modules, opsconsole, pms, services
+from . import mailer, modules, opsconsole, pms, services, staffing
 
 
 def _mark(conn, job, status, detail=""):
@@ -67,6 +68,7 @@ def run_once(db_path, backup_dir, storage_dir=None):
             ("pm_tickets", 60, lambda: sum(
                 modules.generate_due_tickets(conn, h) for h in hotels)),
             ("webhooks", 0, lambda: integrations.deliver_pending(conn)),
+            ("day_report", 0, lambda: staffing.run_day_reports(conn)),
             ("mail", 0, lambda: mailer.deliver_pending(conn)),
             ("housekeeping", 60, lambda: auth.purge_expired(conn) or 0),
             ("photo_retention", 60, lambda: services.purge_old_photos(

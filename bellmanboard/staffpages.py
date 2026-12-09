@@ -3,10 +3,11 @@ end-of-day summary in Reports (charts, list, xlsx)."""
 import json
 from datetime import date, timedelta
 
-from . import services, staffing, xlsxio
+from . import clock, services, staffing, xlsxio
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, bar_chart, card, csrf_field, donut,
+                  post_button,
                   esc, field, pill, table)
 
 G, P = "GET", "POST"
@@ -125,6 +126,25 @@ def page_daily(req):
                                            for o in s["overtime"]) or "—")],
         [esc(_("Shifts closed by the system")),
          esc(", ".join(s["auto_closed"]) or "—")]])
+    acc = req.account
+    sent = staffing.day_report_row(req.conn, acc["hotel_id"], day)
+    if sent:
+        sent_line = _("Sent to the GM %s at %s%s.") % (
+            sent["sender"] and _("by %s") % sent["sender"] or
+            _("automatically"),
+            clock.local_hm(req.conn, acc["hotel_id"], sent["sent_at"]) +
+            " " + sent["sent_at"][:10],
+            (" · " + _("%d times") % sent["times_sent"])
+            if sent["times_sent"] > 1 else "")
+    else:
+        h = req.conn.execute("SELECT day_report_time FROM hotels WHERE id=?",
+                             (acc["hotel_id"],)).fetchone()
+        sent_line = _("Not sent yet. It goes to the GM automatically at "
+                      "%s (hotel time).") % h["day_report_time"]
+    send_btn = ""
+    if acc["role"] != "GM":
+        send_btn = post_button(acc, "/reports/daily/send", {"date": day},
+                               _("Send to the GM now"), "btn gold")
     body = (
         '<form method="get" action="/reports/daily" style="display:flex;gap:'
         '10px;align-items:end">%s<button class="btn" type="submit">%s'
@@ -132,6 +152,9 @@ def page_daily(req):
         '</a></form>' % (field(_("Day"), '<input type="date" name="date" '
                                          'value="%s">' % esc(day)),
                          esc(_("Show")), esc(day), esc(_("Download xlsx")))
+        + '<div class="mt" style="display:flex;gap:12px;align-items:center;'
+        'flex-wrap:wrap"><span class="sub">%s</span>%s</div>' % (
+            esc(sent_line), send_btn)
         + '<div class="grid grid-4 mt">%s</div>' % kpi_html +
         '<div class="grid grid-2">%s%s</div>' % (
             card(donut([(_("Ready"), s["done"], "#177a45"),
@@ -143,6 +166,15 @@ def page_daily(req):
                  _("Rooms per housekeeper"))) + card(lists, _("Details")))
     return req.page(_("Daily summary"), body, active="/reports",
                     subtitle=day)
+
+
+def act_daily_send(req):
+    acc = req.account
+    day = services._date(req.f("date") or services.today(req.conn, acc))
+    staffing.deliver_day_report(req.conn, acc["hotel_id"], day, sender=acc)
+    req.audit("day_report_sent", detail=day)
+    raise Redirect("/reports/daily?date=%s" % day,
+                   ("ok", _("Daily summary sent to the GM.")))
 
 
 def daily_xlsx(req):
@@ -173,4 +205,5 @@ def register(app):
     app.add(G, "/staffing", "HOTEL:staffing.approve", page_staffing)
     app.add(P, "/staffing/approve", "HOTEL:staffing.approve", act_approve)
     app.add(G, "/reports/daily", "HOTEL:reports.view", page_daily)
+    app.add(P, "/reports/daily/send", "HOTEL:reports.view", act_daily_send)
     app.add(G, "/reports/daily.xlsx", "HOTEL:reports.view", daily_xlsx)

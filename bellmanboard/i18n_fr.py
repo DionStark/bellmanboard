@@ -1008,4 +1008,17 @@ FR_EXTRA = {
     'Kind': 'Type',
     'Attempts': 'Tentatives',
     'Next try': 'Prochain essai',
+    # day report
+    'automatically': 'automatiquement',
+    'Daily summary for %s: %d of %d rooms ready, %d not ready, %d repairs open (%s).': 'Résumé du %s : %d chambres prêtes sur %d, %d pas prêtes, %d réparations ouvertes (%s).',
+    'BellmanBoard: daily summary %s': 'BellmanBoard : résumé du jour %s',
+    'Sent to the GM %s at %s%s.': 'Envoyé au DG %s à %s%s.',
+    'by %s': 'par %s',
+    '%d times': '%d fois',
+    'Not sent yet. It goes to the GM automatically at %s (hotel time).': 'Pas encore envoyé. Il part automatiquement au DG à %s (heure de l’hôtel).',
+    'Send to the GM now': 'Envoyer au DG maintenant',
+    'Daily summary sent to the GM.': 'Résumé du jour envoyé au DG.',
+    'Daily summary to the GM at': 'Résumé du jour au DG à',
+    "Hotel time. The GM gets the day's summary under the bell and by e-mail.": 'Heure de l’hôtel. Le DG reçoit le résumé du jour sous la cloche et par e-mail.',
+    'Enter the time as HH:MM.': 'Saisissez l’heure au format HH:MM.',
 }

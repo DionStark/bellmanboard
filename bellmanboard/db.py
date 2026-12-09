@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS hotels (
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0,
-    chain_id INTEGER REFERENCES chains(id)     -- NULL: independent hotel
+    chain_id INTEGER REFERENCES chains(id),    -- NULL: independent hotel
+    day_report_time TEXT NOT NULL DEFAULT '23:30'  -- GM summary, local
 );
 
 -- Out-of-order history: one row per period a room was out of service
@@ -77,6 +78,21 @@ CREATE TABLE IF NOT EXISTS upload_receipts (
     message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     UNIQUE(account_id, client_id)
+);
+
+-- The GM's end-of-day summary: one per hotel and day, made by the
+-- scheduler at the hotel's day_report_time or sent earlier by a manager
+-- (FOM, EHK...).  A repeat updates the same row: one report per day.
+CREATE TABLE IF NOT EXISTS day_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    data TEXT NOT NULL,                         -- JSON snapshot
+    created_at TEXT NOT NULL,
+    sent_by INTEGER REFERENCES accounts(id),    -- NULL: automatic
+    sent_at TEXT NOT NULL,
+    times_sent INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(hotel_id, date)
 );
 
 -- Hotel chains: only a grouping in the owner's list (one owner, several
@@ -1013,12 +1029,19 @@ def _m11_mail_delivery(conn):
     conn.execute("UPDATE mail_outbox SET status='sent' WHERE sent_at<>''")
 
 
-SCHEMA_VERSION = 11
+def _m12_day_reports(conn):
+    if "day_report_time" not in _columns(conn, "hotels"):
+        conn.execute("ALTER TABLE hotels ADD COLUMN day_report_time TEXT "
+                     "NOT NULL DEFAULT '23:30'")
+
+
+SCHEMA_VERSION = 12
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
               (10, [_m10_ooo_history]),
-              (11, [_m11_mail_delivery])]
+              (11, [_m11_mail_delivery]),
+              (12, [_m12_day_reports])]
 
 
 def _columns(conn, table):
