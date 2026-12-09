@@ -169,9 +169,8 @@ def health(conn, db_path, backup_dir):
         "" if ok == "ok" else "Restore the latest good backup."))
     size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
     checks.append(_status("ok", "Database size", "%.1f MB" % (size / 1e6)))
-    backups = sorted(f for f in os.listdir(backup_dir)
-                     if f.endswith(".db")) if os.path.isdir(backup_dir) \
-        else []
+    from . import backup as backup_mod
+    backups = backup_mod.list_backups(backup_dir)
     if backups:
         age = (clock.now_utc().timestamp() - os.path.getmtime(
             os.path.join(backup_dir, backups[-1]))) / 3600.0
@@ -180,9 +179,28 @@ def health(conn, db_path, backup_dir):
             "%s, %.0f h ago, %d kept" % (backups[-1], age, len(backups)),
             "" if age < 26 else "Run a backup now and check the "
                                 "scheduler below."))
+        if backups[-1].endswith(".db"):
+            checks.append(_status(
+                "warn", "Backup content", "database only (old format)",
+                "Run a backup now: new backups hold photos and reports."))
     else:
         checks.append(_status("warn", "Last backup", "no backup yet",
                               "Run a backup now."))
+    vrow = conn.execute("SELECT * FROM job_runs WHERE job='backup_check'"
+                        ).fetchone()
+    if vrow:
+        checks.append(_status(
+            "ok" if vrow["last_status"] == "ok" else "bad",
+            "Restore check", "%s · %s" % (
+                vrow["last_finished_at"][:16].replace("T", " "),
+                vrow["last_detail"]),
+            "" if vrow["last_status"] == "ok" else
+            "The newest backup cannot be restored. Run a backup now and "
+            "check disk space."))
+    else:
+        checks.append(_status("warn", "Restore check", "not run yet",
+                              "It runs daily after the backup; or use "
+                              "'python3 -m bellmanboard verify'."))
     for job in conn.execute("SELECT * FROM job_runs ORDER BY job"):
         level = "ok" if job["last_status"] == "ok" else "warn"
         checks.append(_status(level, "Job: %s" % job["job"],

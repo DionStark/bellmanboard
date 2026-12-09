@@ -7,8 +7,9 @@
       board); passwords from env BB_TEST_PASSWORD -- required
   python3 -m bellmanboard serve       --db PATH [--host H] [--port N]
       needs env BB_SECRET (32+ random characters)
-  python3 -m bellmanboard backup      --db PATH --dir DIR
-  python3 -m bellmanboard restore     --db PATH --from FILE
+  python3 -m bellmanboard backup      --db PATH --dir DIR [--storage DIR]
+  python3 -m bellmanboard verify      --from FILE
+  python3 -m bellmanboard restore     --db PATH --from FILE [--storage DIR]
   python3 -m bellmanboard run-jobs    --db PATH   (scheduler, once)
 """
 import argparse
@@ -138,34 +139,51 @@ def cmd_serve(args):
     return 0
 
 
+def _storage(args):
+    return args.storage or os.path.join(
+        os.path.dirname(os.path.abspath(args.db)), "uploads")
+
+
 def cmd_backup(args):
-    print("Backup written: %s" % backup_mod.make_backup(args.db, args.dir))
+    print("Backup written: %s" % backup_mod.make_backup(
+        args.db, args.dir, storage_dir=_storage(args)))
+    return 0
+
+
+def cmd_verify(args):
+    try:
+        info = backup_mod.verify(args.source)
+    except backup_mod.BackupError as exc:
+        print("NOT USABLE: %s" % exc, file=sys.stderr)
+        return 2
+    print("OK: %d files, hotels: %s%s" % (
+        info["files"], ", ".join(h["name"] for h in info["hotels"]) or "—",
+        ("; %d files were already missing when the backup was made"
+         % len(info["missing"])) if info["missing"] else ""))
     return 0
 
 
 def cmd_restore(args):
-    """Restore a backup over the database (stop the service first).  The
-    backup must pass the integrity check; the current file is kept as
-    <db>.before-restore."""
-    check = sqlite3.connect("file:%s?mode=ro" % args.source, uri=True)
+    """Restore a backup (database and files) -- stop the service first.
+    Everything is checked before anything live is replaced; the previous
+    database and files are kept as *.before-restore-<time>."""
     try:
-        ok = check.execute("PRAGMA integrity_check").fetchone()[0]
-    except sqlite3.DatabaseError as exc:
-        ok = str(exc)
-    finally:
-        check.close()
-    if ok != "ok":
-        print("The backup failed the integrity check: %s" % ok,
+        info = backup_mod.restore(args.source, args.db, _storage(args))
+    except backup_mod.BackupError as exc:
+        print("Restore refused, nothing was changed: %s" % exc,
               file=sys.stderr)
         return 2
-    if os.path.exists(args.db):
-        shutil.copy2(args.db, args.db + ".before-restore")
-    for suffix in ("-wal", "-shm"):
-        if os.path.exists(args.db + suffix):
-            os.unlink(args.db + suffix)
-    shutil.copy2(args.source, args.db)
-    print("Restored %s (previous file kept as %s.before-restore)"
-          % (args.source, args.db))
+    print("Restored %s: %d files, hotels: %s" % (
+        args.source, info["files"],
+        ", ".join(h["name"] for h in info["hotels"]) or "—"))
+    if info["old_format"]:
+        print("Note: an old database-only backup -- photos and reports "
+              "were not part of it.")
+    if info["missing"]:
+        print("Note: %d files were already missing when the backup was "
+              "made." % len(info["missing"]))
+    for what, path in info["kept"].items():
+        print("Previous %s kept as %s" % (what, path))
     return 0
 
 
@@ -199,10 +217,15 @@ def main(argv=None):
     p = sub.add_parser("backup")
     p.add_argument("--db", required=True)
     p.add_argument("--dir", required=True)
+    p.add_argument("--storage")
     p.set_defaults(fn=cmd_backup)
+    p = sub.add_parser("verify")
+    p.add_argument("--from", dest="source", required=True)
+    p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("restore")
     p.add_argument("--db", required=True)
     p.add_argument("--from", dest="source", required=True)
+    p.add_argument("--storage")
     p.set_defaults(fn=cmd_restore)
     p = sub.add_parser("run-jobs")
     p.add_argument("--db", required=True)

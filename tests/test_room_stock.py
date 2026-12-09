@@ -144,7 +144,7 @@ class RoomStockHttpTest(unittest.TestCase):
         self.assertIsNone(self.conn.execute(
             "SELECT 1 FROM hotels WHERE id=?", (hid,)).fetchone())
         backups = os.listdir(self.server.app.backup_dir)
-        self.assertTrue(any(f.endswith(".db") for f in backups))
+        self.assertTrue(any(f.endswith(".bbk") for f in backups))
 
     def test_owner_groups_hotels_into_a_chain(self):
         c = Client(self.port)

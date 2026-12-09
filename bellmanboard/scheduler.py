@@ -10,7 +10,8 @@ Every minute it runs the due jobs; each job records its last run in
   webhooks      -- deliver queued webhook messages
   mail          -- send queued e-mail over SMTP (retries with backoff)
   housekeeping  -- purge expired sessions / challenges / reset links
-  backup        -- daily integrity-checked backup (rotation 14)
+  backup        -- daily backup of database + photos/reports (rotation 14)
+  backup_check  -- daily full restore check of the newest backup
 
 A job that fails is recorded in the error log and the others go on.
 """
@@ -73,7 +74,9 @@ def run_once(db_path, backup_dir, storage_dir=None):
             ("idle_shifts", 0, lambda: sum(
                 hk.close_idle_shifts(conn, h) for h in hotels)),
             ("backup", 24 * 60, lambda: backup_mod.make_backup(
-                db_path, backup_dir)),
+                db_path, backup_dir, storage_dir=storage_dir)),
+            ("backup_check", 24 * 60, lambda: backup_mod.verify_latest(
+                backup_dir)),
         ]
         for name, every, fn in jobs:
             if every and not _older_than(conn, name, every):

@@ -261,10 +261,13 @@ class IntegrationsOpsTest(unittest.TestCase):
 
     def test_backup_and_restore_cli(self):
         app = self.server.app
-        target = backup.make_backup(app.db_path, app.backup_dir)
+        target = backup.make_backup(app.db_path, app.backup_dir,
+                                    storage_dir=app.storage_dir)
         copy = os.path.join(self.ids["_tmp"], "restored.db")
+        files = os.path.join(self.ids["_tmp"], "restored-files")
+        self.assertEqual(cli.main(["verify", "--from", target]), 0)
         self.assertEqual(cli.main(["restore", "--db", copy, "--from",
-                                   target]), 0)
+                                   target, "--storage", files]), 0)
         c = sqlite3.connect(copy)
         self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0],
                          "ok")
@@ -272,8 +275,8 @@ class IntegrationsOpsTest(unittest.TestCase):
         bad = os.path.join(self.ids["_tmp"], "bad.db")
         with open(bad, "wb") as fh:
             fh.write(b"not a database" * 100)
-        self.assertEqual(cli.main(["restore", "--db", copy, "--from", bad]),
-                         2)
+        self.assertEqual(cli.main(["restore", "--db", copy, "--from", bad,
+                                   "--storage", files]), 2)
 
     def test_serve_refuses_weak_secret(self):
         os.environ.pop("BB_SECRET", None)

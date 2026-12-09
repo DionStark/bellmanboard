@@ -1403,7 +1403,8 @@ def act_hotel_delete(req):
     if (req.f("confirm") or "").strip() != hotel["name"]:
         raise Redirect("/admin/hotels/delete?hotel=%d" % hid, ("err", _(
             "The name did not match. Nothing was deleted.")))
-    target = backup_mod.make_backup(app.db_path, app.backup_dir, keep=0)
+    target = backup_mod.make_backup(app.db_path, app.backup_dir, keep=0,
+                                    storage_dir=app.storage_dir)
     files = services.delete_hotel(req.conn, req.account, hid,
                                   req.f("confirm"))
     # Photos and reports are moved aside, not destroyed, so the backup
@@ -1611,7 +1612,8 @@ def act_operator_resolve(req):
 
 def act_operator_backup(req):
     from . import backup as backup_mod
-    target = backup_mod.make_backup(_app(req).db_path, _app(req).backup_dir)
+    target = backup_mod.make_backup(_app(req).db_path, _app(req).backup_dir,
+                                    storage_dir=_app(req).storage_dir)
     req.audit("backup", detail=os.path.basename(target))
     raise Redirect("/operator", ("ok", _("Backup written: %s")
                                  % os.path.basename(target)))
