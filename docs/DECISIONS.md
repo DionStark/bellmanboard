@@ -282,3 +282,20 @@ functions or design. When a requirement is unclear, ask the owner.
 - Tests run on a fixed day (Tue 8 Dec 2026, 11:00 Edmonton), so the
   suite gives the same result at any hour: the server's update script
   runs it at night too.
+
+## QA sweep 09.12 (Miko) — fixes
+
+- A non-record row in a PMS export is reported as a problem; the other
+  rows still load.
+- The schema is migrated once per database file and process (again after
+  a restore: new file), not on every connection; anything that escapes a
+  request (read-only database, full disk) is answered with a 503 page, not
+  a dropped connection.
+- The server accepts a queue of 128 waiting connections (morning sign-in
+  burst; the default 5 caused resets).
+- Uploaded photos lose their metadata (EXIF with GPS, XMP, comments, PNG
+  text, WebP EXIF/XMP) before they are stored; the picture data is copied
+  untouched.
+- Miko's tools are in the repository: tools/qa_full.py, qa_load.py,
+  qa_extreme.py, simulate_month.py. Server items (SSH root/password login,
+  database file mode) are fixed on the server, not in the code.

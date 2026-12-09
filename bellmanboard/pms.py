@@ -221,6 +221,10 @@ def map_records(records, profile):
     kinds = {str(k).strip().lower(): v
              for k, v in profile.get("kind_values", {}).items()}
     for i, rec in enumerate(records, start=1):
+        if not isinstance(rec, dict):
+            # a stray text line in the export: report it, load the rest
+            problems.append("row %d: not a record, skipped" % i)
+            continue
         room = _get(rec, profile.get("room_field"))
         if not room:
             problems.append("row %d: no room number" % i)

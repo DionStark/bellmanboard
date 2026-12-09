@@ -11,6 +11,7 @@ migration so that an installed database upgrades in place.
 Every connection runs with foreign keys ON, WAL journaling and a busy
 timeout, so concurrent writers wait instead of failing.
 """
+import os
 import sqlite3
 
 SCHEMA = """
@@ -1125,7 +1126,13 @@ def _columns(conn, table):
     return {r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)}
 
 
+_MIGRATED = set()          # database files brought up to date this process
+
+
 def connect(path):
+    """Open the database.  The schema is brought up to date once per file
+    and process, not on every connection: a read-only database or a full
+    disk then fails only the writes, not every page (QA 09.12 #2)."""
     conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -1134,7 +1141,15 @@ def connect(path):
         conn.execute("PRAGMA journal_mode = WAL")
     except sqlite3.OperationalError:
         pass
-    _migrate(conn)
+    try:      # a restored file is a new file (new inode): migrate it again
+        key = (os.path.abspath(path), os.stat(path).st_ino) \
+            if path != ":memory:" else None
+    except OSError:
+        key = None
+    if key is None or key not in _MIGRATED:
+        _migrate(conn)
+        if key is not None:
+            _MIGRATED.add(key)
     return conn
 
 

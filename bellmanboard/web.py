@@ -23,6 +23,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import imagemeta
 from . import auth, clock, db, i18n, opsconsole, roles as roles_mod
 from . import services
 from .i18n import _
@@ -869,10 +870,25 @@ def make_handler(app):
             self.do_GET()
 
         def do_GET(self):
-            self._dispatch("GET")
+            self._safe_dispatch("GET")
 
         def do_POST(self):
-            self._dispatch("POST")
+            self._safe_dispatch("POST")
+
+        def _safe_dispatch(self, method):
+            """Last safety net: whatever escapes (a database that cannot
+            be opened or written, a full disk) still gets an answer
+            instead of a dropped connection (QA 09.12 #2)."""
+            try:
+                self._dispatch(method)
+            except Exception:                         # noqa: BLE001
+                traceback.print_exc()
+                try:
+                    self._error_page(503, _(
+                        "The service is temporarily unavailable. Please "
+                        "try again in a few minutes."))
+                except Exception:                     # noqa: BLE001
+                    pass
 
         def _dispatch(self, method):
             self.request_id = secrets.token_hex(6)
@@ -1142,6 +1158,7 @@ class Request:
                  if i[1]][:limit]
         for filename, data in items:
             ctype, ext = services.sniff_image(data)
+            data = imagemeta.strip(data, ext)     # GPS etc. never stored
             stored = "%s%s" % (secrets.token_hex(16), ext)
             path = os.path.join(self.h.server.app.storage_dir, stored)
             with open(path, "wb") as fh:
@@ -1158,6 +1175,7 @@ class Request:
             return None, None
         if kind == "image":
             ctype, ext = services.sniff_image(data)
+            data = imagemeta.strip(data, ext)     # GPS etc. never stored
         elif kind == "pdf":
             if not data.startswith(b"%PDF-"):
                 raise ValueError("the file is not a PDF")
@@ -1172,10 +1190,16 @@ class Request:
         return stored, ctype
 
 
+class _Server(ThreadingHTTPServer):
+    # the morning sign-in burst: the default queue of 5 waiting
+    # connections overflowed and phones got resets (QA 09.12 #3)
+    request_queue_size = 128
+
+
 def serve(db_path, storage_dir, secret, host="127.0.0.1", port=8080,
           backup_dir=None, run_scheduler=True):
     app = App(db_path, storage_dir, secret, backup_dir)
-    server = ThreadingHTTPServer((host, port), make_handler(app))
+    server = _Server((host, port), make_handler(app))
     server.daemon_threads = True
     server.app = app
     if run_scheduler:
@@ -1189,7 +1213,7 @@ def build_server(db_path, storage_dir, secret, host="127.0.0.1", port=0,
                  backup_dir=None):
     """For tests: a server object without the scheduler."""
     app = App(db_path, storage_dir, secret, backup_dir)
-    server = ThreadingHTTPServer((host, port), make_handler(app))
+    server = _Server((host, port), make_handler(app))
     server.daemon_threads = True
     server.app = app
     return server
