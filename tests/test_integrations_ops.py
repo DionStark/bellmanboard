@@ -7,13 +7,13 @@ import json
 import os
 import random
 import sqlite3
-import time
+
 import unittest
 
 from helpers import (PASSWORD, Client, acct, load_board, make_fixture,
                      start_server)
 
-from bellmanboard import (auth, backup, cli, integrations, opsconsole,
+from bellmanboard import (auth, backup, clock, cli, integrations, opsconsole,
                           scheduler, services)
 
 
@@ -127,14 +127,14 @@ class IntegrationsOpsTest(unittest.TestCase):
                                                "big")),
                           "e": b64u(e.to_bytes(3, "big"))}]}
         good = {"iss": "https://idp.example", "aud": "bb-client",
-                "exp": time.time() + 300, "nonce": "N1",
+                "exp": clock.now_utc().timestamp() + 300, "nonce": "N1",
                 "email": "fom@test.example", "email_verified": True}
         tok = make_id_token(n, d, good)
         claims = integrations.verify_id_token(tok, jwks, good["iss"],
                                               "bb-client", "N1")
         self.assertEqual(claims["email"], "fom@test.example")
         for bad in (dict(good, aud="other"), dict(good, nonce="X"),
-                    dict(good, exp=time.time() - 3600),
+                    dict(good, exp=clock.now_utc().timestamp() - 3600),
                     dict(good, iss="https://evil")):
             with self.assertRaises(PermissionError):
                 integrations.verify_id_token(make_id_token(n, d, bad), jwks,
@@ -164,7 +164,7 @@ class IntegrationsOpsTest(unittest.TestCase):
                           "n": b64u(n.to_bytes(128, "big")),
                           "e": b64u(e.to_bytes(3, "big"))}]}
         claims = {"iss": "https://idp.example", "aud": "bb",
-                  "exp": time.time() + 300, "nonce": nonce,
+                  "exp": clock.now_utc().timestamp() + 300, "nonce": nonce,
                   "email": "stranger@test.example"}
         with self.assertRaises(PermissionError):
             integrations.sso_finish(

@@ -350,20 +350,7 @@ def page_day(req):
         % (esc(_("%d rooms on the board · %d unassigned") % (
             len(board), sum(1 for r in board if not r["assignee_id"]))),
            esc(_("PMS")), esc(status)), _("Day %s") % day)
-    manual = card(
-        '<form method="post" action="/day/manual">%s<input type="hidden" '
-        'name="date" value="%s">%s<button class="btn gold" type="submit">'
-        '%s</button></form><div class="mt">%s</div>'
-        % (csrf_field(acc), esc(day), field(
-            _("Rooms, one per line"),
-            '<textarea name="lines" rows="8" placeholder="101 checkout&#10;'
-            '102 stayover&#10;103 arrival dnd"></textarea>',
-            _("After the room number: checkout, stayover, full, arrival or "
-              "vacant; optionally dnd, occupied, urgent.")),
-           esc(_("Load the day")),
-           post_button(acc, "/day/all", {"date": day, "kind": "stayover"},
-                       _("Put every room on the board as stayover"))),
-        _("Manual list"))
+    manual = _day_rooms_table(req, day, board)
     upload = card(
         '<form method="post" action="/day/upload" enctype="multipart/'
         'form-data">%s%s<button class="btn navy" type="submit">%s</button>'
@@ -373,29 +360,11 @@ def page_day(req):
             'required>', _("Read with the hotel's PMS profile (Settings → "
                            "PMS). Rooms already in work are not changed.")),
             esc(_("Upload"))), _("PMS file"))
-    kinds = ""
-    if board:
-        rows = []
-        for r in board:
-            if r["status"] != "pending":
-                continue
-            rows.append([esc(r["number"]), (
-                '<form method="post" action="/day/kind" class="inline">%s'
-                '<input type="hidden" name="id" value="%d"><select name="kind">'
-                '%s</select> <button class="btn small" type="submit">%s'
-                '</button></form>' % (csrf_field(acc), r["id"], options(
-                    [(k, _(services.KIND_LABEL[k]))
-                     for k in services.ROOM_KINDS], r["kind"]),
-                    esc(_("Save"))))])
-        kinds = card(table([_("Room"), _("Type")], rows,
-                           _("Every room on the board is already in work.")),
-                     _("Room types for the day"))
     laundry = ""
     if roles_mod.has_cap(acc, "laundry.view"):
         laundry = _laundry_block(req, day)
-    return req.page(_("Day"), _date_form("/day", day) + summary +
-                    '<div class="grid grid-2">%s%s</div>' % (manual, upload)
-                    + kinds + laundry, subtitle=hotel["timezone"])
+    return req.page(_("Day"), _date_form("/day", day) + summary + manual
+                    + upload + laundry, subtitle=hotel["timezone"])
 
 
 def _laundry_block(req, day):
@@ -436,9 +405,92 @@ def _laundry_block(req, day):
                 _("Laundry and public areas"))
 
 
+DAY_FLAGS = (("dnd", "DND"), ("occupied", "Guests in"), ("urgent", "Urgent"))
+
+
+def _room_order(r):
+    num = r["number"]
+    digits = "".join(ch for ch in num if ch.isdigit())
+    return (r["building"] or "", r["floor"] or "",
+            int(digits) if digits else 0, num)
+
+
+def _day_rooms_table(req, day, board):
+    """The day's rooms as a table: a type per room (buttons) and the
+    DND / guests in / urgent marks. Replaces the old typed list
+    ('101 checkout'), owner decision 08.12."""
+    acc, conn = req.account, req.conn
+    on_board = {r["number"]: r for r in board}
+    rooms = sorted(conn.execute(
+        "SELECT id, number, building, floor FROM rooms WHERE hotel_id=? "
+        "AND out_of_order=0", (acc["hotel_id"],)).fetchall(),
+        key=_room_order)
+    if not rooms:
+        return card('<div class="empty-note">%s</div>' % esc(
+            _("Add rooms in Room stock first.")), _("Rooms for the day"))
+    rows, group = [], None
+    for room in rooms:
+        where = " · ".join(x for x in (room["building"],
+                                       room["floor"] and _("Floor %s")
+                                       % room["floor"]) if x)
+        if where != group:
+            group = where
+            if where:
+                rows.append('<tr class="group"><td colspan="3">%s</td></tr>'
+                            % esc(where))
+        cur = on_board.get(room["number"])
+        locked = cur is not None and cur["status"] != "pending"
+        choices = [] if cur is not None else [("", _("Not today"))]
+        choices += [(k, _(services.KIND_LABEL[k]))
+                    for k in services.ROOM_KINDS]
+        chosen = cur["kind"] if cur is not None else ""
+        if locked:
+            kind_html = '<span class="sub">%s · %s</span>' % (
+                esc(_(services.KIND_LABEL.get(cur["kind"], ""))),
+                esc(_("in work, not changed")))
+        else:
+            kind_html = '<div class="seg">%s</div>' % "".join(
+                '<label><input type="radio" name="k%d" value="%s"%s>'
+                '<span>%s</span></label>' % (
+                    room["id"], k, " checked" if k == chosen else "",
+                    esc(label)) for k, label in choices)
+        flags = "".join(
+            '<label class="chk"><input type="checkbox" name="%s%d" '
+            'value="1"%s%s> %s</label>' % (
+                f, room["id"],
+                " checked" if cur is not None and cur[f] else "",
+                " disabled" if locked else "", esc(_(label)))
+            for f, label in DAY_FLAGS)
+        rows.append('<tr><td><b>%s</b></td><td>%s</td><td class="flags">%s'
+                    '</td></tr>' % (esc(room["number"]), kind_html, flags))
+    return card(
+        '<form method="post" action="/day/manual">%s<input type="hidden" '
+        'name="date" value="%s"><div class="table-wrap"><table '
+        'class="day-rooms"><thead><tr><th>%s</th><th>%s</th><th>%s</th>'
+        '</tr></thead><tbody>%s</tbody></table></div><div class="mt" '
+        'style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn '
+        'gold" type="submit">%s</button></div></form><div class="mt">%s'
+        '</div>' % (csrf_field(acc), esc(day), esc(_("Room")),
+                    esc(_("Type")), esc(_("Marks")), "".join(rows),
+                    esc(_("Save the day")),
+                    post_button(acc, "/day/all", {"date": day,
+                                                  "kind": "stayover"},
+                                _("Put every room on the board as "
+                                  "stayover"))),
+        _("Rooms for the day"))
+
+
 def act_day_manual(req):
-    res = services.load_day(req.conn, req.account, req.f("date"),
-                            services.parse_manual_day(req.f("lines")))
+    entries = []
+    for room in req.conn.execute("SELECT id, number FROM rooms WHERE "
+                                 "hotel_id=?", (req.account["hotel_id"],)):
+        kind = req.f("k%d" % room["id"])
+        if kind not in services.ROOM_KINDS:
+            continue
+        entries.append((room["number"], kind, {
+            f: req.f("%s%d" % (f, room["id"])) == "1"
+            for f, _label in DAY_FLAGS}))
+    res = services.load_day(req.conn, req.account, req.f("date"), entries)
     _flash_load(res, "/day?date=" + req.f("date"))
 
 
@@ -2347,9 +2399,14 @@ def page_rounds(req):
                     '<button class="btn navy" type="submit">%s</button>'
                     '</form>' % (csrf_field(acc), field(
                         _("Route name"), '<input name="name" required>'),
-                        field(_("Checkpoints, one per line"),
-                              '<textarea name="points" rows="5" required>'
-                              '</textarea>'), esc(_("Add route"))),
+                        field(_("Checkpoints"), "".join(
+                            '<input name="cp%d" placeholder="%s" '
+                            'maxlength="80" style="margin-bottom:6px"%s>' % (
+                                i, esc(_("Checkpoint %d") % (i + 1)),
+                                " required" if i == 0 else "")
+                            for i in range(12)),
+                              _("Fill as many as the route has.")),
+                        esc(_("Add route"))),
                     _("New route"))
     return req.page(_("Rounds"), "".join(blocks) + card(table(
         [_("When"), _("Route"), _("By"), _("Result"), _("Issues"),
@@ -2357,7 +2414,9 @@ def page_rounds(req):
 
 
 def act_round_route(req):
-    modules.save_route(req.conn, req.account, req.f("name"), req.f("points"))
+    points = [req.f("cp%d" % i).strip() for i in range(12)]
+    modules.save_route(req.conn, req.account, req.f("name"),
+                       "\n".join(p for p in points if p))
     raise Redirect("/rounds", ("ok", _("Saved.")))
 
 

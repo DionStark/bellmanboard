@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover
 
 DEFAULT_TZ = "America/Edmonton"
 _override_now = None
+_base = None          # (fake start, real start): tests run on a fixed day
 
 
 def set_now(dt):
@@ -23,9 +24,20 @@ def set_now(dt):
     _override_now = dt
 
 
+def set_base(dt):
+    """Test hook: unfrozen time runs from `dt` instead of the real clock,
+    so the suite gives the same result at any hour (late evening in the
+    hotel's zone included). None = the real clock."""
+    global _base
+    _base = None if dt is None else (dt, datetime.now(timezone.utc))
+
+
 def now_utc():
     if _override_now is not None:
         return _override_now.astimezone(timezone.utc)
+    if _base is not None:
+        return (_base[0] + (datetime.now(timezone.utc) - _base[1])
+                ).astimezone(timezone.utc)
     return datetime.now(timezone.utc)
 
 

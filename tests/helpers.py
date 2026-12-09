@@ -14,6 +14,13 @@ os.environ.setdefault("BB_COOKIE_SECURE", "0")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from bellmanboard import auth, clock, db, roles, services  # noqa: E402
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+
+# Every test day is Tue 8 Dec 2026, 11:00 in Edmonton (18:00 UTC): the
+# suite no longer depends on the hour it runs at (the server's update
+# script runs it at night too).  BB_TEST_REAL_CLOCK=1 uses the real clock.
+if os.environ.get("BB_TEST_REAL_CLOCK") != "1":
+    clock.set_base(_dt(2026, 12, 8, 18, 0, tzinfo=_tz.utc))
 
 PASSWORD = "Test-Pass-2026x"
 SECRET = "s" * 40

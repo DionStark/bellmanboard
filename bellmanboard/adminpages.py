@@ -579,8 +579,18 @@ def _pms_block(req, hotel_id, back):
     conn, acc = req.conn, req.account
     c = pms.get_connection(conn, hotel_id)
     prof = pms.profile_of(c)
-    kv = "\n".join("%s=%s" % (k, v) for k, v in
-                   prof.get("kind_values", {}).items())
+    pairs = list(prof.get("kind_values", {}).items()) + [("", "")] * 4
+    kind_opts = [(k, _(services.KIND_LABEL[k])) for k in services.ROOM_KINDS]
+    kv = ('<input type="hidden" name="kv_n" value="%d"><table class="kv">'
+          '<thead><tr><th>%s</th><th>%s</th></tr></thead><tbody>%s</tbody>'
+          '</table>' % (len(pairs), esc(_("Value in the PMS")),
+                        esc(_("Day type")), "".join(
+                            '<tr><td><input name="kv_key_%d" value="%s" '
+                            'maxlength="40"></td><td><select name="kv_kind_%d">'
+                            '%s</select></td></tr>' % (
+                                i, esc(k), i, options(kind_opts, v,
+                                                      blank="—"))
+                            for i, (k, v) in enumerate(pairs))))
     log = table([_("When"), _("Trigger"), _("Status"), _("Details")], [
         [esc(r["at"][:16].replace("T", " ")), esc(r["trigger"]),
          pill(r["status"], "green" if r["status"] == "ok" else "red"),
@@ -630,9 +640,8 @@ def _pms_block(req, hotel_id, back):
                  % esc(", ".join(prof.get("priority_values", [])))),
            field(_("Late check-out time column"), '<input name="after_field" '
                  'value="%s">' % esc(prof.get("after_field", ""))),
-           field(_("State values → day type, one per line"),
-                 '<textarea name="kind_values" rows="6">%s</textarea>'
-                 % esc(kv), _("Types: %s") % ", ".join(services.ROOM_KINDS)),
+           field(_("PMS state values and the day type each means"), kv,
+                 _("Leave a row empty to remove it.")),
            " checked" if (c is None or c["active"]) else "",
            esc(_("Pull on schedule")), esc(_("Save"))))
     preview = ('<form method="post" action="/pms/preview" enctype="multipart/'
@@ -803,7 +812,21 @@ def _profile_from_form(req):
             "priority_field": req.f("priority_field"),
             "priority_values": req.f("priority_values"),
             "after_field": req.f("after_field"),
-            "kind_values": req.f("kind_values")}
+            "kind_values": _kind_values_from_form(req)}
+
+
+def _kind_values_from_form(req):
+    pairs = {}
+    try:
+        n = min(int(req.f("kv_n") or 0), 60)
+    except ValueError:
+        n = 0
+    for i in range(n):
+        key = (req.f("kv_key_%d" % i) or "").strip()
+        kind = req.f("kv_kind_%d" % i)
+        if key and kind in services.ROOM_KINDS:
+            pairs[key[:40]] = kind
+    return pairs
 
 
 def act_pms_save(req):
