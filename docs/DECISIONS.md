@@ -240,3 +240,13 @@ page (web.NAV_GROUPS). Each role sees only sections with pages it may
 open. Phone screens (room checks, repairs) left the menu and open from a
 button in their section. Minibar is hidden from the menu for the pilot;
 its pages still work by address.
+
+## Miko's draft is out of development for good (owner, 08.12)
+
+Miko's draft is permanently withdrawn from BellmanBoard development. This
+cancels every earlier instruction to compare versions or bring functions
+back from the draft. For this and every future task the sources are the
+current BellmanBoard repository, the approved decisions in this file and
+new instructions from the owner. Miko's archives stay where they are, but
+are no longer opened to analyse, compare or carry over code, tests,
+functions or design. When a requirement is unclear, ask the owner.

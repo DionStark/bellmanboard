@@ -290,6 +290,22 @@ def run_day_reports(conn):
     return made
 
 
+def report_for_day(conn, account, day):
+    """What the daily page and its xlsx show: the snapshot saved when the
+    summary was sent for this hotel and day, else live figures.  Reading
+    never writes; only deliver_day_report() (an explicit send) refreshes
+    the snapshot."""
+    row = conn.execute("SELECT data FROM day_reports WHERE hotel_id=? AND "
+                       "date=?", (account["hotel_id"], day)).fetchone()
+    if row is None or not row["data"]:
+        return day_summary(conn, account, day)
+    data = json.loads(row["data"])
+    # JSON keeps pairs as lists; the page formats them as tuples
+    data["overtime"] = [tuple(o) for o in data.get("overtime", [])]
+    data["per_person"] = [tuple(p) for p in data.get("per_person", [])]
+    return data
+
+
 def day_report_row(conn, hotel_id, day):
     return conn.execute(
         "SELECT dr.*, a.full_name AS sender FROM day_reports dr LEFT JOIN "

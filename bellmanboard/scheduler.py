@@ -77,7 +77,7 @@ def run_once(db_path, backup_dir, storage_dir=None):
                 hk.close_idle_shifts(conn, h) for h in hotels)),
             ("backup", 24 * 60, lambda: backup_mod.make_backup(
                 db_path, backup_dir, storage_dir=storage_dir)),
-            ("backup_check", 24 * 60, lambda: backup_mod.verify_latest(
+            ("backup_check", 24 * 60, lambda: backup_mod.check_latest(
                 backup_dir)),
         ]
         for name, every, fn in jobs:
@@ -85,7 +85,10 @@ def run_once(db_path, backup_dir, storage_dir=None):
                 continue
             try:
                 result = fn()
-                _mark(conn, name, "ok", result)
+                if isinstance(result, tuple):     # (status, detail)
+                    _mark(conn, name, result[0], result[1])
+                else:
+                    _mark(conn, name, "ok", result)
             except Exception as exc:  # recorded, never kills the loop
                 opsconsole.record_error(conn, exc, path="job:" + name)
                 _mark(conn, name, "error", "%s: %s" % (

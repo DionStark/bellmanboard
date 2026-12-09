@@ -306,16 +306,48 @@ def restore(bundle, db_path, storage_dir):
             "old_format": manifest.get("old_format", False)}
 
 
-def verify_latest(backup_dir):
-    """For the daily job: check the newest backup can be restored."""
+def _files_word(n):
+    return "%d file%s" % (n, "" if n == 1 else "s")
+
+
+def state(info):
+    """'complete' or 'incomplete' for a backup that passed the check (a
+    damaged one raises BackupError instead)."""
+    return "incomplete" if info.get("missing") else "complete"
+
+
+def state_line(info):
+    """One line naming the state, for the verify command, the restore
+    result and the operator console."""
+    if state(info) == "incomplete":
+        return ("Incomplete backup: %s missing. The archive is sound, but "
+                "these files were already gone from disk when the copy was "
+                "made; restore is allowed and they stay missing."
+                % _files_word(len(info["missing"])))
+    return ("Complete backup: check passed, all %s present."
+            % _files_word(info.get("files", 0)))
+
+
+def damaged_line(exc):
+    return "Damaged backup: %s." % exc
+
+
+NO_BACKUP = "no backup yet"
+
+
+def check_latest(backup_dir):
+    """For the daily job: (status, detail) of the newest backup, status
+    'ok' (complete) or 'incomplete'.  Raises BackupError when damaged."""
     names = list_backups(backup_dir)
     if not names:
-        raise BackupError("no backup yet")
+        raise BackupError(NO_BACKUP)
     info = verify(os.path.join(backup_dir, names[-1]))
-    return "%s: OK, %d files%s" % (
-        names[-1], info["files"],
-        (", %d already missing at backup time" % len(info["missing"]))
-        if info["missing"] else "")
+    return state(info) if state(info) == "incomplete" else "ok", \
+        "%s: %s" % (names[-1], state_line(info))
+
+
+def verify_latest(backup_dir):
+    return check_latest(backup_dir)[1]
 
 
 # ------------------------------------------------ one hotel back in time

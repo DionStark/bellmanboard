@@ -154,12 +154,12 @@ def cmd_verify(args):
     try:
         info = backup_mod.verify(args.source)
     except backup_mod.BackupError as exc:
-        print("NOT USABLE: %s" % exc, file=sys.stderr)
+        print(backup_mod.damaged_line(exc) + " Do not restore from it.",
+              file=sys.stderr)
         return 2
-    print("OK: %d files, hotels: %s%s" % (
-        info["files"], ", ".join(h["name"] for h in info["hotels"]) or "—",
-        ("; %d files were already missing when the backup was made"
-         % len(info["missing"])) if info["missing"] else ""))
+    print("%s Hotels: %s." % (
+        backup_mod.state_line(info),
+        ", ".join(h["name"] for h in info["hotels"]) or "—"))
     return 0
 
 
@@ -170,18 +170,17 @@ def cmd_restore(args):
     try:
         info = backup_mod.restore(args.source, args.db, _storage(args))
     except backup_mod.BackupError as exc:
-        print("Restore refused, nothing was changed: %s" % exc,
-              file=sys.stderr)
+        print(backup_mod.damaged_line(exc) + " Restore stopped, nothing "
+              "was changed.", file=sys.stderr)
         return 2
     print("Restored %s: %d files, hotels: %s" % (
         args.source, info["files"],
         ", ".join(h["name"] for h in info["hotels"]) or "—"))
+    if backup_mod.state(info) == "incomplete":
+        print("Warning: " + backup_mod.state_line(info))
     if info["old_format"]:
         print("Note: an old database-only backup -- photos and reports "
               "were not part of it.")
-    if info["missing"]:
-        print("Note: %d files were already missing when the backup was "
-              "made." % len(info["missing"]))
     for what, path in info["kept"].items():
         print("Previous %s kept as %s" % (what, path))
     return 0

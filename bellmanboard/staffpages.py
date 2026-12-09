@@ -89,7 +89,7 @@ def act_approve(req):
 def _summary(req):
     acc, conn = req.account, req.conn
     day = services._date(req.query.get("date") or services.today(conn, acc))
-    return day, staffing.day_summary(conn, acc, day)
+    return day, staffing.report_for_day(conn, acc, day)
 
 
 def page_daily(req):

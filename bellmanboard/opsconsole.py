@@ -189,14 +189,24 @@ def health(conn, db_path, backup_dir):
     vrow = conn.execute("SELECT * FROM job_runs WHERE job='backup_check'"
                         ).fetchone()
     if vrow:
-        checks.append(_status(
-            "ok" if vrow["last_status"] == "ok" else "bad",
-            "Restore check", "%s · %s" % (
-                vrow["last_finished_at"][:16].replace("T", " "),
-                vrow["last_detail"]),
-            "" if vrow["last_status"] == "ok" else
-            "The newest backup cannot be restored. Run a backup now and "
-            "check disk space."))
+        when = vrow["last_finished_at"][:16].replace("T", " ")
+        detail = vrow["last_detail"]
+        if vrow["last_status"] == "ok":
+            level, action = "ok", ""
+        elif vrow["last_status"] == "incomplete":
+            level = "warn"
+            action = ("Restore is allowed; the missing files stay missing. "
+                      "Find out why they left the disk.")
+        else:
+            level = "bad"
+            msg = detail.split(": ", 1)[-1] if detail.startswith(
+                "BackupError") else detail
+            if backup_mod.NO_BACKUP not in msg:
+                detail = backup_mod.damaged_line(msg)
+            action = ("The newest backup cannot be restored. Run a backup "
+                      "now and check disk space.")
+        checks.append(_status(level, "Restore check",
+                              "%s · %s" % (when, detail), action))
     else:
         checks.append(_status("warn", "Restore check", "not run yet",
                               "It runs daily after the backup; or use "

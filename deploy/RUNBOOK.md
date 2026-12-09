@@ -37,9 +37,14 @@ Manual backup and check (from `app/`):
 python3 -m bellmanboard backup --db ../data/bellmanboard.db --dir ../data/backups --storage ../data/uploads
 python3 -m bellmanboard verify --from ../data/backups/<file>.bbk
 ```
-`verify` prints the hotels and number of files, and any file that was
-already missing when the backup was made. It exits with an error for a
-damaged or cut-off backup.
+`verify` names one of three states (the operator console's "Restore
+check" line shows the same):
+- **Complete backup** -- check passed, all files present; restore allowed.
+- **Incomplete backup: N files missing** -- the archive is sound, but N
+  files were already gone from disk when it was made. Restore is allowed
+  and repeats this warning; those files stay missing.
+- **Damaged backup** -- unreadable, a listed file absent or a checksum
+  wrong. Exit code 2; `restore` stops before touching live data.
 
 ## Restore (a hotel's data with its photos)
 ```bash
