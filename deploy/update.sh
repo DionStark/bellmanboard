@@ -1,12 +1,11 @@
 #!/bin/bash
 # BellmanBoard: bring the server to the newest main from GitHub.
-# Run by GitHub Actions over SSH (forced command in authorized_keys) or by
-# hand as the bellman user:  /opt/bellmanboard/app/deploy/update.sh
-#
-# Order: backup -> fetch -> tests -> restart -> check the site answers.
+# Run by the bellmanboard-update timer every 5 minutes, by GitHub Actions
+# over SSH, or by hand. Nothing new on main: it stops at once (no backup).
+# Order: fetch -> backup -> tests -> restart -> check the site answers.
 # Anything fails before the restart: the old code keeps running.
 # The site does not answer after the restart: old code and the backup
-# taken in step 1 come back, and the script exits with an error.
+# taken in step 2 come back, and the script exits with an error.
 set -euo pipefail
 
 BASE=/opt/bellmanboard
@@ -23,20 +22,20 @@ cd "$APP"
 PREV=$(git rev-parse HEAD)
 echo "== now running $(git log -1 --format='%h %s')"
 
-echo "== 1. backup"
-BACKUP=$(python3 -m bellmanboard backup --db "$DB" --dir "$DATA/backups" \
-         --storage "$DATA/uploads" | tail -n 1)
-echo "$BACKUP"
-BUNDLE=$(ls -t "$DATA"/backups/bellmanboard-*.bbk | head -n 1)
-python3 -m bellmanboard verify --from "$BUNDLE"
-
-echo "== 2. fetch main"
+echo "== 1. fetch main"
 git fetch --quiet origin main
 NEW=$(git rev-parse origin/main)
 if [ "$NEW" = "$PREV" ]; then
     echo "Already up to date."
     exit 0
 fi
+
+echo "== 2. backup (own folder: the daily backups are not rotated out)"
+BACKUP=$(python3 -m bellmanboard backup --db "$DB" --dir "$DATA/pre-update" \
+         --storage "$DATA/uploads" | tail -n 1)
+echo "$BACKUP"
+BUNDLE=$(ls -t "$DATA"/pre-update/bellmanboard-*.bbk | head -n 1)
+python3 -m bellmanboard verify --from "$BUNDLE"
 git checkout --quiet --detach "$NEW"
 echo "   new: $(git log -1 --format='%h %s')"
 

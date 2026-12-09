@@ -1,0 +1,9 @@
+[Unit]
+Description=BellmanBoard: take the newest main from GitHub if there is one
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=bellman
+WorkingDirectory=/opt/bellmanboard/app
+ExecStart=/opt/bellmanboard/app/deploy/update.sh
