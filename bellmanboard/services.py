@@ -1047,6 +1047,7 @@ def purge_old_photos(conn, storage_dir, days=PHOTO_KEEP_DAYS):
                              "WHERE uploaded_at<?)", (cutoff,))
             conn.execute("DELETE FROM %s WHERE uploaded_at<?" % table,
                          (cutoff,))
+    conn.execute("DELETE FROM upload_receipts WHERE created_at<?", (cutoff,))
     conn.commit()
     return gone
 

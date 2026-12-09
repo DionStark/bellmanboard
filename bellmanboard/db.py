@@ -65,6 +65,20 @@ CREATE TABLE IF NOT EXISTS room_ooo_periods (
 CREATE INDEX IF NOT EXISTS idx_ooo_periods ON room_ooo_periods(hotel_id,
                                                                room_id);
 
+-- Phone photo queue: one row per photo the phone sent (account +
+-- client_id).  A repeat of the same photo gets the first answer back
+-- instead of a second copy; two tabs sending at once cannot both store.
+CREATE TABLE IF NOT EXISTS upload_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    client_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',     -- pending | saved
+    message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(account_id, client_id)
+);
+
 -- Hotel chains: only a grouping in the owner's list (one owner, several
 -- hotels).  Gives nobody access to anything.
 CREATE TABLE IF NOT EXISTS chains (

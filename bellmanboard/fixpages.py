@@ -127,13 +127,15 @@ def page_ticket(req):
                           {"id": t["id"]}, "play")
         if mine or manager:
             foot += ('<form method="post" action="/fix/done" enctype='
-                     '"multipart/form-data" data-photos="1" style="display:'
+                     '"multipart/form-data" data-photos="1" data-step="%s" '
+                     'data-label="%s" style="display:'
                      'flex;flex-direction:column;gap:10px">%s<input type='
                      '"hidden" name="id" value="%d"><label class="btn navy '
                      'file">%s%s<input type="file" name="photo" accept="image/'
                      '*" capture="environment" aria-label="%s"></label><button'
                      ' class="btn green" type="submit">%s%s</button></form>'
-                     % (csrf_field(acc), t["id"], ic("cam"),
+                     % (esc(_("Repair")), esc(t["title"]),
+                        csrf_field(acc), t["id"], ic("cam"),
                         esc(_("Photo of the repair (optional)")),
                         esc(_("Photo of the repair (optional)")),
                         ic("check"), esc(_("Done"))))

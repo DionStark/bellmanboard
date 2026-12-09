@@ -1,6 +1,6 @@
 /* BellmanBoard service worker: an offline page for the phone app and
  * notification clicks.  Pages are never cached (they hold live data). */
-var CACHE = "bb-v2";
+var CACHE = "bb-v3";
 var OFFLINE = "/hk/offline";
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

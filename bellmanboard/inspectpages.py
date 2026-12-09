@@ -112,13 +112,15 @@ def page_room(req):
            esc(_("Your check")), esc(_("%d photos taken") % taken),
            _slots(min(taken, 3), 3),
            '<form method="post" action="/inspect/photo" enctype="multipart/'
-           'form-data" data-photos="1" data-autosend="1" style="display:flex;flex-direction:'
+           'form-data" data-photos="1" data-autosend="1" data-step="%s" '
+           'data-label="%s" style="display:flex;flex-direction:'
            'column;gap:10px;margin-top:16px">%s<input type="hidden" name="id"'
            ' value="%d"><label class="btn navy file">%s%s<input type="file" '
            'name="photos" accept="image/*" capture="environment" multiple '
            'required aria-label="%s"></label><button class="btn" type="'
            'submit">%s</button></form>'
-           % (csrf_field(acc), room["id"], ic("cam"), esc(_("Take photo")),
+           % (esc(_("Room check")), esc(_("Room %s") % room["number"]),
+              csrf_field(acc), room["id"], ic("cam"), esc(_("Take photo")),
               esc(_("Take photo")), esc(_("Send photos")))))
     ret = ('<form method="post" action="/inspect/decide" style="display:flex;'
            'flex-direction:column;gap:8px">%s<input type="hidden" name="id" '

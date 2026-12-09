@@ -135,7 +135,7 @@ class Client:
             fields.setdefault("csrf", self.csrf or "")
         return self.request("POST", path, fields)
 
-    def upload(self, path, fields, files):
+    def upload(self, path, fields, files, headers=None):
         boundary = "----bbtest"
         parts = []
         all_fields = dict(fields)
@@ -154,7 +154,7 @@ class Client:
         parts.append(("--%s--\r\n" % boundary).encode())
         return self.request("POST", path, body=b"".join(parts),
                             content_type="multipart/form-data; boundary=%s"
-                            % boundary)
+                            % boundary, headers=headers)
 
 
 def start_server(db_path, storage=None):

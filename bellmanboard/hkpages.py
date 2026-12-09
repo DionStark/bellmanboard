@@ -50,6 +50,11 @@ def ic(name, size=22):
 
 
 CSS = """
+.qrow{display:flex;gap:10px;align-items:center;margin-top:10px}
+.qrow img{width:56px;height:42px;object-fit:cover;border-radius:6px;background:#eef1f6}
+.qrow .qtxt{flex:1;font-size:14px}
+.qrow[data-state=rejected] .qtxt{color:#a8322a}
+
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{background:#eef1f6;color:#1b2a47;font:16px/1.45 "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
 .app{max-width:520px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
@@ -131,13 +136,28 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
     fl = ('<div class="flash %s" role="status">%s</div>'
           % ("err" if flash[0] == "err" else "ok", esc(_(flash[1])))
           if flash else "")
-    words = {"unsent": _("%d photos not sent yet. They will be sent "
-                         "automatically when there is a connection."),
+    words = {"unsent": _("%d photos not sent yet. They are kept on the "
+                         "phone and will be sent automatically when there "
+                         "is a connection. The room is ready only after "
+                         "they arrive."),
+             "signin": _("Your session ended. %d photos are kept on the "
+                         "phone: sign in again and they will be sent."),
+             "others": _("%d photos taken by another person wait on this "
+                         "phone. They are sent when that person signs in."),
+             "onphone": _("Photos on this phone"),
+             "waiting": _("waiting for connection"),
+             "rejected": _("not accepted"),
+             "remove": _("Remove"),
+             "sent": _("Photos sent."),
+             "toolarge": _("The file is too large."),
              "sending": _("Sending photos…"),
              "offline": _("No connection. Nothing was lost: try again in "
                           "a moment."),
              "locating": _("Checking your location…")}
     attrs = "".join(' data-t-%s="%s"' % (k, esc(v)) for k, v in words.items())
+    if req.account is not None:
+        attrs += ' data-account="%d" data-hotel="%s"' % (
+            req.account["id"], esc(req.account["hotel_id"] or ""))
     if sig is None and getattr(req, "hk_sig", None):
         sig, poll = req.hk_sig, "/hk/state"
     if sig and poll:
@@ -388,16 +408,17 @@ def _slots(n, total):
         for i in range(total))
 
 
-def _photo_form(acc, room_id, label):
+def _photo_form(acc, room_id, label, room_label="", step=""):
     return ('<form method="post" action="/hk/room/photos" enctype="multipart/'
-            'form-data" data-photos="1" data-autosend="1" style="display:flex;flex-direction:column;gap:10px;'
-            'margin-top:16px">%s<input type="hidden" name="id" value="%d">'
+            'form-data" data-photos="1" data-autosend="1" data-label="%s" '
+            'data-step="%s" style="display:flex;flex-direction:column;gap:'
+            '10px;margin-top:16px">%s<input type="hidden" name="id" value="%d">'
             '<label class="btn navy file">%s%s<input type="file" '
             'name="photos" accept="image/*" capture="environment" multiple '
             'required aria-label="%s"></label><button class="btn" '
             'type="submit">%s</button></form>'
-            % (csrf_field(acc), room_id, ic("cam"), esc(label),
-               esc(label), esc(_("Send photos"))))
+            % (esc(room_label), esc(step), csrf_field(acc), room_id,
+               ic("cam"), esc(label), esc(label), esc(_("Send photos"))))
 
 
 def _rooms(req, shift):
@@ -501,8 +522,10 @@ def _rooms(req, shift):
                 '%s</h1><p class="muted" style="margin:6px 0 16px">%s</p>%s%s'
                 '</div><p class="muted" style="margin:0 4px">%s</p>'
                 % (chips, esc(title), esc(_("%d of 3 taken") % n),
-                   _slots(n, 3), _photo_form(acc, room["id"],
-                                             _("Take photo")), esc(hint)))
+                   _slots(n, 3), _photo_form(
+                       acc, room["id"], _("Take photo"),
+                       _("Room %s") % room["number"],
+                       _("Before") if before else _("After")), esc(hint)))
         primary = "" if before else _post(
             acc, "/hk/room/stop", _("Stop"), "btn gold", {"id": room["id"]},
             "stop")
@@ -655,7 +678,8 @@ def page_problem(req):
             room = hk._room(req.conn, rid)
     status = ("%s %s" % (_("Room"), room["number"])) if room else ""
     body = ('<form method="post" action="/hk/problem" enctype="multipart/'
-            'form-data" data-photos="1" class="card pad" style="display:flex;flex-direction:'
+            'form-data" data-photos="1" data-step="%s" data-label="%s" '
+            'class="card pad" style="display:flex;flex-direction:'
             'column;gap:14px">%s<input type="hidden" name="room" value="%s">'
             '<h1 style="font-size:22px">%s</h1><label class="btn navy file">'
             '%s%s<input type="file" name="photo" accept="image/*" capture='
@@ -665,8 +689,8 @@ def page_problem(req):
             ' placeholder="%s"><button class="btn gold" type="submit">%s'
             '</button></form><p class="muted small" style="margin:0 4px">%s'
             '</p>'
-            % (csrf_field(acc), room["id"] if room else "",
-               esc(_("Report a problem")), ic("cam"), esc(_("Take photo")),
+            % (esc(_("Problem")), esc(status), csrf_field(acc),
+               room["id"] if room else "", esc(_("Report a problem")), ic("cam"), esc(_("Take photo")),
                esc(_("Take photo")), esc(_("What is wrong?")),
                esc(_("optional")), esc(_("Leaking tap in the bathroom")),
                esc(_("Send")), esc(_("The front office decides what happens "
@@ -681,7 +705,8 @@ def page_found(req):
     room, _mode = hk.current(conn, acc) if hk.open_shift(conn, acc) else \
         (None, None)
     body = ('<form method="post" action="/hk/found" enctype="multipart/form-'
-            'data" data-photos="1" class="card pad" style="display:flex;'
+            'data" data-photos="1" data-step="%s" data-label="%s" class="card '
+            'pad" style="display:flex;'
             'flex-direction:column;gap:14px">%s<input type="hidden" name='
             '"room" value="%s"><h1 style="font-size:22px">%s</h1>%s<label '
             'class="btn navy file">%s%s<input type="file" name="photo" accept'
@@ -690,7 +715,8 @@ def page_found(req):
             ' name="text" maxlength="300" placeholder="%s"><button class="btn'
             ' gold" type="submit">%s</button></form><p class="muted small" '
             'style="margin:0 4px">%s</p>'
-            % (csrf_field(acc), room["id"] if room else "",
+            % (esc(_("Lost & found")), esc(_("Room %s") % room["number"])
+               if room else "", csrf_field(acc), room["id"] if room else "",
                esc(_("Found an item")),
                ('<div class="muted">%s %s</div>' % (esc(_("Room")),
                                                     esc(room["number"])))

@@ -838,15 +838,22 @@ def make_handler(app):
                             "This page is not available."))
                 req = Request(self, conn, account, query, form, files,
                               params, path, method)
+                queued = (method == "POST" and
+                          self.headers.get("X-BB-Queue") == "1")
                 if not route.public:
                     if account is None:
                         if route.raw and path.startswith("/api/"):
                             pass
+                        elif queued:
+                            return self._queue_answer(401, "login", _(
+                                "Sign in again to send the photos."))
                         else:
                             raise Redirect("/login")
                     else:
                         if method == "POST" and not hmac.compare_digest(
                                 form.get("csrf", ""), account["_csrf"]):
+                            if queued:
+                                return self._queue_answer(403, "csrf", "")
                             return self._error_page(
                                 403, _("The form expired. Reload the page "
                                        "and try again."))
@@ -857,6 +864,8 @@ def make_handler(app):
                             return self._error_page(
                                 403, _("This page is not available."))
                         self._audit_vacation(conn, account, route.cap, path)
+                if queued and account is not None:
+                    return self._queued(conn, account, route, req, path)
                 result = route.fn(req)
                 if route.raw:
                     return
@@ -871,6 +880,9 @@ def make_handler(app):
             except LookupError:
                 return self._error_page(404, _("This page is not available."))
             except OverflowError:
+                if method == "POST" and self.headers.get("X-BB-Queue") == "1":
+                    return self._queue_answer(413, "rejected", _(
+                        "The file is too large."))
                 return self._error_page(413, _("The file is too large."))
             except ValueError as exc:
                 if method == "POST":
@@ -888,6 +900,76 @@ def make_handler(app):
                     "recorded."))
             finally:
                 conn.close()
+
+        # ------------------------------------------- phone photo queue
+        def _queue_answer(self, status, state, message="", **extra):
+            body = dict(extra, status=state, message=message)
+            return self._send(json.dumps(body), status, "application/json",
+                              headers={"Cache-Control": "no-store"})
+
+        def _queued(self, conn, account, route, req, path):
+            """A photo sent from the phone's queue.  The phone deletes its
+            copy only on status 'saved'.  'rejected' is final (show it to
+            the person), 'retry' means try again later, 'login' and 'csrf'
+            mean sign in / reload first.  A repeat of the same client_id
+            gets the first answer (no second copy)."""
+            import sqlite3
+            cid = (req.form.get("client_id") or "")[:64]
+            if not cid:
+                return self._queue_answer(422, "rejected", "no client id")
+            try:
+                conn.execute(
+                    "INSERT INTO upload_receipts(account_id, client_id, path, "
+                    "created_at) VALUES (?,?,?,?)",
+                    (account["id"], cid, path, services._iso()))
+                conn.commit()
+            except sqlite3.IntegrityError:
+                row = conn.execute(
+                    "SELECT * FROM upload_receipts WHERE account_id=? AND "
+                    "client_id=?", (account["id"], cid)).fetchone()
+                if row and row["status"] == "saved":
+                    return self._queue_answer(200, "saved", row["message"],
+                                              client_id=cid, duplicate=True)
+                return self._queue_answer(409, "retry", _(
+                    "This photo is being sent from another window."))
+            state, code, message = "saved", 200, ""
+            try:
+                try:
+                    route.fn(req)
+                except Redirect as r:
+                    if r.flash and r.flash[0] == "err":
+                        state, code, message = "rejected", 422, r.flash[1]
+                    elif r.flash:
+                        message = r.flash[1]
+            except PermissionError:
+                state, code, message = "rejected", 403, _(
+                    "This photo can no longer be added here.")
+            except LookupError:
+                state, code, message = "rejected", 404, _(
+                    "This room or task is no longer there.")
+            except ValueError as exc:
+                state, code, message = "rejected", 422, str(exc)
+            except Exception as exc:  # temporary: the phone tries again
+                conn.rollback()
+                opsconsole.record_error(conn, exc, request_id=self.request_id,
+                                        method="POST", path=path,
+                                        account=account)
+                state, code, message = "retry", 500, ""
+            if state == "saved":
+                conn.execute("UPDATE upload_receipts SET status='saved', "
+                             "message=? WHERE account_id=? AND client_id=?",
+                             (message[:300], account["id"], cid))
+            else:
+                conn.execute("DELETE FROM upload_receipts WHERE account_id=? "
+                             "AND client_id=? AND status='pending'",
+                             (account["id"], cid))
+                for leftover in getattr(req, "written", []):
+                    try:                 # nothing was kept: no orphan file
+                        os.remove(leftover)
+                    except OSError:
+                        pass
+            conn.commit()
+            return self._queue_answer(code, state, message, client_id=cid)
 
         def _back_target(self, path):
             referer = self.headers.get("Referer") or ""
@@ -982,9 +1064,10 @@ class Request:
         for filename, data in items:
             ctype, ext = services.sniff_image(data)
             stored = "%s%s" % (secrets.token_hex(16), ext)
-            with open(os.path.join(self.h.server.app.storage_dir, stored),
-                      "wb") as fh:
+            path = os.path.join(self.h.server.app.storage_dir, stored)
+            with open(path, "wb") as fh:
                 fh.write(data)
+            self.written = getattr(self, "written", []) + [path]
             out.append((stored, ctype))
         return out
 
@@ -999,9 +1082,10 @@ class Request:
         else:
             raise ValueError("unsupported upload")
         stored = "%s%s" % (secrets.token_hex(16), ext)
-        with open(os.path.join(self.h.server.app.storage_dir, stored),
-                  "wb") as fh:
+        path = os.path.join(self.h.server.app.storage_dir, stored)
+        with open(path, "wb") as fh:
             fh.write(data)
+        self.written = getattr(self, "written", []) + [path]
         return stored, ctype
 
 

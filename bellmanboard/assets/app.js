@@ -1,8 +1,9 @@
 /* BellmanBoard phone app (housekeepers and room checks).
  *
  * - photos: taken with the camera, made small on the phone (about
- *   1600 px, JPEG), kept in the phone until sent, sent one by one with
- *   an id so a retry never makes a duplicate;
+ *   1600 px, JPEG), kept in the phone until the server confirms it saved
+ *   that photo's id; a retry never makes a duplicate; refused photos
+ *   stay listed with the reason; nothing is lost silently;
  * - no connection: photos wait and go by themselves; buttons warn;
  * - fresh screen: every 30 s the app asks whether something changed
  *   (urgent room, a new room while waiting) and then vibrates, beeps,
@@ -84,47 +85,178 @@
   }
 
   /* --------------------------------------------- send the queue */
-  var sending = false;
+  /* A photo leaves the phone only when the server answers "saved" for
+   * its client id.  Other answers:
+   *   retry    - no connection / server busy: try again later (backoff)
+   *   login    - the session ended: keep everything, ask to sign in
+   *   csrf     - this page is older than the session: reload, then send
+   *   rejected - final (file not accepted, room no longer hers): keep it
+   *              in the list with the reason until she removes it.
+   * Each photo remembers who took it (account, hotel), the room and the
+   * step, so on a shared phone another person never sends it. */
+  var me = body.getAttribute("data-account") || "";
+  var hotel = body.getAttribute("data-hotel") || "";
+  var sending = false, lastMessage = "";
+
+  function csrfNow() {
+    var el = document.querySelector("input[name=csrf]");
+    return el ? el.value : "";
+  }
   function sendOne(item) {
     var fd = new FormData();
-    item.fields.forEach(function (f) { fd.append(f[0], f[1]); });
+    item.fields.forEach(function (f) {
+      fd.append(f[0], f[0] === "csrf" ? csrfNow() : f[1]);
+    });
     fd.append("client_id", item.cid);
     fd.append(item.field, item.blob, "photo.jpg");
     return fetch(item.action, { method: "POST", body: fd,
                                 credentials: "same-origin",
-                                redirect: "follow" })
+                                headers: { "X-BB-Queue": "1" },
+                                redirect: "manual" })
       .then(function (r) {
-        if (r.url.indexOf("/login") >= 0) { throw new Error("login"); }
-        if (!r.ok && r.status >= 500) { throw new Error("server"); }
-        return r.url;
-      });
-  }
-  function flush() {
-    if (sending) { return Promise.resolve(); }
-    sending = true;
-    var last = null, failed = false;
-    return all().then(function (items) {
-      items.sort(function (a, b) { return a.at - b.at; });
-      return items.reduce(function (p, item) {
-        return p.then(function () {
-          if (failed) { return; }
-          return sendOne(item).then(function (url) {
-            last = url;
-            return del(item.cid);
-          }, function () { failed = true; });
+        if (r.type === "opaqueredirect") { return { status: "login" }; }
+        return r.json().then(function (j) { return j; }, function () {
+          return { status: r.status >= 500 ? "retry" :
+                   r.status === 413 ? "rejected" : "retry",
+                   message: r.status === 413 ? t("toolarge") : "" };
         });
-      }, Promise.resolve()).then(function () { return items.length; });
-    }).then(function (n) {
-      sending = false;
-      return all().then(function (left) {
-        if (left.length) {
-          banner(t("unsent").replace("%d", left.length));
-          setTimeout(flush, 15000);
-        } else if (n) {
-          location.href = last && last.indexOf("err=") >= 0 ? last : location.pathname;
-        }
+      }, function () { return { status: "retry" }; });
+  }
+  function mine(item) {
+    return !item.account || (item.account === me && item.hotel === hotel);
+  }
+  function backoff(tries) {
+    return Math.min(10 * 60000, 15000 * Math.pow(2, Math.max(0, tries - 1)));
+  }
+  function withLock(fn) {
+    if (navigator.locks && navigator.locks.request) {
+      return navigator.locks.request("bb-photo-queue", fn);
+    }
+    return fn();
+  }
+  function flush(force) {
+    if (sending || !me) { return Promise.resolve(); }
+    sending = true;
+    var stop = null, saved = 0;
+    return withLock(function () {
+      return all().then(function (items) {
+        items.sort(function (a, b) { return a.at - b.at; });
+        var now = Date.now();
+        return items.reduce(function (p, item) {
+          return p.then(function () {
+            if (stop || !mine(item) || item.state === "rejected") { return; }
+            if (!force && item.next && item.next > now) { return; }
+            item.state = "sending";
+            return sendOne(item).then(function (ans) {
+              if (ans.status === "saved") {
+                saved += 1;
+                if (ans.message) { lastMessage = ans.message; }
+                return del(item.cid);
+              }
+              if (ans.status === "rejected") {
+                item.state = "rejected";
+                item.reason = ans.message || t("rejected");
+                return put(item);
+              }
+              if (ans.status === "login" || ans.status === "csrf") {
+                stop = ans.status;
+              }
+              item.state = "waiting";
+              item.tries = (item.tries || 0) + 1;
+              item.next = Date.now() + backoff(item.tries);
+              if (stop) { item.next = 0; }
+              return put(item);
+            });
+          });
+        }, Promise.resolve());
       });
+    }).then(function () {
+      sending = false;
+      return all().then(function (left) { after(left, stop, saved); });
     }, function () { sending = false; });
+  }
+  function after(left, stop, saved) {
+    var own = left.filter(mine), others = left.length - own.length;
+    var waiting = own.filter(function (i) { return i.state !== "rejected"; });
+    render(own, others);
+    if (stop === "csrf") {
+      var n = +(sessionStorage.getItem("bb-reload") || 0);
+      if (n < 2) {
+        sessionStorage.setItem("bb-reload", n + 1);
+        location.reload();
+        return;
+      }
+    } else {
+      sessionStorage.removeItem("bb-reload");
+    }
+    if (stop === "login") {
+      banner(t("signin").replace("%d", waiting.length));
+      return;
+    }
+    if (waiting.length) {
+      banner(t("unsent").replace("%d", waiting.length));
+      setTimeout(flush, 15000);
+    } else if (saved && !own.length) {
+      banner(lastMessage || t("sent"), "ok");
+      setTimeout(function () { location.href = location.pathname; }, 600);
+    } else if (!own.length) {
+      banner("");
+    }
+  }
+
+  /* the list of photos still on the phone, under the room screen */
+  function render(own, others) {
+    var box = document.getElementById("bb-queue");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "bb-queue";
+      var main = document.querySelector("main") || body;
+      main.appendChild(box);
+    }
+    box.innerHTML = "";
+    if (!own.length && !others) { box.hidden = true; return; }
+    box.hidden = false;
+    box.className = "card pad";
+    var h = document.createElement("div");
+    h.className = "muted small";
+    h.textContent = t("onphone");
+    box.appendChild(h);
+    own.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "qrow";
+      row.setAttribute("data-cid", item.cid);
+      row.setAttribute("data-state", item.state || "waiting");
+      var img = document.createElement("img");
+      try { img.src = URL.createObjectURL(item.blob); } catch (e) { /**/ }
+      img.alt = "";
+      var txt = document.createElement("div");
+      txt.className = "qtxt";
+      var what = (item.label || "") + (item.step ? " · " + item.step : "");
+      var st = item.state === "rejected"
+        ? t("rejected") + ": " + (item.reason || "")
+        : item.state === "sending" ? t("sending") : t("waiting");
+      txt.textContent = what + " — " + st;
+      row.appendChild(img);
+      row.appendChild(txt);
+      if (item.state === "rejected") {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn sm";
+        b.textContent = t("remove");
+        b.addEventListener("click", function () {
+          del(item.cid).then(function () { return all(); })
+            .then(function (left) { after(left, null, 0); });
+        });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    });
+    if (others) {
+      var o = document.createElement("div");
+      o.className = "muted small";
+      o.textContent = t("others").replace("%d", others);
+      box.appendChild(o);
+    }
   }
 
   function hookPhotoForm(form) {
@@ -136,7 +268,7 @@
           files.push([i.name, f]);
         });
       });
-      if (!files.length || !window.indexedDB) { return; }   // plain submit
+      if (!files.length || !window.indexedDB || !me) { return; }
       ev.preventDefault();
       var fields = [];
       Array.prototype.forEach.call(form.elements, function (el) {
@@ -149,9 +281,16 @@
       Promise.all(files.map(function (pair, i) {
         return shrink(pair[1]).then(function (blob) {
           return put({ cid: uid(), at: now + i, action: form.action,
-                       field: pair[0], fields: fields, blob: blob });
+                       field: pair[0], fields: fields, blob: blob,
+                       account: me, hotel: hotel,
+                       label: form.getAttribute("data-label") || "",
+                       step: form.getAttribute("data-step") || "",
+                       state: "waiting", tries: 0 });
         });
-      })).then(flush, function () { form.submit(); });
+      })).then(function () {
+        inputs.forEach(function (i) { i.value = ""; });
+        return flush(true);
+      }, function () { form.submit(); });
     });
     var input = form.querySelector("input[type=file]");
     if (input && form.hasAttribute("data-autosend")) {
@@ -258,8 +397,8 @@
   document.querySelectorAll("form[data-photos]").forEach(hookPhotoForm);
   document.querySelectorAll("form:not([data-photos]):not([data-geo])")
     .forEach(hookForm);
-  window.addEventListener("online", flush);
-  if (window.indexedDB) { flush(); }
+  window.addEventListener("online", function () { flush(true); });
+  if (window.indexedDB) { flush(true); }
   poll();
   askNotify();
 })();

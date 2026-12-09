@@ -607,15 +607,15 @@ def add_photos(conn, account, day_room_id, stored, client_id=None):
     Returns True when the room was finished."""
     act = _actor(account)
     dr = _own_room(conn, act, day_room_id)
+    if client_id and conn.execute(
+            "SELECT 1 FROM clean_photos WHERE day_room_id=? AND client_id=?",
+            (dr["id"], client_id)).fetchone():
+        return False                     # the phone sent it twice
     if dr["status"] != "in_progress" or dr["paused_at"]:
         raise ValueError(_("press Start first"))
     need_b, need_a = photos_needed(dr["kind"])
     if not need_b and not need_a:
         raise ValueError(_("no photos are needed for this room"))
-    if client_id and conn.execute(
-            "SELECT 1 FROM clean_photos WHERE day_room_id=? AND client_id=?",
-            (dr["id"], client_id)).fetchone():
-        return False                     # the phone sent it twice
     for name, ctype in stored:
         counts = photo_counts(conn, dr["id"])
         if counts["before"] < need_b:
