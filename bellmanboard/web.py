@@ -36,6 +36,26 @@ MAX_UPLOAD = 25 * 1024 * 1024
 _CSS = None
 _ICONS = None
 _EXTRA_CSS = """
+/* Room tiles in their status colour everywhere (board, floor plan, TV) */
+.room.st-ready{background:var(--green-bg);border-color:#a9d6bb}
+.room.st-toclean{background:var(--amber-bg);border-color:#e6cf9c}
+.room.st-cleaning{background:var(--blue-bg);border-color:#b3c6e8}
+.room.st-stayover{background:var(--violet-bg);border-color:#cdbfea}
+.room.st-dnd{background:var(--gray-bg);border-color:#c9d1de}
+.room.st-oos{background:var(--red-bg);border-color:#e6b8b3}
+.room.st-ready .rn{color:var(--green)}.room.st-toclean .rn{color:#7a5406}
+.room.st-cleaning .rn{color:var(--blue)}.room.st-stayover .rn{color:var(--violet)}
+.room.st-dnd .rn{color:var(--gray)}.room.st-oos .rn{color:var(--red)}
+.room .rt,.room .rb{color:#4d5c75}
+.tv .room.st-ready,.tv-body .room.st-ready{background:#177a45;border-color:#2b9a5c}
+.tv .room.st-toclean,.tv-body .room.st-toclean{background:#9a6a08;border-color:#b98c2e}
+.tv .room.st-cleaning,.tv-body .room.st-cleaning{background:#2f5aa8;border-color:#5079c4}
+.tv .room.st-stayover,.tv-body .room.st-stayover{background:#64449b;border-color:#8366b8}
+.tv .room.st-dnd,.tv-body .room.st-dnd{background:#4d5c75;border-color:#6b7b95}
+.tv .room.st-oos,.tv-body .room.st-oos{background:#a8322a;border-color:#c4554c}
+.tv .room .rn,.tv-body .room .rn,.tv .room .rs,.tv-body .room .rs{color:#fff !important}
+.tv .room .rb,.tv-body .room .rb{color:rgba(255,255,255,.8)}
+
 /* Server-rendered additions: forms instead of JS buttons, same look. */
 form.inline{display:inline}
 .seg form{display:contents}
