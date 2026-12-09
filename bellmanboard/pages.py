@@ -1006,6 +1006,7 @@ def page_photos(req):
     """All photos sorted by date and time (newest or oldest first), with
     the calendar for the period and filters by type, room and person."""
     from urllib.parse import urlencode
+    _remember_view(req, "/photos")
     acc, conn, q = req.account, req.conn, req.query
     today = req.today()
     d_from = services._date(q.get("from") or q.get("date") or today)
@@ -1295,6 +1296,72 @@ def report_file(req):
 
 # ------------------------------------------------------------ statistics
 
+PRESET_KEYS = ("today", "yesterday", "this_week", "last_week",
+               "this_month", "last_month", "last_30")
+
+
+def _preset_ranges(today):
+    """The calendar's quick choices, by key, as (from, to) dates."""
+    monday = today - timedelta(days=today.weekday())
+    first = today.replace(day=1)
+    last_month_end = first - timedelta(days=1)
+    return {
+        "today": (today, today),
+        "yesterday": (today - timedelta(days=1), today - timedelta(days=1)),
+        "this_week": (monday, today),
+        "last_week": (monday - timedelta(days=7), monday - timedelta(days=1)),
+        "this_month": (first, today),
+        "last_month": (last_month_end.replace(day=1), last_month_end),
+        "last_30": (today - timedelta(days=29), today),
+    }
+
+
+VIEW_KEYS = ("from", "to", "kind", "who", "room", "order")
+
+
+def _remember_view(req, path):
+    """A manager's statistics/photos page opens the way they last left
+    it.  A quick choice ("This week") is kept as that choice, so next
+    Monday it shows the new week; picked dates are kept as dates."""
+    from urllib.parse import urlencode
+    acc, conn, q = req.account, req.conn, req.query
+    today = date_cls.fromisoformat(req.today())
+    shown = {k: q[k] for k in VIEW_KEYS if q.get(k)}
+    if not shown:
+        row = conn.execute("SELECT preset, query FROM saved_views WHERE "
+                           "account_id=? AND path=?", (acc["id"], path)
+                           ).fetchone()
+        if row is None:
+            return
+        params = dict(urllib_parse_qsl(row["query"]))
+        if row["preset"] in PRESET_KEYS:
+            f, t = _preset_ranges(today)[row["preset"]]
+            params["from"], params["to"] = f.isoformat(), t.isoformat()
+        if params:
+            raise Redirect("%s?%s" % (path, urlencode(params)))
+        return
+    preset = ""
+    if shown.get("from") and shown.get("to"):
+        for key, (f, t) in _preset_ranges(today).items():
+            if (f.isoformat(), t.isoformat()) == (shown["from"], shown["to"]):
+                preset = key
+                break
+    rest = {k: v for k, v in shown.items()
+            if not (preset and k in ("from", "to"))}
+    conn.execute(
+        "INSERT INTO saved_views(account_id, path, preset, query, "
+        "updated_at) VALUES (?,?,?,?,?) ON CONFLICT(account_id, path) DO "
+        "UPDATE SET preset=excluded.preset, query=excluded.query, "
+        "updated_at=excluded.updated_at",
+        (acc["id"], path, preset, urlencode(rest), services._iso()))
+    conn.commit()
+
+
+def urllib_parse_qsl(text):
+    from urllib.parse import parse_qsl
+    return parse_qsl(text or "")
+
+
 def _period(req):
     today = req.today()
     default_from = (date_cls.fromisoformat(today) - timedelta(days=29)) \
@@ -1424,6 +1491,7 @@ def _period_form(action, d_from, d_to, req=None):
 
 
 def page_stats(req):
+    _remember_view(req, "/stats")
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     v = stats.metric_values(conn, acc["hotel_id"], d_from, d_to)
@@ -1537,6 +1605,7 @@ def page_stats_team(req):
     """Overall team efficiency: everything of the period in one score --
     cleaning, speed, quality, ready by check-in, repairs, out-of-order
     rooms, Do Not Disturb service and overtime -- with the calendar."""
+    _remember_view(req, "/stats/team")
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     days, tot = stats.team_scores(conn, acc["hotel_id"], d_from, d_to)
@@ -1668,6 +1737,7 @@ def page_stats_rooms(req):
     """Statistics by room (asked by the client): which rooms are cleaned
     most, which take longest, which come back from checks, DND, guests
     still in, repair tickets -- as charts, with a per-room drill-down."""
+    _remember_view(req, "/stats/rooms")
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     rooms = stats.room_stats(conn, acc["hotel_id"], d_from, d_to)
@@ -1787,6 +1857,7 @@ def _kpis(items):
 def page_stats_housekeepers(req):
     """Every housekeeper side by side: rooms, speed against the
     standard, quality (rooms sent back), hours, overtime, help."""
+    _remember_view(req, "/stats/housekeepers")
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     rows = stats.housekeeper_stats(conn, acc["hotel_id"], d_from, d_to)

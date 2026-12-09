@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS day_reports (
     UNIQUE(hotel_id, date)
 );
 
+-- The last view each person chose on a statistics/photos page (period
+-- as a relative choice like "this_week" when it was one, plus filters).
+CREATE TABLE IF NOT EXISTS saved_views (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    path TEXT NOT NULL,
+    preset TEXT NOT NULL DEFAULT '',
+    query TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, path)
+);
+
 -- Hotel chains: only a grouping in the owner's list (one owner, several
 -- hotels).  Gives nobody access to anything.
 CREATE TABLE IF NOT EXISTS chains (
