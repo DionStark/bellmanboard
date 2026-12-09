@@ -4,7 +4,7 @@ import json
 import os
 import urllib.parse
 
-from . import auth, clock, integrations, opsconsole, pms, services
+from . import auth, clock, integrations, mailer, opsconsole, pms, services
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, auth_card, card, csrf_field, esc,
@@ -155,6 +155,7 @@ def page_forgot(req):
 
 
 def act_forgot(req):
+    token = None
     key = "forgot:" + req.ip
     if not auth.is_locked(req.conn, "", req.ip) and \
             not _forgot_locked(req.conn, key):
@@ -163,14 +164,14 @@ def act_forgot(req):
         if token:
             base = req.h.server.app.public_origin or (
                 "http://" + req.h.headers.get("Host", "localhost"))
-            req.conn.execute(
-                "INSERT INTO mail_outbox(to_addr, subject, body, created_at) "
-                "VALUES (?,?,?,?)",
-                (req.f("email").strip().lower(), "BellmanBoard password reset",
-                 "Open this link within one hour to choose a new password:\n"
-                 "%s/reset?token=%s\nIf you did not ask for it, ignore this "
-                 "message." % (base, token), clock.iso()))
+            mailer.queue(
+                req.conn, req.f("email"), "BellmanBoard password reset",
+                "Open this link within one hour to choose a new password:\n"
+                "%s/reset?token=%s\nIf you did not ask for it, ignore this "
+                "message." % (base, token), kind="reset")
         req.conn.commit()
+        if token:
+            mailer.kick(req.h.server.app.db_path)
     raise Redirect("/forgot?sent=1")
 
 
@@ -1625,13 +1626,34 @@ def operator_bundle(req):
 
 
 def page_operator_mail(req):
-    rows = req.conn.execute("SELECT id, to_addr, subject, created_at, sent_at,"
-                            " error FROM mail_outbox ORDER BY id DESC LIMIT "
-                            "100").fetchall()
-    return req.page(_("Mail queue"), card(table(
-        [_("To"), _("Subject"), _("Queued"), _("Sent"), _("Error")], [
-            [esc(r["to_addr"]), esc(r["subject"]), esc(r["created_at"][:16]),
-             esc(r["sent_at"][:16] or "—"), esc(r["error"])] for r in rows]),
+    from . import mailer
+    st = mailer.queue_state(req.conn)
+    rows = req.conn.execute(
+        "SELECT id, to_addr, subject, kind, created_at, sent_at, status, "
+        "attempts, next_at, error FROM mail_outbox ORDER BY id DESC LIMIT "
+        "100").fetchall()
+    label = {"queued": _("Waiting"), "sending": _("Sending"),
+             "sent": _("Accepted by mail server"), "failed": _("Failed")}
+    head = ('<div class="grid grid-4">%s</div>' % "".join(
+        '<div class="card kpi"><div class="k-label">%s</div><div class="'
+        'k-value">%s</div><div class="k-note">%s</div></div>'
+        % (esc(a), esc(b), esc(c)) for a, b, c in (
+            (_("Waiting"), st["pending"], _("oldest: %s min")
+             % (st["oldest_minutes"] if st["oldest_minutes"] is not None
+                else "—")),
+            (_("Failed"), st["failed"], _("gave up")),
+            (_("SMTP"), _("set") if st["configured"] else _("not set"),
+             _("BB_SMTP_HOST in the environment")),
+            (_("Last error"), "", st["last_error"] or "—"))))
+    return req.page(_("Mail queue"), head + card(table(
+        [_("To"), _("Subject"), _("Kind"), _("Queued"), _("Status"),
+         _("Attempts"), _("Next try"), _("Sent"), _("Error")], [
+            [esc(r["to_addr"]), esc(r["subject"]), esc(r["kind"]),
+             esc(r["created_at"][:16]),
+             esc(label.get(r["status"], r["status"])), esc(r["attempts"]),
+             esc(r["next_at"][:16] if r["status"] == "queued" else "—"),
+             esc(r["sent_at"][:16] or "—"), esc(r["error"])]
+            for r in rows]),
         _("Outgoing mail"), _("Message bodies (they may hold reset links) "
                               "are not shown here.")), active="/operator")
 

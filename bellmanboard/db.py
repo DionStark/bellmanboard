@@ -171,8 +171,14 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
     subject TEXT NOT NULL,
     body TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    sent_at TEXT NOT NULL DEFAULT '',
-    error TEXT NOT NULL DEFAULT ''
+    sent_at TEXT NOT NULL DEFAULT '',          -- accepted by SMTP server
+    error TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',     -- queued|sending|sent|failed
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at TEXT NOT NULL DEFAULT '',
+    claimed_until TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'mail',
+    hotel_id INTEGER
 );
 
 -- Audit log of every sensitive action (who, what, where, when).
@@ -993,11 +999,26 @@ def _m10_ooo_history(conn):
                                                    now))
 
 
-SCHEMA_VERSION = 10
+def _m11_mail_delivery(conn):
+    cols = _columns(conn, "mail_outbox")
+    for col, decl in (("status", "TEXT NOT NULL DEFAULT 'queued'"),
+                      ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+                      ("next_at", "TEXT NOT NULL DEFAULT ''"),
+                      ("claimed_until", "TEXT NOT NULL DEFAULT ''"),
+                      ("kind", "TEXT NOT NULL DEFAULT 'mail'"),
+                      ("hotel_id", "INTEGER")):
+        if col not in cols:
+            conn.execute("ALTER TABLE mail_outbox ADD COLUMN %s %s"
+                         % (col, decl))
+    conn.execute("UPDATE mail_outbox SET status='sent' WHERE sent_at<>''")
+
+
+SCHEMA_VERSION = 11
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
-              (10, [_m10_ooo_history])]
+              (10, [_m10_ooo_history]),
+              (11, [_m11_mail_delivery])]
 
 
 def _columns(conn, table):

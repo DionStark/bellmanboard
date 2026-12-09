@@ -2070,10 +2070,9 @@ def notify(conn, hotel_id, account_id, text, link="", mail_subject=None):
         row = conn.execute("SELECT email FROM accounts WHERE id=?",
                            (account_id,)).fetchone()
         if row and row["email"]:
-            conn.execute("INSERT INTO mail_outbox(to_addr, subject, body, "
-                         "created_at) VALUES (?,?,?,?)",
-                         (row["email"], mail_subject[:150], text[:2000],
-                          _iso()))
+            from . import mailer
+            mailer.queue(conn, row["email"], mail_subject[:150], text[:2000],
+                         kind="notice", hotel_id=hotel_id)
 
 
 def unread_notifications(conn, account):

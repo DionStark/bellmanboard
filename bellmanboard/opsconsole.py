@@ -220,12 +220,20 @@ def health(conn, db_path, backup_dir):
     checks.append(_status("ok" if not failed else "warn",
                           "Webhook queue", "%d pending, %d failed"
                           % (pending, failed)))
-    mail = conn.execute("SELECT COUNT(*) AS n FROM mail_outbox WHERE "
-                        "sent_at=''").fetchone()["n"]
-    checks.append(_status(
-        "ok", "Mail queue", "%d not sent%s" % (
-            mail, "" if os.environ.get("BB_SMTP_HOST")
-            else " (offline build: mail stays queued)")))
+    from . import mailer
+    m = mailer.queue_state(conn)
+    if not m["configured"]:
+        mail_level, mail_text = "ok", "%d waiting (offline build: SMTP not " \
+            "set, mail stays queued)" % m["pending"]
+    else:
+        stuck = (m["oldest_minutes"] or 0) > 30
+        mail_level = "warn" if (stuck or m["failed"]) else "ok"
+        mail_text = "%d waiting%s, %d failed%s" % (
+            m["pending"], (", oldest %d min" % m["oldest_minutes"])
+            if m["oldest_minutes"] is not None else "", m["failed"],
+            ("; last error: %s" % m["last_error"]) if m["last_error"]
+            else "")
+    checks.append(_status(mail_level, "Mail queue", mail_text))
     sessions = conn.execute(
         "SELECT COUNT(*) AS n FROM sessions WHERE expires_at>?",
         (clock.iso(),)).fetchone()["n"]

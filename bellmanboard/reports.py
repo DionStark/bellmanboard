@@ -18,7 +18,7 @@ import json
 import os
 import secrets
 
-from . import clock, roles as roles_mod, services, stats, xlsxio
+from . import clock, mailer, roles as roles_mod, services, stats, xlsxio
 
 NO_DATA = "no data"
 
@@ -246,14 +246,13 @@ def send(conn, account, run_id):
         for person in conn.execute(
                 "SELECT email FROM accounts WHERE hotel_id=? AND role=? AND "
                 "active=1 AND email IS NOT NULL", (account["hotel_id"], role)):
-            conn.execute(
-                "INSERT INTO mail_outbox(to_addr, subject, body, created_at) "
-                "VALUES (?,?,?,?)",
-                (person["email"], "BellmanBoard report",
-                 "%s sent you a report for %s to %s. Open BellmanBoard → "
-                 "Reports to read it." % (account["full_name"],
-                                          run["period_from"],
-                                          run["period_to"]), clock.iso()))
+            mailer.queue(
+                conn, person["email"], "BellmanBoard report",
+                "%s sent you a report for %s to %s. Open BellmanBoard → "
+                "Reports to read it." % (account["full_name"],
+                                         run["period_from"],
+                                         run["period_to"]),
+                kind="report", hotel_id=account["hotel_id"])
     conn.commit()
     return targets
 
