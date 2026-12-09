@@ -833,4 +833,12 @@ FR_EXTRA = {
     'No training days planned.': 'Aucune journée de formation prévue.',
     'Next 30 days': '30 prochains jours',
     'Removed.': 'Retiré.',
+    'You are on shift on %s from %s.': 'Vous travaillez le %s à partir de %s.',
+    'Your shift on %s now starts at %s.': 'Votre quart du %s commence maintenant à %s.',
+    'BellmanBoard: your shift on %s': 'BellmanBoard : votre quart du %s',
+    'Your shift on %s was cancelled.': 'Votre quart du %s est annulé.',
+    'Notifications': 'Notifications',
+    'No messages yet.': "Aucun message pour l'instant.",
+    'Messages': 'Messages',
+    'Message': 'Message',
 }

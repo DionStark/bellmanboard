@@ -1872,3 +1872,44 @@ def delete_hotel(conn, account, hotel_id, confirm_name):
         conn.rollback()
         raise
     return files
+
+
+# ------------------------------------------------------- notifications
+
+def notify(conn, hotel_id, account_id, text, link="", mail_subject=None):
+    """A message for one person: shown in the phone app and under the
+    bell in the panel; also e-mailed when the person has an e-mail."""
+    conn.execute("INSERT INTO notifications(hotel_id, account_id, text, "
+                 "link, created_at) VALUES (?,?,?,?,?)",
+                 (hotel_id, account_id, text[:300], link[:200], _iso()))
+    if mail_subject:
+        row = conn.execute("SELECT email FROM accounts WHERE id=?",
+                           (account_id,)).fetchone()
+        if row and row["email"]:
+            conn.execute("INSERT INTO mail_outbox(to_addr, subject, body, "
+                         "created_at) VALUES (?,?,?,?)",
+                         (row["email"], mail_subject[:150], text[:2000],
+                          _iso()))
+
+
+def unread_notifications(conn, account):
+    return conn.execute(
+        "SELECT * FROM notifications WHERE account_id=? AND read_at IS NULL "
+        "ORDER BY id DESC LIMIT 20", (account["id"],)).fetchall()
+
+
+def my_notifications(conn, account, limit=50):
+    return conn.execute(
+        "SELECT * FROM notifications WHERE account_id=? ORDER BY id DESC "
+        "LIMIT ?", (account["id"], limit)).fetchall()
+
+
+def mark_notifications_read(conn, account, note_id=None):
+    if note_id:
+        conn.execute("UPDATE notifications SET read_at=? WHERE id=? AND "
+                     "account_id=? AND read_at IS NULL",
+                     (_iso(), int(note_id), account["id"]))
+    else:
+        conn.execute("UPDATE notifications SET read_at=? WHERE account_id=? "
+                     "AND read_at IS NULL", (_iso(), account["id"]))
+    conn.commit()

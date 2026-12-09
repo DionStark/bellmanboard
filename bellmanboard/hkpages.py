@@ -109,6 +109,22 @@ HEAD = ('<meta name="viewport" content="width=device-width,initial-'
         'rel="apple-touch-icon" href="/assets/apple-touch-icon.png">')
 
 
+def _notes_banner(req):
+    acc = req.account
+    if acc is None or acc.get("role") not in roles_mod.NO_PANEL:
+        return ""
+    out = []
+    for n in services.unread_notifications(req.conn, acc)[:3]:
+        out.append(
+            '<div class="flash ok" style="display:flex;gap:10px;align-items:'
+            'center;background:#efeafa;color:#3f2a6b"><span style="flex:1">'
+            '<b>%s</b></span><form method="post" action="/hk/note/read">%s'
+            '<input type="hidden" name="id" value="%d"><button class="btn sm"'
+            ' type="submit">OK</button></form></div>'
+            % (esc(n["text"]), csrf_field(acc), n["id"]))
+    return "".join(out)
+
+
 def _page(req, body, title, top="", foot="", sig=None, poll=None,
           tips=False):
     flash = req.flash()
@@ -133,9 +149,11 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
               'hidden>%s</button>' % esc(_("Allow notifications")))
     html = ('<!doctype html><html lang="%s"><head><meta charset="utf-8">%s'
             '<title>%s · BellmanBoard</title><style>%s</style></head><body%s>'
-            '<div class="app">%s<main class="main">%s%s%s</main>%s</div>'
+            '<div class="app">%s<main class="main">%s%s%s%s</main>%s</div>'
             '<script src="/assets/app.js" defer></script></body></html>'
-            % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl, body,
+            % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl,
+               _notes_banner(req) if req.path in ("/hk", "/inspect", "/fix")
+               else "", body,
                a2hs + notify if tips else "",
                ('<div class="foot">%s</div>' % foot) if foot else ""))
     return html
@@ -217,7 +235,9 @@ def _signature(conn, acc):
     """What the screen depends on; the phone polls it every 30 s."""
     import hashlib
     shift = hk.open_shift(conn, acc)
-    parts = [str(shift["id"]) if shift else "-",
+    notes = services.unread_notifications(conn, acc)
+    parts = ["n%d" % (notes[0]["id"] if notes else 0),
+             str(shift["id"]) if shift else "-",
              shift["activity"] if shift else "",
              "b" if shift and hk.open_break(conn, shift) else ""]
     alert = ""
@@ -237,6 +257,8 @@ def _signature(conn, acc):
                 alert = _("URGENT: room %s") % r["number"]
         else:
             parts.append("waiting")
+    if notes and not alert:
+        alert = notes[0]["text"]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16], alert
 
 
@@ -552,6 +574,42 @@ def act_room_guests_in(req):
                            % number))
 
 
+def page_notifications(req):
+    """Messages for this person (shift plans and the like): in the app
+    for housekeepers, in the panel for everybody else.  Opening the page
+    marks them read."""
+    acc, conn = req.account, req.conn
+    services.require_hotel_account(acc)
+    notes = services.my_notifications(conn, acc)
+    services.mark_notifications_read(conn, acc)
+    from . import clock
+    if acc["role"] in roles_mod.NO_PANEL:
+        rows = "".join(
+            '<div class="row" style="cursor:default;%s"><span class="t" '
+            'style="font-weight:%s">%s<span class="muted small" style="'
+            'display:block;font-weight:400">%s</span></span></div>'
+            % ("background:#f4f7fc" if n["read_at"] is None else "",
+               600 if n["read_at"] is None else 400, esc(n["text"]),
+               esc(n["created_at"][:10] + " " + clock.local_hm(
+                   conn, acc["hotel_id"], n["created_at"])))
+            for n in notes)
+        return _page(req, '<div class="card list">%s</div>' % (
+            rows or '<div class="pad muted">%s</div>'
+            % esc(_("No messages yet."))), _("Messages"),
+            _top(req, back="/hk", title=_("Messages")))
+    rows = [[esc(n["created_at"][:10] + " " + clock.local_hm(
+        conn, acc["hotel_id"], n["created_at"])),
+        ("<b>%s</b>" if n["read_at"] is None else "%s") % esc(n["text"])]
+        for n in notes]
+    return req.page(_("Notifications"), card(table(
+        [_("When"), _("Message")], rows, _("No messages yet."))))
+
+
+def act_note_read(req):
+    services.mark_notifications_read(req.conn, req.account, req.f("id"))
+    raise Redirect("/hk")
+
+
 def act_help_start(req):
     hk.start_help(req.conn, req.account, req.f("id"))
     raise Redirect("/hk")
@@ -794,6 +852,7 @@ def page_more(req):
                           _("Lost & Found")))
     groups.append(work)
     groups.append([
+        _row_link("/notifications", "list", _("Messages")),
         _row_link("/hk/hours", "clock", _("My hours"), _("This week")),
         _row_post(acc, "/hk/lang", "globe", _("Language"),
                   {"lang": "fr" if lang == "en" else "en"}) .replace(
@@ -1444,6 +1503,8 @@ def _register(app):
     app.add(P, "/hk/room/stop", CAP, act_room_stop)
     app.add(P, "/hk/room/dnd", CAP, act_room_dnd)
     app.add(P, "/hk/help/start", CAP, act_help_start)
+    app.add(G, "/notifications", "AUTH", page_notifications)
+    app.add(P, "/hk/note/read", CAP, act_note_read)
     app.add(P, "/hk/help/done", CAP, act_help_done)
     app.add(P, "/plans/help", "HOTEL:rooms.assign", act_plans_help)
     app.add(G, "/training", "HOTEL:training.manage", page_training)

@@ -167,6 +167,32 @@ class PlanningRulesTest(unittest.TestCase):
             staffing.approve(self.conn, self.gm, tomorrow,
                              [self.ids["gm_b"]], "08:00")
 
+    def test_people_hear_about_their_shift(self):
+        tomorrow = (date.fromisoformat(services.today(self.conn, self.gm))
+                    + timedelta(days=1)).isoformat()
+        staffing.approve(self.conn, self.gm, tomorrow,
+                         [self.ids["anna"], self.ids["fom"]], "08:00")
+        notes = services.unread_notifications(self.conn, self.anna)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("08:00", notes[0]["text"])
+        mails = self.conn.execute("SELECT to_addr FROM mail_outbox").fetchall()
+        self.assertEqual([m[0] for m in mails], ["fom@test.example"])
+        staffing.approve(self.conn, self.gm, tomorrow,
+                         [self.ids["anna"], self.ids["fom"]], "08:00")
+        self.assertEqual(len(services.unread_notifications(self.conn,
+                                                           self.anna)), 1)
+        staffing.approve(self.conn, self.gm, tomorrow, [self.ids["fom"]],
+                         "07:00")
+        texts = [n["text"] for n in services.unread_notifications(
+            self.conn, self.anna)]
+        self.assertTrue(any("cancelled" in t for t in texts))
+        fom = acct(self.conn, self.ids["fom"])
+        self.assertTrue(any("07:00" in n["text"] for n in
+                            services.unread_notifications(self.conn, fom)))
+        services.mark_notifications_read(self.conn, self.anna)
+        self.assertEqual(services.unread_notifications(self.conn,
+                                                       self.anna), [])
+
     def test_daily_summary(self):
         hk.start_shift(self.conn, self.maria, "rooms")
         room, _m = hk.current(self.conn, self.maria)
@@ -264,9 +290,26 @@ class PlanningHttpTest(unittest.TestCase):
         st, _t, h, data = g.request("GET", "/reports/daily.xlsx")
         self.assertEqual(st, 200)
         self.assertTrue(data[:2] == b"PK")
+        tomorrow = (date.fromisoformat(services.today(
+            self.conn, acct(self.conn, self.ids["gm"]))) + timedelta(days=1)
+                    ).isoformat()
+        g.request("GET", "/staffing")
+        g.post("/staffing/approve", {"date": tomorrow, "start": "08:00",
+                                     "p": [self.ids["maria"],
+                                           self.ids["fom"]]})
+        m = Client(self.port)
+        m.login("maria")
+        st, page, _h, _d = m.request("GET", "/hk")
+        self.assertIn("You are on shift on %s from 08:00." % tomorrow, page)
+        st, body, _h, _d = m.request("GET", "/hk/state")
+        self.assertIn("on shift", body)
         f = Client(self.port)
         f.login("fom@test.example")
-        self.assertEqual(f.request("GET", "/plans")[0], 200)
+        st, page, _h, _d = f.request("GET", "/plans")
+        self.assertEqual(st, 200)
+        self.assertIn('href="/notifications"', page)
+        st, page, _h, _d = f.request("GET", "/notifications")
+        self.assertIn("08:00", page)
         self.assertEqual(f.request("GET", "/staffing")[0], 403)
 
     def test_maintenance_phone_flow(self):

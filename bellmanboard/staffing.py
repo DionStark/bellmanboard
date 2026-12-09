@@ -97,6 +97,9 @@ def approve(conn, account, day, people, start_time):
         assert 0 <= h < 24 and 0 <= m < 60
     except (ValueError, AssertionError):
         raise ValueError(_("bad time: %s") % st)
+    before = {r["account_id"]: r["start_time"] for r in conn.execute(
+        "SELECT account_id, start_time FROM scheduled_shifts WHERE "
+        "hotel_id=? AND date=?", (hid, day))}
     ids = set()
     for pid in people:
         p = conn.execute("SELECT id FROM accounts WHERE id=? AND hotel_id=? "
@@ -114,6 +117,21 @@ def approve(conn, account, day, people, start_time):
                                        account["id"], now))
     services._log(conn, account, day, "staffing_approved", None,
                   details="%d people" % len(ids))
+    when = "%02d:%02d" % (h, m)
+    for pid in ids:
+        if before.get(pid) == when:
+            continue                       # nothing changed for this person
+        text = (_("You are on shift on %s from %s.") % (day, when)
+                if pid not in before else
+                _("Your shift on %s now starts at %s.") % (day, when))
+        services.notify(conn, hid, pid, text, "/hk",
+                        mail_subject=_("BellmanBoard: your shift on %s")
+                        % day)
+    for pid in set(before) - ids:
+        services.notify(conn, hid, pid,
+                        _("Your shift on %s was cancelled.") % day, "/hk",
+                        mail_subject=_("BellmanBoard: your shift on %s")
+                        % day)
     conn.commit()
     return len(ids)
 

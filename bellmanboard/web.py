@@ -244,7 +244,14 @@ def layout(account, title, body, active="", subtitle="", flash=None,
     if account is not None:
         hotel = account.get("hotel_name") or ""
         platform = not account["hotel_id"]
-        who = (
+        unread = account.get("_unread") or 0
+        bell = ('<a class="btn small" href="/notifications" aria-label="%s">'
+                '%s%s</a>' % (esc(_("Notifications")), esc(_("Notifications")),
+                              (' <b style="background:var(--red);color:#fff;'
+                               'border-radius:999px;padding:0 7px">%d</b>'
+                               % unread) if unread else "")) \
+            if account.get("hotel_id") else ""
+        who = bell + (
             '%s<div class="date-chip">%s</div>'
             '<div class="person"><span class="avatar">%s</span>'
             '<span><span class="p-role">%s</span><br>%s</span></div>'
@@ -588,7 +595,7 @@ def make_handler(app):
             # (assets/app.js); every other page runs no script at all.
             path = self.path.split("?", 1)[0]
             app_page = path.startswith(("/hk", "/inspect", "/fix",
-                                        "/sw.js"))
+                                        "/notifications", "/sw.js"))
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -870,6 +877,9 @@ class Request:
         return None
 
     def page(self, title, body, active=None, subtitle="", head_actions=""):
+        if self.account is not None and self.account.get("hotel_id"):
+            self.account["_unread"] = len(services.unread_notifications(
+                self.conn, self.account))
         return layout(self.account, title, body, active or self.path,
                       subtitle, self.flash(), head_actions)
 

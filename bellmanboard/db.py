@@ -512,6 +512,20 @@ CREATE TABLE IF NOT EXISTS training_days (
     created_at TEXT NOT NULL
 );
 
+-- Messages to one person inside BellmanBoard (app banner, panel bell),
+-- e.g. "you are on shift tomorrow from 08:00".
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    text TEXT NOT NULL,
+    link TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    read_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_notifications_person ON
+    notifications(account_id, read_at);
+
 -- Shifts the GM approved for a coming day (staffing plan).
 CREATE TABLE IF NOT EXISTS scheduled_shifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
