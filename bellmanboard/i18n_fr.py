@@ -1021,4 +1021,15 @@ FR_EXTRA = {
     'Daily summary to the GM at': 'Résumé du jour au DG à',
     "Hotel time. The GM gets the day's summary under the bell and by e-mail.": 'Heure de l’hôtel. Le DG reçoit le résumé du jour sous la cloche et par e-mail.',
     'Enter the time as HH:MM.': 'Saisissez l’heure au format HH:MM.',
+    # formulas
+    'Rooms cleaned': 'Chambres faites',
+    'rooms cleaned (ready or waiting for their check) out of all rooms to clean': 'chambres faites (prêtes ou en attente de contrôle) sur toutes les chambres à faire',
+    'standard minutes ÷ minutes worked on the rooms, help included (max 100)': 'minutes standard ÷ minutes travaillées sur les chambres, aide comprise (max 100)',
+    'cleaned rooms not sent back by a check': 'chambres faites non renvoyées au contrôle',
+    'departures and arrivals ready (checked when a check is needed) before check-in time': 'départs et arrivées prêts (contrôlés si nécessaire) avant l’heure d’arrivée',
+    'repair tickets opened that day and closed the same day': 'tickets de réparation ouverts ce jour et fermés le jour même',
+    'rooms not out of order (each room once)': 'chambres non hors service (chaque chambre une fois)',
+    'ready for sale: %s · sent back: %s': 'prêtes à la vente : %s · renvoyées : %s',
+    'Cleaned / ready / to clean': 'Faites / prêtes / à faire',
+    'rooms to clean, cleaned and ready for sale': 'chambres à faire, faites et prêtes à la vente',
 }

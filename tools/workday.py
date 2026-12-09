@@ -571,10 +571,12 @@ def main():
     days_, tot = stats.team_scores(d.conn, p, d.today, d.today)
     summ = staffing.day_summary(d.conn, d.a("p_gm"), d.today)
     check("end of day", "statistics agree with the daily summary",
-          days_[0]["ready"] == summ["done"] + len(summ["waiting_check"]) and
+          days_[0]["cleaned"] == summ["done"] + len(summ["waiting_check"])
+          and days_[0]["ready"] == summ["done"] and
           days_[0]["rooms"] == summ["rooms"],
-          "ready %d/%d vs summary %d+%d/%d" % (
-              days_[0]["ready"], days_[0]["rooms"], summ["done"],
+          "cleaned %d, ready %d of %d vs summary %d+%d of %d" % (
+              days_[0]["cleaned"], days_[0]["ready"], days_[0]["rooms"],
+              summ["done"],
               len(summ["waiting_check"]), summ["rooms"]))
     for hm in ("17:30", "19:30", "21:30", "23:00"):   # Harbour keeps going
         d.set_local(p, hm)

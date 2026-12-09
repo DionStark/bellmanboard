@@ -1562,8 +1562,9 @@ def page_stats_team(req):
     kpis = [
         (_("Team efficiency"), "%s%%" % score if score is not None else "—",
          delta),
-        (_("Rooms ready"), "%s / %s" % (tot["ready"], tot["rooms"]),
-         _("sent back: %s") % tot["returned"]),
+        (_("Rooms cleaned"), "%s / %s" % (tot["cleaned"], tot["rooms"]),
+         _("ready for sale: %s · sent back: %s") % (tot["ready"],
+                                                    tot["returned"])),
         (_("Repairs"), "%s / %s" % (tot["tickets_closed"],
                                     tot["tickets_opened"]),
          _("closed the same day / opened")),
@@ -1596,9 +1597,11 @@ def page_stats_team(req):
         return card('<div class="chart-wrap">%s</div>' % multi_line_chart(
             series, title, unit), title, "%s · %s" % (head, note))
     smalls = [
-        small("completion", _("Cleaning"), _("rooms to clean and made ready"),
+        small("completion", _("Cleaning"), _("rooms to clean, cleaned and "
+                                            "ready for sale"),
               [(_("To clean"), "#9aa6bb", line("rooms")),
-               (_("Ready"), navy, line("ready"))]),
+               (_("Cleaned"), navy, line("cleaned")),
+               (_("Ready"), "#177a45", line("ready"))]),
         small("speed", _("Time against standard"),
               _("minutes of cleaning, all rooms"),
               [(_("Standard, min"), "#9aa6bb", line("standard")),
@@ -1632,7 +1635,8 @@ def page_stats_team(req):
     rows = [[esc(d["date"]) + (' <span class="pill">%s</span>' % esc(
         _("in progress")) if d["open"] else ""),
              "<b>%s%%</b>" % d["score"] if d["score"] is not None else "—",
-             "%s / %s" % (d["ready"], d["rooms"]), esc(d["returned"]),
+             "%s / %s / %s" % (d["cleaned"], d["ready"], d["rooms"]),
+             esc(d["returned"]),
              "%s / %s" % (d["tickets_closed"], d["tickets_opened"]),
              esc(d["ooo"]), esc(d["dnd_left"]), esc(d["hours"]),
              esc(d["overtime"])] for d in reversed(days)]
@@ -1650,7 +1654,8 @@ def page_stats_team(req):
                                   "in service and hours until the day is "
                                   "over."))),
                      _("How it is counted"))) +
-            card(table([_("Day"), _("Score"), _("Ready"), _("Sent back"),
+            card(table([_("Day"), _("Score"),
+                        _("Cleaned / ready / to clean"), _("Sent back"),
                         _("Repairs"), _("Out of order"), _("DND left"),
                         _("Hours"), _("Overtime, h")], rows), _("By day")))
     return req.page(_("Team efficiency"), body,

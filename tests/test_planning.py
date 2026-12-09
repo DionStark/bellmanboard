@@ -269,7 +269,7 @@ class PlanningRulesTest(unittest.TestCase):
         days, tot = stats.team_scores(self.conn, self.hid, day, day)
         self.assertEqual(len(days), 1)
         d = days[0]
-        self.assertGreaterEqual(d["ready"], 1)
+        self.assertGreaterEqual(d["cleaned"], 1)
         self.assertTrue(d["open"])              # today is still running
         self.assertNotIn("completion", d["parts"])
         self.assertIn("speed", d["parts"])
