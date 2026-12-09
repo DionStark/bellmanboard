@@ -70,6 +70,17 @@ class RulesTest(unittest.TestCase):
         clock.set_now(clock.now_utc() + timedelta(minutes=2))
         pms.send_outbox(self.conn, lambda c, r, s: calls.append((r, s)))
         self.assertEqual(calls, [(room["number"], "clean")])
+        # PMS down while statuses pile up; back: oldest first, and a room's
+        # older status is replaced by its newer one (never sent after it)
+        for room_no, st in (("102", "dirty"), ("103", "clean"),
+                            ("102", "clean"), ("103", "inspected")):
+            pms.queue_status(self.conn, self.hid, room_no, st)
+        self.conn.commit()
+        pms.send_outbox(self.conn, fail)
+        calls.clear()
+        clock.set_now(clock.now_utc() + timedelta(minutes=10))
+        pms.send_outbox(self.conn, lambda c, r, s: calls.append((r, s)))
+        self.assertEqual(calls, [("102", "clean"), ("103", "inspected")])
         self.assertEqual(pms._render('{"r": "{room}"}', 'a"b', "clean"),
                          '{"r": "a\\"b"}')
 
