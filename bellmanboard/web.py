@@ -438,34 +438,37 @@ def line_chart(points, label):
                esc(points[-1][0]), pad - 8, esc(top), path, dots))
 
 
-def multi_line_chart(series, label, unit="", reference=None):
+def multi_line_chart(series, label, unit="", reference=None, floor=None):
     """Several measures over the same days on one SVG, with a legend.
-    series: [(name, colour, [(day, value), ...]), ...]; `reference`
-    draws a dashed line (e.g. 100% = the standard)."""
-    points = [p for _n, _c, pts in series for p in pts]
+    series: [(name, colour, [(day, value), ...]) or with a 4th item, a
+    dict {"width": 4, "dash": "6 4", "note": "88%"}]; `reference` draws a
+    dashed line (e.g. 100% = the standard); `floor` starts the scale
+    above zero so lines close together stay apart."""
+    points = [p for item in series for p in item[2]]
     days = sorted({d for d, _v in points})
     if len(days) < 2:
         return '<div class="empty-note">%s</div>' % esc(
             _("Not enough days for a trend yet.") if days else
             _("Nothing found."))
     w, h, pad = 640, 220, 38
+    low = floor or 0
     top = max([v for _d, v in points] + [reference or 0]) or 1
-    top = top * 1.1
+    top = low + (top - low) * 1.1 if top > low else low + 1
     step = (w - 2 * pad) / (len(days) - 1)
     x = {d: pad + i * step for i, d in enumerate(days)}
 
     def y(v):
-        return h - pad - (v / top) * (h - 2 * pad)
+        return h - pad - ((max(v, low) - low) / (top - low)) * (h - 2 * pad)
     peak = max(v for _d, v in points)
     parts = ['<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#dbe1ec"/>'
              % (pad, h - pad, w - pad, h - pad),
              '<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#eef1f6"/>'
              '<text x="%d" y="%.1f" font-size="11" fill="#8494ad" text-anchor'
              '="end">%s</text><text x="%d" y="%d" font-size="11" fill="#8494'
-             'ad" text-anchor="end">0</text>'
+             'ad" text-anchor="end">%s</text>'
              % (pad, y(peak), w - pad, y(peak), pad - 6, y(peak) + 4,
                 esc(round(peak, 1) if isinstance(peak, float) else peak),
-                pad - 6, h - pad + 4)]
+                pad - 6, h - pad + 4, esc(low))]
     if reference:
         parts.append('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#8494'
                      'ad" stroke-dasharray="5 4"/><text x="%d" y="%.1f" font-'
@@ -473,21 +476,29 @@ def multi_line_chart(series, label, unit="", reference=None):
                      % (pad, y(reference), w - pad, y(reference), w - pad,
                         y(reference) - 4, esc(reference), esc(unit)))
     legend = []
-    for name, colour, pts in series:
-        pts = sorted(pts)
+    for item in series:
+        name, colour, pts = item[0], item[1], sorted(item[2])
+        style = item[3] if len(item) > 3 else {}
         if not pts:
             continue
+        width = style.get("width", 2.5)
+        dash = (' stroke-dasharray="%s"' % style["dash"]
+                if style.get("dash") else "")
         path = " ".join("%s%.1f,%.1f" % ("M" if i == 0 else "L", x[d], y(v))
                         for i, (d, v) in enumerate(pts))
-        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="2.5"'
-                     '/>' % (path, colour))
-        parts.extend('<circle cx="%.1f" cy="%.1f" r="3.5" fill="%s"><title>'
+        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="%s"'
+                     '%s stroke-linejoin="round"/>' % (path, colour, width,
+                                                      dash))
+        parts.extend('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"><title>'
                      '%s %s: %s%s</title></circle>'
-                     % (x[d], y(v), colour, esc(name), esc(d), esc(v),
-                        esc(unit)) for d, v in pts)
+                     % (x[d], y(v), max(2.5, width + 1), colour, esc(name),
+                        esc(d), esc(v), esc(unit)) for d, v in pts)
+        note = (' <b>%s</b>' % esc(style["note"])) if style.get("note") \
+            else ""
         legend.append('<span style="display:inline-flex;gap:6px;align-items:'
                       'center;margin-right:14px"><span class="swatch" style="'
-                      'background:%s"></span>%s</span>' % (colour, esc(name)))
+                      'background:%s"></span>%s%s</span>' % (colour, esc(name),
+                                                             note))
     parts.append('<text x="%d" y="%d" font-size="11" fill="#8494ad">%s</text>'
                  '<text x="%d" y="%d" font-size="11" fill="#8494ad" text-'
                  'anchor="end">%s</text>' % (pad, h - 12, esc(days[0][5:]),

@@ -351,7 +351,7 @@ class PlanningHttpTest(unittest.TestCase):
         g.login("gm@test.example")
         for path in ("/plans", "/staffing", "/reports/daily", "/fix",
                      "/hk-setup", "/training", "/stats/housekeepers",
-                     "/stats/team", "/stats/team?from=2026-11-01&to=2026-11-30",
+                     "/stats", "/stats/team", "/stats/team?from=2026-11-01&to=2026-11-30",
                      "/stats/person/%d" % self.ids["maria"]):
             st, page, _h, _d = g.request("GET", path)
             self.assertEqual(st, 200, path)

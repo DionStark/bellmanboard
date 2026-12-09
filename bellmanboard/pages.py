@@ -1345,8 +1345,11 @@ def page_stats(req):
                      esc(p["cleans"]), esc(p["hours"]), esc(p["avg"]),
                      "%s%%" % esc(p["within_pct"]), esc(p["helping"]),
                      esc(p["laundry_minutes"]), esc(p["area_minutes"])])
+    t_days, t_tot = stats.team_scores(conn, acc["hotel_id"], d_from, d_to)
     body = (_period_form("/stats", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+            _team_chart(t_days, t_tot, "/stats/team?from=%s&to=%s"
+                        % (d_from, d_to)) +
             '<div class="grid grid-2">%s%s</div>' % (
                 card('<div class="chart-wrap">%s</div>' % line_chart(
                     [(d["date"][5:], d["rooms_per_hour"]) for d in team],
@@ -1378,6 +1381,41 @@ def page_stats(req):
                     '&to=%s">%s</a>' % (esc(d_from), esc(d_to),
                                         esc(_("By room"))))
 
+
+TEAM_COLOURS = ["#2f5aa8", "#b98c2e", "#177a45", "#64449b", "#a8322a",
+                "#d97316", "#0e7c86", "#7a5b2e"]
+TEAM_DASHES = ["", "6 4", "", "2 4", "6 4", "", "2 4", "6 4"]
+
+
+def _team_chart(days, tot, link=None):
+    """The overall team score (thick dark line) with every part of it on
+    the same chart.  Parts that sit on the same value overlap, so the
+    legend carries each part's average and the lines get dash patterns."""
+    series = [(_("Team efficiency"), "#1f2a44",
+               [(d["date"], d["score"]) for d in days
+                if d["score"] is not None],
+               {"width": 4.5, "note": "%s%%" % tot["score"]
+                if tot["score"] is not None else ""})]
+    values = [d["score"] for d in days if d["score"] is not None]
+    for i, (key, label, _h) in enumerate(stats.SCORE_PARTS):
+        pts = [(d["date"], d["parts"][key]) for d in days
+               if key in d["parts"]]
+        if pts:
+            values += [v for _d, v in pts]
+            avg = tot["parts"].get(key)
+            series.append((_(label), TEAM_COLOURS[i], pts,
+                           {"width": 2, "dash": TEAM_DASHES[i],
+                            "note": "%s%%" % avg if avg is not None else ""}))
+    low = min(values) if values else 0
+    floor = max(0, (int(low) // 10) * 10 - 10) if low > 20 else 0
+    sub = _("overall score (thick dark line) and each part, %; lines at "
+            "the same value lie on top of each other")
+    more = ('<div class="mt"><a class="btn" href="%s">%s</a></div>'
+            % (esc(link), esc(_("Team efficiency: all charts")))
+            if link else "")
+    return card('<div class="chart-wrap">%s</div>%s' % (multi_line_chart(
+        series, _("Score"), "%", reference=100, floor=floor), more),
+        _("Team efficiency by day"), sub)
 
 def page_stats_team(req):
     """Overall team efficiency: everything of the period in one score --
@@ -1427,9 +1465,6 @@ def page_stats_team(req):
                        '<div class="k-value">%s</div><div class="k-note">%s'
                        '</div></div>' % (esc(a), esc(b), esc(c))
                        for a, b, c in kpis)
-    overall = [(_("Team efficiency"), "#1f2a44",
-                [(d["date"], d["score"]) for d in days
-                 if d["score"] is not None])]
     navy, gold, green, purple, red, orange, teal, brown = colours
 
     def line(key):
@@ -1487,10 +1522,7 @@ def page_stats_team(req):
              esc(d["overtime"])] for d in reversed(days)]
     body = (_period_form("/stats/team", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
-            card('<div class="chart-wrap">%s</div>' % multi_line_chart(
-                overall, _("Score"), "%", reference=100),
-                _("Team efficiency by day"),
-                _("one score from all the data below, 0-100")) +
+            _team_chart(days, tot) +
             '<div class="grid grid-2">%s</div>' % "".join(smalls) +
             '<div class="grid grid-2">%s%s</div>' % (
                 card(bar_chart(bars, "%"), _("Parts of the score"),

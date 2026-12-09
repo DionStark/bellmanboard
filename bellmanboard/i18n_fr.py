@@ -935,4 +935,6 @@ FR_EXTRA = {
     'rooms to clean and made ready': 'chambres à faire et chambres prêtes',
     'score %s%%': 'score %s%%',
     'stayovers and those left behind DND': 'recouches et celles restées derrière NPD',
+    'overall score (thick dark line) and each part, %; lines at the same value lie on top of each other': 'score global (ligne épaisse foncée) et chaque composante, % ; les lignes de même valeur se superposent',
+    'Team efficiency: all charts': 'Efficacité de l’équipe : tous les graphiques',
 }
