@@ -47,7 +47,19 @@ CREATE TABLE IF NOT EXISTS hotels (
     productive_hours REAL NOT NULL DEFAULT 7,
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
-    sso_enabled INTEGER NOT NULL DEFAULT 0
+    sso_enabled INTEGER NOT NULL DEFAULT 0,
+    chain_id INTEGER REFERENCES chains(id)     -- NULL: independent hotel
+);
+
+-- Hotel chains: only a grouping in the owner's list (one owner, several
+-- hotels).  Gives nobody access to anything.
+CREATE TABLE IF NOT EXISTS chains (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    owner_name TEXT NOT NULL DEFAULT '',
+    owner_contact TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS hotel_roles (
@@ -901,10 +913,16 @@ def _m8_planning(conn):
                          % (table, col, decl))
 
 
-SCHEMA_VERSION = 8
+def _m9_chains(conn):
+    if "chain_id" not in _columns(conn, "hotels"):
+        conn.execute("ALTER TABLE hotels ADD COLUMN chain_id INTEGER "
+                     "REFERENCES chains(id)")
+
+
+SCHEMA_VERSION = 9
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
-              (7, [_m7_ops_rules]), (8, [_m8_planning])]
+              (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains])]
 
 
 def _columns(conn, table):

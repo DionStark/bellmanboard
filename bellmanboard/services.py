@@ -18,6 +18,7 @@ import random
 from datetime import date as date_cls, datetime, time, timedelta
 
 from . import auth, clock, roles as roles_mod
+from .i18n import _
 
 ROOM_KINDS = ("checkout", "stayover", "stayover_full", "arrival",
               "vacant_clean")
@@ -209,6 +210,75 @@ def list_hotels(conn, account):
             or roles_mod.has_cap(account, "platform.view_hotels")):
         raise PermissionError("platform only")
     return conn.execute("SELECT * FROM hotels ORDER BY name").fetchall()
+
+
+
+# ---------------------------------------------------------------- chains
+# A chain is only a heading in the owner's hotel list: one owner, several
+# hotels.  It opens no data to anybody (a regional manager role, if it
+# comes, will be built on top of it later).
+
+def list_chains(conn, account):
+    require_cap(account, "hotels.manage")
+    return conn.execute(
+        "SELECT c.*, (SELECT COUNT(*) FROM hotels h WHERE h.chain_id=c.id) "
+        "AS hotels FROM chains c ORDER BY c.name").fetchall()
+
+
+def save_chain(conn, account, name, owner_name="", owner_contact="",
+               note="", chain_id=None):
+    require_cap(account, "hotels.manage")
+    name = _text(name, 120, "chain name")
+    owner_name = (owner_name or "").strip()[:120]
+    owner_contact = (owner_contact or "").strip()[:200]
+    note = (note or "").strip()[:500]
+    clash = conn.execute(
+        "SELECT id FROM chains WHERE lower(name)=lower(?) AND id<>?",
+        (name, int(chain_id or 0))).fetchone()
+    if clash:
+        raise ValueError(_("A chain with this name already exists."))
+    if chain_id:
+        cur = conn.execute(
+            "UPDATE chains SET name=?, owner_name=?, owner_contact=?, note=? "
+            "WHERE id=?", (name, owner_name, owner_contact, note,
+                           int(chain_id)))
+        if not cur.rowcount:
+            raise LookupError("chain")
+        conn.commit()
+        return int(chain_id)
+    cur = conn.execute(
+        "INSERT INTO chains(name, owner_name, owner_contact, note, "
+        "created_at) VALUES (?,?,?,?,?)",
+        (name, owner_name, owner_contact, note, _iso()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def delete_chain(conn, account, chain_id):
+    """Removes the heading only: its hotels become independent again."""
+    require_cap(account, "hotels.manage")
+    row = conn.execute("SELECT * FROM chains WHERE id=?",
+                       (int(chain_id),)).fetchone()
+    if row is None:
+        raise LookupError("chain")
+    conn.execute("UPDATE hotels SET chain_id=NULL WHERE chain_id=?",
+                 (row["id"],))
+    conn.execute("DELETE FROM chains WHERE id=?", (row["id"],))
+    conn.commit()
+    return row
+
+
+def set_hotel_chain(conn, account, hotel_id, chain_id):
+    require_cap(account, "hotels.manage")
+    chain_id = int(chain_id) if chain_id else None
+    if chain_id and conn.execute("SELECT 1 FROM chains WHERE id=?",
+                                 (chain_id,)).fetchone() is None:
+        raise LookupError("chain")
+    cur = conn.execute("UPDATE hotels SET chain_id=? WHERE id=?",
+                       (chain_id, int(hotel_id)))
+    if not cur.rowcount:
+        raise LookupError("hotel")
+    conn.commit()
 
 
 # ----------------------------------------------------------------- staff

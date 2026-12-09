@@ -146,6 +146,46 @@ class RoomStockHttpTest(unittest.TestCase):
         backups = os.listdir(self.server.app.backup_dir)
         self.assertTrue(any(f.endswith(".db") for f in backups))
 
+    def test_owner_groups_hotels_into_a_chain(self):
+        c = Client(self.port)
+        c.login("owner@test.example")
+        st, _t, _h, _d = c.post("/admin/chains/save", {
+            "name": "Prairie Inns", "owner": "J. Smith",
+            "contact": "js@example.com"})
+        self.assertEqual(st, 303)
+        cid = self.conn.execute("SELECT id FROM chains WHERE name=?",
+                                ("Prairie Inns",)).fetchone()[0]
+        for hid in (self.ids["hotel"], self.ids["hotel_b"]):
+            st, _t, _h, _d = c.post("/admin/hotels/chain",
+                                    {"hotel": hid, "chain": cid})
+            self.assertEqual(st, 303)
+        st, page, _h, _d = c.request("GET", "/admin/hotels")
+        self.assertEqual(st, 200)
+        self.assertIn("Prairie Inns", page)
+        self.assertIn("J. Smith", page)
+        # same name twice is refused
+        c.post("/admin/chains/save", {"name": "prairie inns"})
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM chains").fetchone()[0], 1)
+        # a hotel back to independent, then removing the chain keeps hotels
+        c.post("/admin/hotels/chain", {"hotel": self.ids["hotel_b"],
+                                       "chain": ""})
+        self.assertIsNone(self.conn.execute(
+            "SELECT chain_id FROM hotels WHERE id=?",
+            (self.ids["hotel_b"],)).fetchone()[0])
+        c.post("/admin/chains/delete", {"id": cid})
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM hotels WHERE id IN (?,?)",
+            (self.ids["hotel"], self.ids["hotel_b"])).fetchone()[0], 2)
+        self.assertIsNone(self.conn.execute(
+            "SELECT chain_id FROM hotels WHERE id=?",
+            (self.ids["hotel"],)).fetchone()[0])
+        # a chain gives hotel staff nothing: GM still cannot open owner pages
+        g = Client(self.port)
+        g.login("gm@test.example")
+        self.assertEqual(g.post("/admin/chains/save",
+                                {"name": "X"})[0], 403)
+
     def test_hotel_staff_cannot_reach_owner_pages(self):
         for key in ("gm", "fom", "operator"):
             c = Client(self.port)

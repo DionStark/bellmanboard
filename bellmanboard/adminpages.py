@@ -1105,6 +1105,7 @@ def act_rooms_planned(req):
 def page_admin_hotels(req):
     acc, conn = req.account, req.conn
     hotels = services.list_hotels(conn, acc)
+    chains = services.list_chains(conn, acc)
     blocks = []
     for h in hotels:
         enabled = services.hotel_enabled_roles(conn, h["id"])
@@ -1173,8 +1174,22 @@ def page_admin_hotels(req):
                 " " + _("of %d planned") % h["planned_rooms"]
                 if h["planned_rooms"] else "")), h["id"],
                esc(_("Room stock")), h["id"], esc(_("Delete hotel…"))))
-        blocks.append(card(
-            stock_line +
+        chain_form = (
+            '<form method="post" action="/admin/hotels/chain" class="mt" '
+            'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">%s'
+            '<input type="hidden" name="hotel" value="%d">%s<button class="'
+            'btn small" type="submit">%s</button></form>' % (
+                csrf_field(acc), h["id"],
+                field(_("Chain"), '<select name="chain"><option value="">%s'
+                      '</option>%s</select>' % (
+                          esc(_("Independent hotel")), "".join(
+                              '<option value="%d"%s>%s</option>' % (
+                                  c["id"], " selected" if c["id"] ==
+                                  h["chain_id"] else "", esc(c["name"]))
+                              for c in chains))),
+                esc(_("Move"))))
+        blocks.append((h, card(
+            stock_line + chain_form +
             '<div class="sub">%s: %s</div><div class="mt"><div class="side-'
             'label">%s</div>%s</div><div class="mt"><div class="side-label">'
             '%s</div>%s<div class="help">%s</div></div>%s<div class="mt"><div '
@@ -1210,7 +1225,8 @@ def page_admin_hotels(req):
                esc(_("Set GM vacation")),
                _pms_block(req, h["id"], "/admin/hotels")),
             h["name"], "%s · %s" % (h["timezone"], _("created %s")
-                                    % h["created_at"][:10])))
+                                    % h["created_at"][:10]),
+            extra_cls='" id="hotel-%d' % h["id"])))
     create = card(
         '<form method="post" action="/admin/hotels/create">%s%s%s<div '
         'class="field"><label>%s</label>%s</div><button class="btn gold" '
@@ -1229,7 +1245,108 @@ def page_admin_hotels(req):
                '</label>' % (r, esc(roles_mod.title(r)))
                for r in roles_mod.hotel_roles()),
            esc(_("Connect hotel"))), _("Connect a hotel"))
-    return req.page(_("Our hotels"), create + "".join(blocks))
+    return req.page(_("Our hotels"),
+                    _chains_overview(req, chains, hotels) +
+                    _grouped_hotels(chains, blocks) + create)
+
+
+def _chains_overview(req, chains, hotels):
+    """The owner's list at a glance: each chain with its owner and hotels,
+    then independent hotels; create, rename or remove a chain."""
+    acc = req.account
+    by_chain = {}
+    for h in hotels:
+        by_chain.setdefault(h["chain_id"], []).append(h)
+
+    def links(items):
+        return ", ".join('<a href="#hotel-%d">%s</a>' % (h["id"],
+                                                         esc(h["name"]))
+                         for h in items) or '<span class="sub">%s</span>' \
+            % esc(_("no hotels yet"))
+    rows = []
+    for c in chains:
+        edit = (
+            '<details><summary class="btn small">%s</summary><form method="'
+            'post" action="/admin/chains/save" class="mt" style="display:'
+            'flex;gap:8px;align-items:end;flex-wrap:wrap">%s<input type="'
+            'hidden" name="id" value="%d">%s%s%s<button class="btn small '
+            'navy" type="submit">%s</button></form><div class="mt">%s</div>'
+            '</details>' % (
+                esc(_("Edit")), csrf_field(acc), c["id"],
+                field(_("Chain name"), '<input name="name" value="%s" '
+                      'required>' % esc(c["name"])),
+                field(_("Owner"), '<input name="owner" value="%s">'
+                      % esc(c["owner_name"])),
+                field(_("Owner contact"), '<input name="contact" value="%s">'
+                      % esc(c["owner_contact"])),
+                esc(_("Save")),
+                post_button(acc, "/admin/chains/delete", {"id": c["id"]},
+                            _("Remove chain (hotels stay)"), "btn small")))
+        owner = esc(c["owner_name"]) or '<span class="sub">—</span>'
+        if c["owner_contact"]:
+            owner += '<div class="sub">%s</div>' % esc(c["owner_contact"])
+        rows.append(['<b>%s</b>' % esc(c["name"]), owner,
+                     esc(c["hotels"]), links(by_chain.get(c["id"], [])),
+                     edit])
+    if by_chain.get(None):
+        rows.append(['<b>%s</b>' % esc(_("Independent hotels")), "",
+                     esc(len(by_chain[None])), links(by_chain[None]), ""])
+    create = (
+        '<form method="post" action="/admin/chains/save" class="mt" style="'
+        'display:flex;gap:8px;align-items:end;flex-wrap:wrap">%s%s%s%s'
+        '<button class="btn gold" type="submit">%s</button></form>' % (
+            csrf_field(acc),
+            field(_("Chain name"), '<input name="name" required>'),
+            field(_("Owner"), '<input name="owner">'),
+            field(_("Owner contact"), '<input name="contact" '
+                  'placeholder="%s">' % esc(_("phone or e-mail"))),
+            esc(_("Create chain"))))
+    return card(table([_("Chain"), _("Owner"), _("Hotels"), _("Which"), ""],
+                      rows, _("No hotels yet.")) + create,
+                _("Hotel chains"),
+                _("Only a grouping of your list: one owner, several hotels. "
+                  "It gives nobody access to any hotel's data."))
+
+
+def _grouped_hotels(chains, blocks):
+    out = []
+    for c in chains:
+        cards = [html for h, html in blocks if h["chain_id"] == c["id"]]
+        if cards:
+            out.append('<h2 class="mt" style="margin-top:28px">%s <span '
+                       'class="sub">· %s · %s</span></h2>%s' % (
+                           esc(c["name"]), esc(c["owner_name"] or
+                                               _("owner not set")),
+                           esc(_("%d hotels") % len(cards)), "".join(cards)))
+    alone = [html for h, html in blocks if not h["chain_id"]]
+    if alone:
+        title = _("Independent hotels") if out else ""
+        out.append(('<h2 class="mt" style="margin-top:28px">%s</h2>'
+                    % esc(title) if title else "") + "".join(alone))
+    return "".join(out)
+
+
+def act_chain_save(req):
+    cid = services.save_chain(req.conn, req.account, req.f("name"),
+                              req.f("owner"), req.f("contact"),
+                              chain_id=req.f("id") or None)
+    req.audit("chain_saved", target=cid, detail=req.f("name"))
+    raise Redirect("/admin/hotels", ("ok", _("Saved.")))
+
+
+def act_chain_delete(req):
+    row = services.delete_chain(req.conn, req.account, req.f("id"))
+    req.audit("chain_deleted", target=row["id"], detail=row["name"])
+    raise Redirect("/admin/hotels", ("ok", _(
+        "Chain removed. Its hotels are independent now.")))
+
+
+def act_hotel_chain(req):
+    services.set_hotel_chain(req.conn, req.account, req.f("hotel"),
+                             req.f("chain"))
+    req.audit("hotel_chain", target=req.f("hotel"), detail=req.f("chain"))
+    raise Redirect("/admin/hotels#hotel-%d" % int(req.f("hotel")),
+                   ("ok", _("Saved.")))
 
 
 def act_hotel_create(req):
@@ -1710,6 +1827,9 @@ def register(app):
             act_hotel_integration)
     app.add(P, "/admin/hotels/sso", "hotels.manage", act_hotel_sso)
     app.add(P, "/admin/hotels/gm", "hotels.manage", act_hotel_gm)
+    app.add(P, "/admin/hotels/chain", "hotels.manage", act_hotel_chain)
+    app.add(P, "/admin/chains/save", "hotels.manage", act_chain_save)
+    app.add(P, "/admin/chains/delete", "hotels.manage", act_chain_delete)
     app.add(G, "/admin/operators", "hotels.manage", page_operators)
     app.add(P, "/admin/operators/create", "hotels.manage",
             act_operator_create)
