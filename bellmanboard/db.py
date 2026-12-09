@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS hotels (
     chain_id INTEGER REFERENCES chains(id)     -- NULL: independent hotel
 );
 
+-- Out-of-order history: one row per period a room was out of service
+-- (by an OOO ticket or by hand).  Statistics count unique rooms by these
+-- periods, so two OOO tickets on one room are one room out.
+CREATE TABLE IF NOT EXISTS room_ooo_periods (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    room_id INTEGER NOT NULL REFERENCES rooms(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT,                              -- NULL: still out of order
+    source TEXT NOT NULL DEFAULT 'live'         -- live | backfill
+);
+CREATE INDEX IF NOT EXISTS idx_ooo_periods ON room_ooo_periods(hotel_id,
+                                                               room_id);
+
 -- Hotel chains: only a grouping in the owner's list (one owner, several
 -- hotels).  Gives nobody access to anything.
 CREATE TABLE IF NOT EXISTS chains (
@@ -200,6 +214,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     grid_x INTEGER,
     grid_y INTEGER,
     out_of_order INTEGER NOT NULL DEFAULT 0,
+    ooo_manual INTEGER NOT NULL DEFAULT 0,     -- set by hand, not a ticket
     UNIQUE (hotel_id, number)
 );
 
@@ -919,10 +934,56 @@ def _m9_chains(conn):
                      "REFERENCES chains(id)")
 
 
-SCHEMA_VERSION = 9
+def _m10_ooo_history(conn):
+    """Manual OOO flag apart from tickets, and a first history built from
+    what the old data allows: OOO tickets from creation to closing (the
+    moment a ticket was switched to OOO was not kept -- approximate)."""
+    if "ooo_manual" not in _columns(conn, "rooms"):
+        conn.execute("ALTER TABLE rooms ADD COLUMN ooo_manual INTEGER NOT "
+                     "NULL DEFAULT 0")
+        conn.execute(
+            "UPDATE rooms SET ooo_manual=1 WHERE out_of_order=1 AND id NOT IN "
+            "(SELECT room_id FROM tickets WHERE triage='ooo' AND "
+            "status<>'closed' AND deleted_at='' AND room_id IS NOT NULL)")
+    if conn.execute("SELECT COUNT(*) FROM room_ooo_periods").fetchone()[0]:
+        return
+    per_room = {}
+    for t in conn.execute(
+            "SELECT hotel_id, room_id, created_at, closed_at FROM tickets "
+            "WHERE triage='ooo' AND deleted_at='' AND room_id IS NOT NULL "
+            "ORDER BY room_id, created_at"):
+        per_room.setdefault((t["hotel_id"], t["room_id"]), []).append(
+            [t["created_at"], t["closed_at"]])
+    for (hid, rid), spans in per_room.items():
+        merged = []
+        for start, end in spans:
+            if merged and (merged[-1][1] is None or start <= merged[-1][1]):
+                if merged[-1][1] is not None and (end is None or
+                                                  end > merged[-1][1]):
+                    merged[-1][1] = end
+            else:
+                merged.append([start, end])
+        for start, end in merged:
+            conn.execute(
+                "INSERT INTO room_ooo_periods(hotel_id, room_id, started_at, "
+                "ended_at, source) VALUES (?,?,?,?, 'backfill')",
+                (hid, rid, start, end))
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    for r in conn.execute(
+            "SELECT id, hotel_id FROM rooms WHERE out_of_order=1 AND id NOT IN "
+            "(SELECT room_id FROM room_ooo_periods WHERE ended_at IS NULL)"):
+        conn.execute(
+            "INSERT INTO room_ooo_periods(hotel_id, room_id, started_at, "
+            "source) VALUES (?,?,?, 'backfill')", (r["hotel_id"], r["id"],
+                                                   now))
+
+
+SCHEMA_VERSION = 10
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
-              (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains])]
+              (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
+              (10, [_m10_ooo_history])]
 
 
 def _columns(conn, table):

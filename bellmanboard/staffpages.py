@@ -103,6 +103,9 @@ def page_daily(req):
         (_("Checks"), s["checked"], _("%d sent back") % s["returned"]),
         (_("Repairs"), s["tickets_closed"],
          _("closed · %d still open") % s["tickets_open"]),
+        (_("Out of order"), len(s["ooo"]),
+         _("%s%% of rooms in service") % s["in_service_pct"]
+         if s["in_service_pct"] is not None else ""),
         (_("Overtime"), len(s["overtime"]), _("people")),
         (_("Shifts closed by the system"), len(s["auto_closed"]),
          _("forgot End Shift")),
@@ -117,6 +120,7 @@ def page_daily(req):
          esc(", ".join(s["waiting_check"]) or "—")],
         [esc(_("DND / service refused")), esc(", ".join(s["refused"]) or
                                               "—")],
+        [esc(_("Out of order")), esc(", ".join(s["ooo"]) or "—")],
         [esc(_("Overtime")), esc(", ".join("%s (%s h)" % o
                                            for o in s["overtime"]) or "—")],
         [esc(_("Shifts closed by the system")),
@@ -152,6 +156,8 @@ def daily_xlsx(req):
             [_("Checks"), s["checked"]], [_("Sent back"), s["returned"]],
             [_("Repairs closed"), s["tickets_closed"]],
             [_("Repairs open"), s["tickets_open"]],
+            [_("Out of order"), ", ".join(s["ooo"])],
+            [_("Rooms in service, %"), s["in_service_pct"]],
             [_("Overtime"), ", ".join("%s (%s h)" % o for o in s["overtime"])],
             [_("Shifts closed by the system"), ", ".join(s["auto_closed"])],
             [], [_("Housekeeper"), _("Rooms")]] + \

@@ -627,16 +627,7 @@ def team_scores(conn, hotel_id, date_from, date_to):
                     closed += 1
         if opened:
             parts["repairs"] = 100.0 * closed / opened
-        ooo = 0
-        for tk in conn.execute(
-                "SELECT DISTINCT room_id, created_at, closed_at FROM tickets "
-                "WHERE hotel_id=? AND triage='ooo' AND deleted_at='' AND "
-                "room_id IS NOT NULL", (hotel_id,)):
-            c = _local_date(conn, hotel_id, tk["created_at"])
-            x = _local_date(conn, hotel_id, tk["closed_at"]) \
-                if tk["closed_at"] else "9999"
-            if c <= day <= x:
-                ooo += 1
+        ooo = len(services.ooo_rooms_on(conn, hotel_id, day))
         if t["rooms"] or ooo:
             parts["in_service"] = 100.0 * max(0, total_rooms - ooo) \
                 / total_rooms

@@ -192,7 +192,15 @@ def day_summary(conn, account, day):
     tickets_open = conn.execute(
         "SELECT COUNT(*) FROM tickets WHERE hotel_id=? AND deleted_at='' AND "
         "status<>'closed'", (hid,)).fetchone()[0]
+    ooo_ids = services.ooo_rooms_on(conn, hid, day)
+    total_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE hotel_id=?",
+                               (hid,)).fetchone()[0]
+    ooo = sorted(conn.execute("SELECT number FROM rooms WHERE id=?", (i,))
+                 .fetchone()[0] for i in ooo_ids)
     return {
+        "ooo": ooo, "total_rooms": total_rooms,
+        "in_service_pct": round(100.0 * (total_rooms - len(ooo))
+                                / total_rooms) if total_rooms else None,
         "day": day, "rooms": len(work), "done": len(done),
         "waiting_check": [r["number"] for r in waiting_check],
         "not_ready": [r["number"] for r in not_ready],

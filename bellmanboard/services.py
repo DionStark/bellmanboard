@@ -582,8 +582,9 @@ def set_room_out_of_order(conn, account, room_id, flag, hotel_id=None):
     else:
         hotel_id = _room_hotel(account, hotel_id)
     room = _row(conn, "rooms", room_id, hotel_id)
-    conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
+    conn.execute("UPDATE rooms SET ooo_manual=? WHERE id=?",
                  (1 if flag else 0, room["id"]))
+    _sync_room_ooo(conn, room["id"])
     conn.commit()
 
 
@@ -1307,18 +1308,49 @@ def triage_ticket(conn, account, ticket_id, triage):
     conn.commit()
 
 
-def _sync_room_ooo(conn, room_id):
+def _sync_room_ooo(conn, room_id, at=None):
+    """A room is out of order while it has an open OOO ticket or was put
+    out by hand.  Every change opens or closes a row in room_ooo_periods,
+    the history the statistics count from."""
+    room = conn.execute("SELECT * FROM rooms WHERE id=?",
+                        (room_id,)).fetchone()
+    if room is None:
+        return
     open_ooo = conn.execute(
         "SELECT 1 FROM tickets WHERE room_id=? AND triage='ooo' AND "
         "status<>'closed' AND deleted_at='' LIMIT 1", (room_id,)).fetchone()
-    room = conn.execute("SELECT * FROM rooms WHERE id=?",
-                        (room_id,)).fetchone()
-    flag = 1 if open_ooo else 0
-    if room is not None and room["out_of_order"] != flag:
+    flag = 1 if (open_ooo or room["ooo_manual"]) else 0
+    at = at or _iso()
+    period = conn.execute(
+        "SELECT id FROM room_ooo_periods WHERE room_id=? AND ended_at IS "
+        "NULL ORDER BY id DESC LIMIT 1", (room_id,)).fetchone()
+    if flag and period is None:
+        conn.execute("INSERT INTO room_ooo_periods(hotel_id, room_id, "
+                     "started_at) VALUES (?,?,?)",
+                     (room["hotel_id"], room_id, at))
+    elif not flag and period is not None:
+        conn.execute("UPDATE room_ooo_periods SET ended_at=? WHERE id=?",
+                     (at, period["id"]))
+    if room["out_of_order"] != flag:
         conn.execute("UPDATE rooms SET out_of_order=? WHERE id=?",
                      (flag, room_id))
         _emit(conn, room["hotel_id"], "room.out_of_order",
               {"room": room["number"], "out_of_order": bool(flag)})
+
+
+def ooo_rooms_on(conn, hotel_id, day):
+    """Room ids that were out of order at any moment of a hotel-local
+    day, each room once."""
+    from datetime import date as _d, timedelta as _td
+    start = _local_hm_to_utc(conn, hotel_id, day, "00:00")
+    end = _local_hm_to_utc(conn, hotel_id, (_d.fromisoformat(day)
+                                             + _td(days=1)).isoformat(),
+                           "00:00")
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT room_id FROM room_ooo_periods WHERE hotel_id=? AND "
+        "started_at<? AND (ended_at IS NULL OR ended_at>?) AND room_id IN "
+        "(SELECT id FROM rooms WHERE hotel_id=?)",
+        (hotel_id, end, start, hotel_id))}
 
 
 def work_ticket(conn, account, ticket_id, new_status):

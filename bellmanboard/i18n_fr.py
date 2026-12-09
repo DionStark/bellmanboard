@@ -976,4 +976,6 @@ FR_EXTRA = {
     'phone or e-mail': 'téléphone ou e-mail',
     "Only a grouping of your list: one owner, several hotels. It gives nobody access to any hotel's data.": 'Simple regroupement de votre liste : un propriétaire, plusieurs hôtels. Cela ne donne à personne l’accès aux données d’un hôtel.',
     'Chain removed. Its hotels are independent now.': 'Chaîne supprimée. Ses hôtels sont maintenant indépendants.',
+    '%s%% of rooms in service': '%s%% des chambres en service',
+    'Rooms in service, %': 'Chambres en service, %',
 }
