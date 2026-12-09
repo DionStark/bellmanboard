@@ -988,7 +988,7 @@ def make_handler(app):
             if cap == "AUTH":
                 return True
             if isinstance(cap, (tuple, list)):
-                return any(roles_mod.has_cap(account, c) for c in cap)
+                return any(self._allowed(c, account) for c in cap)
             if cap.startswith("HOTEL:"):
                 return bool(account["hotel_id"]) and roles_mod.has_cap(
                     account, cap[6:])

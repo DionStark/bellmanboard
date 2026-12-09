@@ -12,7 +12,7 @@ from .i18n import _
 from .web import Redirect, Response, csrf_field, esc
 
 G, P = "GET", "POST"
-CAP = "HOTEL:tickets.view"
+CAP = ("HOTEL:tickets.work", "HOTEL:tickets.manage")  # = _require
 
 
 def _require(acc):

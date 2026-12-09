@@ -151,8 +151,8 @@ class SecurityHttpTest(unittest.TestCase):
                 if "(?P" in route.regex.pattern:
                     continue
                 cap = route.cap
-                caps = cap if isinstance(cap, (tuple, list)) else \
-                    [cap[6:] if cap.startswith("HOTEL:") else cap]
+                caps = [x[6:] if x.startswith("HOTEL:") else x for x in (
+                    cap if isinstance(cap, (tuple, list)) else [cap])]
                 if any(roles.has_cap(account, x) for x in caps):
                     continue
                 path = route.regex.pattern.strip("^$")
