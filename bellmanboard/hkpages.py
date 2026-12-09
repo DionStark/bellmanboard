@@ -9,7 +9,8 @@ laundry/zone set-up page and the board controls (priority, park).
 from . import hk, i18n, services
 from . import roles as roles_mod
 from .i18n import _
-from .web import Redirect, Response, card, csrf_field, esc, field, table
+from .web import (Redirect, Response, card, csrf_field, esc, field, pill,
+                  table)
 
 G, P = "GET", "POST"
 CAP = "HOTEL:hk.work"
@@ -118,7 +119,8 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
                          "automatically when there is a connection."),
              "sending": _("Sending photos…"),
              "offline": _("No connection. Nothing was lost: try again in "
-                          "a moment.")}
+                          "a moment."),
+             "locating": _("Checking your location…")}
     attrs = "".join(' data-t-%s="%s"' % (k, esc(v)) for k, v in words.items())
     if sig is None and getattr(req, "hk_sig", None):
         sig, poll = req.hk_sig, "/hk/state"
@@ -274,11 +276,22 @@ def _home(req):
         if req.account.get("_today_label") else 9
     greet = _("Good morning, %s!") if hour < 12 else (
         _("Good afternoon, %s!") if hour < 18 else _("Good evening, %s!"))
+    from . import staffing
+    nxt = staffing.my_next_shift(req.conn, acc)
+    plan = ""
+    if nxt:
+        today = services.today(req.conn, acc)
+        plan = ('<div class="card pad" style="display:flex;gap:14px;align-'
+                'items:center"><span style="color:#177a45">%s</span><div><b>'
+                '%s</b></div></div>' % (ic("clock", 24), esc(
+                    (_("Today you are on shift from %s") if nxt[0] == today
+                     else _("Next shift: %s from %s") % (nxt[0], "%s"))
+                    % nxt[1])))
     body = ('<h1 style="font-size:30px;margin-top:10px">%s</h1><p class="muted"'
-            ' style="font-size:18px;margin:0">%s</p><div class="card pad" '
+            ' style="font-size:18px;margin:0">%s</p>%s<div class="card pad" '
             'style="display:flex;gap:14px;align-items:flex-start"><span '
             'style="color:#2f5aa8">%s</span><div>%s</div></div>'
-            % (esc(greet % first), esc(_("Ready to start your shift?")),
+            % (esc(greet % first), esc(_("Ready to start your shift?")), plan,
                ic("bed", 24), esc(_("Your rooms appear after you press Start "
                                     "Shift. The app tells you where to "
                                     "begin."))))
@@ -300,8 +313,8 @@ def page_start(req):
                            ("areas", "lobby",
                             "Lobby, washrooms, corridors")):
         tiles.append(
-            '<form method="post" action="/hk/shift/start">%s<input type='
-            '"hidden" name="activity" value="%s"><button class="card row" '
+            '<form method="post" action="/hk/shift/start" data-geo="1">%s'
+            '<input type="hidden" name="activity" value="%s"><button class="card row" '
             'type="submit" style="padding:18px;min-height:96px;gap:16px">'
             '<span style="width:56px;height:56px;border-radius:14px;'
             'background:#e6edf8;color:#2f5aa8;display:flex;align-items:'
@@ -312,15 +325,21 @@ def page_start(req):
             % (csrf_field(acc), key, ic(icon, 28), esc(_(ACT_LABEL[key])),
                esc(_(sub)), ic("chev")))
     body = ('<h1>%s</h1>%s<p class="muted small" style="margin:0 4px">%s</p>'
+            '<p class="muted small" style="margin:0 4px">%s</p>'
             % (esc(_("Where are you working today?")), "".join(tiles),
                esc(_("You can switch during the shift in More Actions. Your "
-                     "shift keeps going."))))
+                     "shift keeps going.")),
+               esc(_("When you start, the phone shares your location once, "
+                     "with your permission, to confirm you are at the hotel. "
+                     "It is not followed during the shift."))))
     return _page(req, body, _("Start Shift"),
                  _top(req, back="/hk", title=_("Start Shift")))
 
 
 def act_shift_start(req):
-    hk.start_shift(req.conn, req.account, req.f("activity"))
+    geo = {"status": req.f("geo")} if req.f("geo") in ("denied", "none") \
+        else {"lat": req.f("lat"), "lng": req.f("lng"), "acc": req.f("acc")}
+    hk.start_shift(req.conn, req.account, req.f("activity"), geo)
     raise Redirect("/hk")
 
 
@@ -909,7 +928,7 @@ def page_setup(req):
     if roles_mod.has_cap(acc, "settings.manage"):
         pct = services.inspect_percent(conn, acc["hotel_id"])
         blocks.append(card(
-            '<form method="post" action="/hk-setup/rules"><div class="grid '
+            '<form method="post" action="/hk-setup/rules">%s<div class="grid '
             'grid-3">%s%s%s%s%s%s%s%s</div>%s<button class="btn navy" type='
             '"submit">%s</button></form>'
             % (csrf_field(acc),
@@ -939,6 +958,25 @@ def page_setup(req):
                      _("Closed at the last action; the manager checks it in "
                        "Timesheets. 0 = never.")),
                "", esc(_("Save"))), _("Rules")))
+        blocks.append(card(
+            '<form method="post" action="/hk-setup/location"><div class="grid'
+            ' grid-3">%s%s%s%s</div><button class="btn navy" type="submit">%s'
+            '</button></form>'
+            % (csrf_field(acc),
+               field(_("Hotel latitude"), '<input name="lat" value="%s" '
+                     'placeholder="53.5461">' % ("" if hotel["lat"] is None
+                                                 else hotel["lat"])),
+               field(_("Hotel longitude"), '<input name="lng" value="%s" '
+                     'placeholder="-113.4938">' % ("" if hotel["lng"] is None
+                                                   else hotel["lng"])),
+               field(_("Allowed distance, m"), '<input type="number" '
+                     'name="radius" min="50" max="5000" value="%d">'
+                     % hotel["geo_radius_m"],
+                     _("Copy the coordinates from a map (long press on the "
+                       "hotel).")), esc(_("Save"))),
+            _("Location check at Start Shift"),
+            _("The GM is alerted when someone starts away from the hotel or "
+              "without sharing the location.")))
         blocks.append(card(
             '<p class="sub">%s</p>%s'
             % (esc(_("How housekeepers' hours are counted in their weekly "
@@ -977,6 +1015,13 @@ def act_setup_rules(req):
     raise Redirect("/hk-setup", ("ok", _("Saved.")))
 
 
+def act_setup_location(req):
+    hk.set_location(req.conn, req.account, req.f("lat"), req.f("lng"),
+                    req.f("radius"))
+    req.audit("hotel_location_saved")
+    raise Redirect("/hk-setup", ("ok", _("Saved.")))
+
+
 def act_setup_hours(req):
     hk.set_hours_rule(req.conn, req.account, req.f("minus") == "1")
     raise Redirect("/hk-setup", ("ok", _("Saved.")))
@@ -984,6 +1029,99 @@ def act_setup_hours(req):
 
 def act_board_priority(req):
     hk.set_priority(req.conn, req.account, req.f("id"), req.f("on") == "1")
+    raise Redirect(req.f("back") if (req.f("back") or "").startswith("/")
+                   and not req.f("back").startswith("//") else "/rooms")
+
+
+def page_plans(req):
+    """Managers: each housekeeper's list in order -- move up or down,
+    hand to someone else, or give back to the system."""
+    from . import clock
+    acc, conn = req.account, req.conn
+    crews, pool = hk.plans(conn, acc)
+    people = [(w["id"], w["full_name"]) for w, _q, _f in crews]
+
+    def give(r):
+        opts = "".join('<option value="%d">%s</option>' % (pid, esc(n))
+                       for pid, n in people if pid != r["assignee_id"])
+        return ('<form method="post" action="/plans/give" style="display:'
+                'inline-flex;gap:4px">%s<input type="hidden" name="id" value='
+                '"%d"><select name="to" aria-label="%s"><option value="">%s'
+                '</option>%s</select><button class="btn small" type="submit">'
+                '%s</button></form>' % (csrf_field(acc), r["id"],
+                                        esc(_("Give to")), esc(_("System")),
+                                        opts, esc(_("Give"))))
+
+    def flags(r):
+        out = []
+        if r["priority"]:
+            out.append(pill(_("Priority"), "gold"))
+        if r["urgent"]:
+            out.append(pill(_("Urgent"), "red"))
+        if r["not_before"]:
+            out.append(pill(_("after %s") % clock.local_hm(
+                conn, acc["hotel_id"], r["not_before"]), "amber"))
+        if r["dnd"]:
+            out.append(pill("DND", "gray"))
+        if r["parked"]:
+            out.append(pill(_("On hold"), "gray"))
+        return " ".join(out)
+    cols = []
+    for w, queue, done in crews:
+        rows = []
+        for i, r in enumerate(queue):
+            moving = r["status"] == "pending" and not r["paused_at"]
+            state = _("cleaning") if r["status"] == "in_progress" and                 not r["paused_at"] else (_("paused") if r["paused_at"]
+                                         else "")
+            ctl = ""
+            if moving:
+                ctl = (_post(acc, "/plans/move", "↑", "btn small",
+                             {"id": r["id"], "step": "-1"}) +
+                       _post(acc, "/plans/move", "↓", "btn small",
+                             {"id": r["id"], "step": "1"}) + give(r))
+            rows.append(
+                '<div style="display:flex;gap:8px;align-items:center;'
+                'flex-wrap:wrap;padding:8px 0;border-bottom:1px solid '
+                '#e7ecf3"><b class="mono" style="min-width:52px">%s</b><span '
+                'class="sub" style="min-width:90px">%s %s</span>%s<span '
+                'style="margin-left:auto;display:inline-flex;gap:4px;'
+                'flex-wrap:wrap">%s</span></div>'
+                % (esc(r["number"]), esc(_(KIND.get(r["kind"], ""))),
+                   ("· " + esc(state)) if state else "", flags(r), ctl))
+        cols.append(card(
+            "".join(rows) or '<div class="empty-note">%s</div>'
+            % esc(_("No rooms in the queue.")),
+            w["full_name"], "%s · %s · %s" % (
+                _(ACT_LABEL.get(w["activity"], "")),
+                _("On a break") if w["on_break"] else _("Working"),
+                _("%d done") % len(done))))
+    pool_rows = [[esc(r["number"]), esc(_(KIND.get(r["kind"], ""))),
+                  flags(r) or esc(_("waiting for a housekeeper")), give(r)]
+                 for r in pool]
+    body = ('<div class="grid grid-2">%s</div>' % "".join(cols) if cols else
+            card('<div class="empty-note">%s</div>' % esc(
+                _("Nobody is on a Rooms shift yet.")))) + card(
+        table([_("Room"), _("Type"), _("Why it waits"), ""], pool_rows,
+              _("Every room is in somebody's queue.")),
+        _("Not in any queue"))
+    return req.page(_("Plans"), body, subtitle=_(
+        "The system makes the plan; you can change the order or hand a room "
+        "to someone. Changed rooms keep your order."))
+
+
+def act_plans_move(req):
+    hk.move_in_queue(req.conn, req.account, req.f("id"), req.f("step"))
+    raise Redirect("/plans")
+
+
+def act_plans_give(req):
+    hk.give_room(req.conn, req.account, req.f("id"), req.f("to") or None)
+    raise Redirect("/plans", ("ok", _("Saved.")))
+
+
+def act_board_after(req):
+    hk.set_clean_after(req.conn, req.account, req.f("id"),
+                       (req.f("at") or "").strip())
     raise Redirect(req.f("back") if (req.f("back") or "").startswith("/")
                    and not req.f("back").startswith("//") else "/rooms")
 
@@ -1172,7 +1310,13 @@ def _register(app):
     app.add(P, "/hk-setup/toggle", "HOTEL:laundry.manage", act_setup_toggle)
     app.add(P, "/hk-setup/hours", "HOTEL:settings.manage", act_setup_hours)
     app.add(P, "/hk-setup/rules", "HOTEL:settings.manage", act_setup_rules)
+    app.add(P, "/hk-setup/location", "HOTEL:settings.manage",
+            act_setup_location)
     app.add(P, "/rooms/priority", "HOTEL:rooms.status", act_board_priority)
     app.add(P, "/rooms/park", "HOTEL:rooms.status", act_board_park)
+    app.add(P, "/rooms/after", "HOTEL:rooms.status", act_board_after)
+    app.add(G, "/plans", "HOTEL:rooms.assign", page_plans)
+    app.add(P, "/plans/move", "HOTEL:rooms.assign", act_plans_move)
+    app.add(P, "/plans/give", "HOTEL:rooms.assign", act_plans_give)
     app.add(G, r"/tickets/photo/(?P<id>\d+)", "HOTEL:tickets.view",
             ticket_photo)

@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS hotels (
     break_after_hours REAL NOT NULL DEFAULT 5,
     idle_alert_minutes INTEGER NOT NULL DEFAULT 45,
     idle_close_hours REAL NOT NULL DEFAULT 3,
+    lat REAL,                                  -- hotel location for the
+    lng REAL,                                  -- Start Shift check
+    geo_radius_m INTEGER NOT NULL DEFAULT 300,
+    linen_every_nights INTEGER NOT NULL DEFAULT 3,  -- 0: off
+    shift_hours REAL NOT NULL DEFAULT 8,
+    productive_hours REAL NOT NULL DEFAULT 7,
     api_enabled INTEGER NOT NULL DEFAULT 0,
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0
@@ -214,6 +220,10 @@ CREATE TABLE IF NOT EXISTS day_rooms (
     paused_at TEXT,                            -- set aside for URGENT
     hold_until TEXT,                           -- guests still in: retry
     inspect_required INTEGER NOT NULL DEFAULT 0,  -- picked for a check
+    not_before TEXT,                           -- late check-out / clean
+                                               -- after (UTC)
+    priority_manual INTEGER NOT NULL DEFAULT 0,  -- a manager decided
+    queue_pos INTEGER,                         -- manager's order
     UNIQUE (hotel_id, room_id, date)
 );
 CREATE INDEX IF NOT EXISTS ix_day_rooms_day ON day_rooms(hotel_id, date);
@@ -469,7 +479,24 @@ CREATE TABLE IF NOT EXISTS shifts (
     activity TEXT NOT NULL DEFAULT '',          -- rooms | laundry | areas
     source TEXT NOT NULL DEFAULT 'manual',      -- manual | app
     last_activity TEXT,                         -- last action in the app
-    auto_closed INTEGER NOT NULL DEFAULT 0      -- closed by the system
+    auto_closed INTEGER NOT NULL DEFAULT 0,     -- closed by the system
+    start_lat REAL,                             -- read once, at Start
+    start_lng REAL,
+    start_accuracy REAL,
+    start_distance_m INTEGER,
+    start_geo TEXT NOT NULL DEFAULT ''          -- ok far denied none unset
+);
+
+-- Shifts the GM approved for a coming day (staffing plan).
+CREATE TABLE IF NOT EXISTS scheduled_shifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    start_time TEXT NOT NULL DEFAULT '08:00',
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (hotel_id, date, account_id)
 );
 
 -- Every manager correction of a shift (forgotten End Shift and the like).
@@ -539,6 +566,7 @@ CREATE TABLE IF NOT EXISTS ticket_photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    phase TEXT NOT NULL DEFAULT 'problem',      -- problem | done
     stored_name TEXT NOT NULL,
     content_type TEXT NOT NULL DEFAULT 'image/jpeg',
     uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
@@ -812,10 +840,32 @@ def _m7_ops_rules(conn):
                  "NOT NULL")
 
 
-SCHEMA_VERSION = 7
+def _m8_planning(conn):
+    adds = [
+        ("hotels", "lat", "REAL"), ("hotels", "lng", "REAL"),
+        ("hotels", "geo_radius_m", "INTEGER NOT NULL DEFAULT 300"),
+        ("hotels", "linen_every_nights", "INTEGER NOT NULL DEFAULT 3"),
+        ("hotels", "shift_hours", "REAL NOT NULL DEFAULT 8"),
+        ("hotels", "productive_hours", "REAL NOT NULL DEFAULT 7"),
+        ("day_rooms", "not_before", "TEXT"),
+        ("day_rooms", "priority_manual", "INTEGER NOT NULL DEFAULT 0"),
+        ("day_rooms", "queue_pos", "INTEGER"),
+        ("shifts", "start_lat", "REAL"), ("shifts", "start_lng", "REAL"),
+        ("shifts", "start_accuracy", "REAL"),
+        ("shifts", "start_distance_m", "INTEGER"),
+        ("shifts", "start_geo", "TEXT NOT NULL DEFAULT ''"),
+        ("ticket_photos", "phase", "TEXT NOT NULL DEFAULT 'problem'"),
+    ]
+    for table, col, decl in adds:
+        if col not in _columns(conn, table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                         % (table, col, decl))
+
+
+SCHEMA_VERSION = 8
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
-              (7, [_m7_ops_rules])]
+              (7, [_m7_ops_rules]), (8, [_m8_planning])]
 
 
 def _columns(conn, table):

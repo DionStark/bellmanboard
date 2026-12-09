@@ -33,6 +33,9 @@ def photos_needed(kind):
         return 0, 0
     return PHOTOS_BEFORE, PHOTOS_AFTER
 FLOOR_CHANGE_PENALTY = 6        # minutes: keeps a person on one floor
+# Departures first (they are sold tonight), then arrivals, then stayovers
+# (guests are often still in during the morning).
+KIND_RANK = {"checkout": 0, "arrival": 1, "stayover_full": 2, "stayover": 2}
 GUESTS_IN_RETRY = 30            # minutes before a "guests still in" room
                                 # comes back into the queues
 _ACTOR_CAPS = {"hk.work", "rooms.view", "rooms.clean", "photos.upload",
@@ -78,17 +81,50 @@ def open_break(conn, shift):
         (shift["id"],)).fetchone()
 
 
-def start_shift(conn, account, activity):
+def _distance_m(lat1, lng1, lat2, lng2):
+    from math import asin, cos, radians, sin, sqrt
+    p1, p2 = radians(lat1), radians(lat2)
+    dp, dl = p2 - p1, radians(lng2 - lng1)
+    a = sin(dp / 2) ** 2 + cos(p1) * cos(p2) * sin(dl / 2) ** 2
+    return 2 * 6371000 * asin(sqrt(a))
+
+
+def _check_location(conn, hotel_id, geo):
+    """Location read once, when Start Shift is pressed (with the person's
+    permission).  Returns (status, lat, lng, accuracy, distance)."""
+    hotel = _rules(conn, hotel_id)
+    geo = geo or {}
+    if geo.get("status") in ("denied", "none"):
+        return geo["status"], None, None, None, None
+    try:
+        lat, lng = float(geo["lat"]), float(geo["lng"])
+        accuracy = min(float(geo.get("acc") or 0), 5000.0)
+    except (KeyError, TypeError, ValueError):
+        return "none", None, None, None, None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return "none", None, None, None, None
+    if hotel["lat"] is None or hotel["lng"] is None:
+        return "unset", lat, lng, accuracy, None
+    dist = int(round(_distance_m(lat, lng, hotel["lat"], hotel["lng"])))
+    allowed = (hotel["geo_radius_m"] or 300) + min(accuracy, 500)
+    return ("ok" if dist <= allowed else "far"), lat, lng, accuracy, dist
+
+
+def start_shift(conn, account, activity, geo=None):
     act = _actor(account)
     if activity not in ACTIVITIES:
         raise ValueError(_("choose Rooms, Laundry or Public Areas"))
     if open_shift(conn, act):
         raise ValueError(_("your shift has already started"))
+    status, lat, lng, accuracy, dist = _check_location(
+        conn, act["hotel_id"], geo)
     conn.execute(
         "INSERT INTO shifts(hotel_id, account_id, date, started_at, "
-        "activity, source, recorded_by) VALUES (?,?,?,?,?,'app',?)",
+        "activity, source, recorded_by, start_lat, start_lng, "
+        "start_accuracy, start_distance_m, start_geo) "
+        "VALUES (?,?,?,?,?,'app',?,?,?,?,?,?)",
         (act["hotel_id"], act["id"], _today(conn, act["hotel_id"]), _now(),
-         activity, act["id"]))
+         activity, act["id"], lat, lng, accuracy, dist, status))
     services._log(conn, act, _today(conn, act["hotel_id"]), "shift_start",
                   None, details=activity)
     conn.commit()
@@ -309,13 +345,15 @@ def rebalance(conn, hotel_id):
             if r["status"] in ("in_progress",) or r["offered"]:
                 last_floor[who] = _floor_key(r)[:2]
         elif r["status"] == "pending" and not fixed:
-            if r["dnd"] or r["parked"] or r["out_of_order"]:
+            if r["dnd"] or r["parked"] or r["out_of_order"] or \
+                    (r["not_before"] and r["not_before"] > _now()):
                 if who is not None:
                     conn.execute("UPDATE day_rooms SET assignee_id=NULL "
                                  "WHERE id=?", (r["id"],))
                 continue
             movable.append((r, mins))
     movable.sort(key=lambda x: (-x[0]["priority"], -x[0]["urgent"],
+                                KIND_RANK.get(x[0]["kind"], 3),
                                 _floor_key(x[0])))
     for r, mins in movable:
         floor = _floor_key(r)[:2]
@@ -405,8 +443,16 @@ def my_queue(conn, account):
             rank = 3
         else:
             rank = 4
-        return (rank, -r["priority"], -r["urgent"], _floor_key(r))
+        pos = r["queue_pos"] if r["queue_pos"] is not None else 10 ** 6
+        return (rank, pos, -r["priority"], -r["urgent"],
+                KIND_RANK.get(r["kind"], 3), _floor_key(r))
     return sorted(rows, key=key)
+
+
+def _available(r):
+    """A pending room whose 'clean after' time has not come yet waits."""
+    return not (r["status"] == "pending" and r["not_before"]
+                and r["not_before"] > _now())
 
 
 def my_finished(conn, account):
@@ -424,7 +470,7 @@ def current(conn, account):
     next | waiting.  The room shown is fixed (offered) so a re-plan
     cannot move it away while she walks there."""
     act = _actor(account)
-    queue = my_queue(conn, act)
+    queue = [r for r in my_queue(conn, act) if _available(r)]
     if not queue:
         return None, "waiting"
     r = queue[0]
@@ -864,7 +910,8 @@ def set_hours_rule(conn, account, minus_breaks):
 def set_priority(conn, account, day_room_id, value):
     services.require_cap(account, "rooms.status")
     dr = services._row(conn, "day_rooms", day_room_id, account["hotel_id"])
-    conn.execute("UPDATE day_rooms SET priority=? WHERE id=?",
+    conn.execute("UPDATE day_rooms SET priority=?, priority_manual="
+                 "priority_manual | 1 WHERE id=?",
                  (1 if value else 0, dr["id"]))
     services._log(conn, account, dr["date"],
                   "priority_on" if value else "priority_off", dr["room_id"])
@@ -1149,4 +1196,141 @@ def set_rules(conn, account, *, inspect, checkin, dnd, otd, otw, brk, idle,
         (num(inspect, 0, 100, int), hm(checkin), hm(dnd), num(otd, 0, 24),
          num(otw, 0, 80), num(brk, 0, 12), num(idle, 0, 600, int),
          num(close, 0, 12), account["hotel_id"]))
+    conn.commit()
+
+
+def set_clean_after(conn, account, day_room_id, hm):
+    """Late check-out or 'please clean after 13:00': the room is not
+    given to anyone before that hotel time.  Empty clears it."""
+    services.require_cap(account, "rooms.status")
+    dr = services._row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    if dr["status"] != "pending":
+        raise ValueError(_("cleaning already started"))
+    value = None
+    if hm:
+        value = services._local_hm_to_utc(conn, account["hotel_id"],
+                                          dr["date"], hm)
+        if value is None:
+            raise ValueError(_("bad time: %s") % hm)
+    conn.execute("UPDATE day_rooms SET not_before=?, offered=CASE WHEN ? "
+                 "IS NULL THEN offered ELSE 0 END, priority_manual="
+                 "priority_manual | 2 WHERE id=?", (value, value, dr["id"]))
+    services._log(conn, account, dr["date"], "clean_after", dr["room_id"],
+                  details=hm or "-")
+    conn.commit()
+    rebalance(conn, account["hotel_id"])
+
+
+def map_link(lat, lng):
+    return ("https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/"
+            "%.6f/%.6f" % (lat, lng, lat, lng))
+
+
+def location_alerts(conn, hotel_id):
+    """For the GM: shifts started today away from the hotel, or without
+    a location.  (level, text, href)"""
+    out = []
+    for s in conn.execute(
+            "SELECT s.*, a.full_name FROM shifts s JOIN accounts a ON "
+            "a.id=s.account_id WHERE s.hotel_id=? AND s.date=? AND "
+            "s.start_geo IN ('far', 'denied', 'none')",
+            (hotel_id, _today(conn, hotel_id))):
+        when = clock.local_hm(conn, hotel_id, s["started_at"])
+        if s["start_geo"] == "far":
+            out.append(("red", _("%s pressed Start Shift at %s about %s m "
+                                 "from the hotel.")
+                        % (s["full_name"], when,
+                           "{:,}".format(s["start_distance_m"]).replace(
+                               ",", " ")),
+                        map_link(s["start_lat"], s["start_lng"])))
+        else:
+            out.append(("amber", _("%s pressed Start Shift at %s without "
+                                   "sharing the location.")
+                        % (s["full_name"], when), "/timesheets"))
+    return out
+
+
+def set_location(conn, account, lat, lng, radius):
+    services.require_cap(account, "settings.manage")
+    lat = (lat or "").strip()
+    lng = (lng or "").strip()
+    if not lat and not lng:
+        conn.execute("UPDATE hotels SET lat=NULL, lng=NULL WHERE id=?",
+                     (account["hotel_id"],))
+        conn.commit()
+        return
+    try:
+        la, lo, ra = float(lat), float(lng), int(radius or 300)
+    except ValueError:
+        raise ValueError(_("check the numbers"))
+    if not (-90 <= la <= 90 and -180 <= lo <= 180 and 50 <= ra <= 5000):
+        raise ValueError(_("check the numbers"))
+    conn.execute("UPDATE hotels SET lat=?, lng=?, geo_radius_m=? WHERE id=?",
+                 (la, lo, ra, account["hotel_id"]))
+    conn.commit()
+
+
+# ------------------------------------------------- managers' plans page
+
+def plans(conn, account):
+    """Every housekeeper on a Rooms shift with her queue in order, and
+    the rooms nobody holds (with the reason)."""
+    services.require_cap(account, "rooms.assign")
+    hid = account["hotel_id"]
+    out = []
+    for w in on_shift(conn, hid):
+        person = {"id": w["id"], "hotel_id": hid}
+        out.append((w, my_queue(conn, person), my_finished(conn, person)))
+    pool = conn.execute(
+        "SELECT dr.*, r.number, r.floor, r.building, r.out_of_order FROM "
+        "day_rooms dr JOIN rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? "
+        "AND dr.date=? AND dr.status='pending' AND (dr.assignee_id IS NULL "
+        "OR dr.dnd=1 OR dr.parked=1)", (hid, _today(conn, hid))).fetchall()
+    pool = sorted(pool, key=lambda r: (KIND_RANK.get(r["kind"], 3),
+                                       _floor_key(r)))
+    return out, pool
+
+
+def _queue_ids(conn, hid, person_id):
+    return [r["id"] for r in my_queue(conn, {"id": person_id,
+                                             "hotel_id": hid})
+            if r["status"] == "pending" and not r["paused_at"]]
+
+
+def move_in_queue(conn, account, day_room_id, step):
+    """Move a room one place up (-1) or down (+1) in its housekeeper's
+    queue.  The manager's order then holds (the rooms are pinned)."""
+    services.require_cap(account, "rooms.assign")
+    hid = account["hotel_id"]
+    dr = services._row(conn, "day_rooms", day_room_id, hid)
+    if dr["status"] != "pending" or not dr["assignee_id"]:
+        raise ValueError(_("only rooms waiting in a queue can be moved"))
+    ids = _queue_ids(conn, hid, dr["assignee_id"])
+    i = ids.index(dr["id"])
+    j = i + (1 if int(step) > 0 else -1)
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+    for pos, rid in enumerate(ids, start=1):
+        conn.execute("UPDATE day_rooms SET queue_pos=?, pinned=1, offered="
+                     "CASE WHEN ?=1 THEN offered ELSE 0 END WHERE id=?",
+                     (pos, pos, rid))
+    services._log(conn, account, dr["date"], "queue_moved", dr["room_id"])
+    conn.commit()
+
+
+def give_room(conn, account, day_room_id, person_id):
+    """Hand a room to a housekeeper (pinned to her) or, with no person,
+    back to the system."""
+    services.require_cap(account, "rooms.assign")
+    hid = account["hotel_id"]
+    if person_id in (None, "", "0", 0):
+        conn.execute("UPDATE day_rooms SET queue_pos=NULL WHERE id=? AND "
+                     "hotel_id=?", (int(day_room_id), hid))
+        services.assign_room(conn, account, day_room_id, None)
+        return
+    services.assign_room(conn, account, day_room_id, person_id)
+    # her list keeps the system's order (departures, floors); the manager
+    # can still move it with up/down
+    conn.execute("UPDATE day_rooms SET queue_pos=NULL, dnd=0, parked=0, "
+                 "hold_until=NULL WHERE id=?", (int(day_room_id),))
     conn.commit()

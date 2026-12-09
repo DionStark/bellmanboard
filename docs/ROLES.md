@@ -19,6 +19,7 @@ Housekeepers (HK) sign in with a login and password to the phone app only (`hk.w
 | `stats.person` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `payroll.view` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `timesheets.edit` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `staffing.approve` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `history.view` | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
 | `tickets.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |
 | `tickets.create` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |

@@ -230,8 +230,34 @@
     navigator.serviceWorker.register("/sw.js")
       .catch(function () { /* fine without it */ });
   }
+  /* -------------------------------------------- location at Start */
+  function hookGeo(form) {
+    form.addEventListener("submit", function (ev) {
+      if (form.getAttribute("data-geo-done")) { return; }
+      ev.preventDefault();
+      function go(fields) {
+        Object.keys(fields).forEach(function (k) {
+          var i = document.createElement("input");
+          i.type = "hidden"; i.name = k; i.value = fields[k];
+          form.appendChild(i);
+        });
+        form.setAttribute("data-geo-done", "1");
+        form.submit();
+      }
+      if (!navigator.geolocation) { go({ geo: "none" }); return; }
+      banner(t("locating"), "ok");
+      navigator.geolocation.getCurrentPosition(function (p) {
+        go({ lat: p.coords.latitude, lng: p.coords.longitude,
+             acc: Math.round(p.coords.accuracy || 0) });
+      }, function (e) {
+        go({ geo: e && e.code === 1 ? "denied" : "none" });
+      }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    });
+  }
+  document.querySelectorAll("form[data-geo]").forEach(hookGeo);
   document.querySelectorAll("form[data-photos]").forEach(hookPhotoForm);
-  document.querySelectorAll("form:not([data-photos])").forEach(hookForm);
+  document.querySelectorAll("form:not([data-photos]):not([data-geo])")
+    .forEach(hookForm);
   window.addEventListener("online", flush);
   if (window.indexedDB) { flush(); }
   poll();

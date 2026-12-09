@@ -102,10 +102,13 @@ def esc(value):
 NAV = [
     ("/rooms", "Rooms", "rooms.view", "fom-rooms", "Operations"),
     ("/day", "Day", "day.manage", "fom-today", "Operations"),
+    ("/plans", "Plans", "rooms.assign", "fom-today", "Operations"),
     ("/hk-setup", "Housekeeping", "laundry.manage", "fom-handover",
      "Operations"),
     ("/inspect", "Room checks (phone)", "inspections.perform",
      "fom-handover", "Operations"),
+    ("/fix", "Repairs (phone)", "tickets.work", "fom-handover",
+     "Operations"),
     ("/floorplan", "Floor plan", "floorplan.view", "gm-overview",
      "Operations"),
     ("/tickets", "Repair tickets", "tickets.view", "fom-maintenance",
@@ -134,6 +137,8 @@ NAV = [
     ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
     ("/history", "History", "history.view", "gm-reports", "Management"),
     ("/staff", "Staff", "staff.view", "gm-people", "Management"),
+    ("/staffing", "Staffing", "staffing.approve", "gm-people",
+     "Management"),
     ("/timesheets", "Timesheets", "timesheets.edit", "gm-people",
      "Management"),
     ("/payroll", "Timesheet & payroll", "payroll.view", "gm-people",
@@ -186,6 +191,8 @@ STATIC_FILES = {
 def home_for(account):
     if account["role"] in roles_mod.NO_PANEL:
         return "/hk"
+    if account["role"] == "MAINTENANCE":
+        return "/fix"
     if roles_mod.has_cap(account, "hotels.manage"):
         return "/admin/hotels"
     if roles_mod.has_cap(account, "platform.tech"):
@@ -502,9 +509,11 @@ class App:
         from . import pages, adminpages
         pages.register(self)
         adminpages.register(self)
-        from . import hkpages, inspectpages
+        from . import fixpages, hkpages, inspectpages, staffpages
+        staffpages.register(self)
         hkpages.register(self)
         inspectpages.register(self)
+        fixpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
@@ -555,7 +564,8 @@ def make_handler(app):
             # The phone app (/hk, /inspect) runs one script of our own
             # (assets/app.js); every other page runs no script at all.
             path = self.path.split("?", 1)[0]
-            app_page = path.startswith(("/hk", "/inspect", "/sw.js"))
+            app_page = path.startswith(("/hk", "/inspect", "/fix",
+                                        "/sw.js"))
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -567,8 +577,8 @@ def make_handler(app):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "same-origin")
             self.send_header("Permissions-Policy",
-                             "camera=(self), microphone=(), geolocation=()"
-                             if app_page else
+                             "camera=(self), microphone=(), "
+                             "geolocation=(self)" if app_page else
                              "camera=(), microphone=(), geolocation=()")
             self.send_header("Cache-Control", cache or "no-store")
             self.send_header("X-Request-ID", self.request_id)

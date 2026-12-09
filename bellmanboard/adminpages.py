@@ -582,7 +582,7 @@ def _pms_block(req, hotel_id, back):
         '<form method="post" action="/pms/save">%s<input type="hidden" '
         'name="hotel" value="%d"><input type="hidden" name="back" value="%s">'
         '<div class="grid grid-3">%s%s%s%s%s%s</div><div class="grid grid-3">'
-        '%s%s%s%s%s%s</div>%s<label><input type="checkbox" name="active" '
+        '%s%s%s%s%s%s%s%s%s</div>%s<label><input type="checkbox" name="active" '
         'value="1"%s> %s</label> <button class="btn gold" type="submit">%s'
         '</button></form>'
         % (csrf_field(acc), hotel_id, esc(back),
@@ -616,6 +616,13 @@ def _pms_block(req, hotel_id, back):
                  % esc(prof["dnd_field"])),
            field(_("Skip values (out of order)"), '<input name="skip_values"'
                  ' value="%s">' % esc(", ".join(prof["skip_values"]))),
+           field(_("Priority column"), '<input name="priority_field" '
+                 'value="%s">' % esc(prof.get("priority_field", ""))),
+           field(_("Priority values (VIP, early check-in…)"),
+                 '<input name="priority_values" value="%s">'
+                 % esc(", ".join(prof.get("priority_values", [])))),
+           field(_("Late check-out time column"), '<input name="after_field" '
+                 'value="%s">' % esc(prof.get("after_field", ""))),
            field(_("State values → day type, one per line"),
                  '<textarea name="kind_values" rows="6">%s</textarea>'
                  % esc(kv), _("Types: %s") % ", ".join(services.ROOM_KINDS)),
@@ -783,6 +790,9 @@ def _profile_from_form(req):
             "occupied_values": req.f("occupied_values"),
             "dnd_field": req.f("dnd_field"),
             "skip_values": req.f("skip_values"),
+            "priority_field": req.f("priority_field"),
+            "priority_values": req.f("priority_values"),
+            "after_field": req.f("after_field"),
             "kind_values": req.f("kind_values")}
 
 

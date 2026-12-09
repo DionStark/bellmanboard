@@ -586,16 +586,22 @@ def _load_day(conn, hotel_id, actor, day, entries, source, replace):
             "SELECT * FROM day_rooms WHERE hotel_id=? AND room_id=? AND "
             "date=?", (hotel_id, room["id"], day)).fetchone()
         status = "done" if kind == "vacant_clean" else "pending"
+        if kind == "stayover" and _linen_due(conn, hotel_id, room["id"],
+                                             day):
+            kind = "stayover_full"
+        not_before = _local_hm_to_utc(conn, hotel_id, day,
+                                      extra.get("not_before"))
         if existing is None:
             conn.execute(
                 "INSERT INTO day_rooms(hotel_id, room_id, date, kind, status,"
-                " source, occupied, dnd, urgent, note) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " source, occupied, dnd, urgent, note, priority, not_before) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (hotel_id, room["id"], day, kind, status, source,
                  1 if extra.get("occupied") else 0,
                  1 if extra.get("dnd") else 0,
                  1 if extra.get("urgent") else 0,
-                 (extra.get("note") or "")[:200]))
+                 (extra.get("note") or "")[:200],
+                 1 if extra.get("priority") else 0, not_before))
             updated += 1
         else:
             # Work already started is never overwritten by a re-import;
@@ -615,11 +621,51 @@ def _load_day(conn, hotel_id, actor, day, entries, source, replace):
             if extra.get("note"):
                 conn.execute("UPDATE day_rooms SET note=? WHERE id=?",
                              (extra["note"][:200], existing["id"]))
+            # what a manager set by hand wins over the PMS
+            manual = existing["priority_manual"] or 0
+            if "priority" in extra and not manual & 1:
+                conn.execute("UPDATE day_rooms SET priority=? WHERE id=?",
+                             (1 if extra["priority"] else 0, existing["id"]))
+            if "not_before" in extra and not manual & 2:
+                conn.execute("UPDATE day_rooms SET not_before=? WHERE id=?",
+                             (not_before, existing["id"]))
     if actor is not None:
         _log(conn, actor, day, "day_loaded",
              details="%s: %d rooms" % (source, updated))
     conn.commit()
     return {"updated": updated, "unknown": unknown}
+
+
+def _local_hm_to_utc(conn, hotel_id, day, hm):
+    if not hm:
+        return None
+    from datetime import datetime
+    try:
+        local = datetime.fromisoformat("%s %s" % (day, hm))
+    except ValueError:
+        return None
+    return clock.iso(local.replace(tzinfo=clock.hotel_tz(conn, hotel_id)))
+
+
+def _linen_due(conn, hotel_id, room_id, day):
+    """Full service with fresh linen every N-th night of a stay (hotel
+    setting, 0 = off) when the PMS does not say so itself.  Nights are
+    counted from the room's consecutive stayover days on the board."""
+    from datetime import date as _d
+    every = conn.execute("SELECT linen_every_nights FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()[0] or 0
+    if every <= 0:
+        return False
+    nights, cur = 1, _d.fromisoformat(day)
+    while nights < 60:
+        cur -= timedelta(days=1)
+        prev = conn.execute(
+            "SELECT kind FROM day_rooms WHERE hotel_id=? AND room_id=? AND "
+            "date=?", (hotel_id, room_id, cur.isoformat())).fetchone()
+        if prev is None or prev["kind"] not in ("stayover", "stayover_full"):
+            break
+        nights += 1
+    return nights % every == 0
 
 
 def parse_manual_day(text):
@@ -1031,7 +1077,8 @@ def _ticket_visible(account, ticket):
         return True
     if roles_mod.has_cap(account, "tickets.work") and \
             not roles_mod.has_cap(account, "tickets.manage"):
-        return ticket["assignee_id"] == account["id"]
+        # his own tickets, and the ones nobody has taken yet
+        return ticket["assignee_id"] in (account["id"], None)
     if roles_mod.has_cap(account, "tickets.view"):
         return True
     return ticket["created_by"] == account["id"]
@@ -1076,6 +1123,21 @@ def assign_ticket(conn, account, ticket_id, assignee_id):
     target = _person(conn, account, assignee_id, ("MAINTENANCE",))
     conn.execute("UPDATE tickets SET assignee_id=? WHERE id=?",
                  (target["id"], ticket["id"]))
+    conn.commit()
+
+
+def claim_ticket(conn, account, ticket_id):
+    """Maintenance takes a ticket nobody has taken yet."""
+    require_cap(account, "tickets.work")
+    ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
+    if ticket["deleted_at"] or ticket["status"] == "closed":
+        raise LookupError("not found")
+    cur = conn.execute("UPDATE tickets SET assignee_id=? WHERE id=? AND "
+                       "assignee_id IS NULL", (account["id"], ticket["id"]))
+    if not cur.rowcount:
+        raise ValueError("somebody has already taken this ticket")
+    _log(conn, account, today(conn, account), "ticket_taken",
+         ticket["room_id"], details=ticket["title"])
     conn.commit()
 
 

@@ -173,6 +173,17 @@ def _rooms_actions(req, rows, day):
                     "id": r["id"], "on": "0" if r["parked"] else "1",
                     "back": "/rooms?date=%s" % day},
                     _("Release") if r["parked"] else _("Guests in: hold")))
+                acts.append(
+                    '<form method="post" action="/rooms/after" style="display:'
+                    'inline-flex;gap:4px;align-items:center">%s<input type='
+                    '"hidden" name="id" value="%d"><input type="hidden" name='
+                    '"back" value="/rooms?date=%s"><input type="time" name='
+                    '"at" value="%s" aria-label="%s" style="width:96px">'
+                    '<button class="btn small" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), r["id"], esc(day),
+                                 esc(clock.local_hm(conn, acc["hotel_id"],
+                                                    r["not_before"]) or ""),
+                                 esc(_("Clean after")), esc(_("Clean after"))))
             acts.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "occupied",
                 "value": "0" if r["occupied"] else "1"},
@@ -207,7 +218,10 @@ def _rooms_actions(req, rows, day):
                 conn, acc["hotel_id"], r["hold_until"]))
                 if r["hold_until"] else ""), "gray", r["parked"]),
             (_("Paused"), "gray", r["paused_at"]),
-            (_("Pinned"), "blue", r["pinned"])) if on)
+            (_("Pinned"), "blue", r["pinned"]),
+            (_("after %s") % clock.local_hm(conn, acc["hotel_id"],
+                                             r["not_before"]), "amber",
+             r["not_before"] and r["status"] == "pending")) if on)
         out.append([esc(r["number"]), pill(label, colour) + " " + marks,
                     esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
                     "".join(acts), assign, photo])
@@ -1105,7 +1119,12 @@ def page_reports(req):
     body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
         _("No templates yet. Upload a sample of a finished report above.")
         if manage else _("No report templates are assigned to your role.")))
-    return req.page(_("Reports"), upload + body + card(
+    daily = card('<a class="btn gold" href="/reports/daily">%s</a> <span '
+                 'class="sub">%s</span>' % (esc(_("Daily summary")), esc(_(
+                     "Cleaned, not ready, DND and refused service, checks, "
+                     "repairs, overtime, shifts closed by the system — with "
+                     "charts and an xlsx file."))))
+    return req.page(_("Reports"), daily + upload + body + card(
         table([_("Report"), _("Period"), _("Author"), _("Created"), ""],
               run_rows), _("Generated reports"),
         _("%d new for you") % inbox if inbox else ""))
@@ -1396,13 +1415,19 @@ def _attention(req):
             not roles_mod.has_cap(acc, "inspections.perform"):
         return ""
     items = hk.manager_alerts(req.conn, acc["hotel_id"])
+    if roles_mod.has_cap(acc, "payroll.view"):        # the GM
+        items = hk.location_alerts(req.conn, acc["hotel_id"]) + items
     if not items:
         return ""
     return card("".join(
-        '<div class="log-line"><span>%s</span><span>%s <a href="%s">%s</a>'
+        '<div class="log-line"><span>%s</span><span>%s <a href="%s"%s>%s</a>'
         '</span></div>' % (pill(_("Now") if lvl == "red" else _("Check"),
                                 "red" if lvl == "red" else "amber"),
-                           esc(text), href, esc(_("Open")))
+                           esc(text), esc(href),
+                           ' target="_blank" rel="noopener"'
+                           if href.startswith("https://") else "",
+                           esc(_("Map") if href.startswith("https://")
+                               else _("Open")))
         for lvl, text, href in items), _("Needs attention"))
 
 

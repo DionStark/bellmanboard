@@ -141,10 +141,12 @@ def save_connection(conn, account, hotel_id, *, system, source, location,
 def _clean_profile(profile, system):
     base = dict(PRESETS.get(system, PRESETS["Generic"]))
     for key in ("records_path", "room_field", "kind_field", "default_kind",
-                "occupied_field", "dnd_field"):
+                "occupied_field", "dnd_field", "priority_field",
+                "after_field"):
         if key in profile:
             base[key] = str(profile[key] or "")[:80]
-    for key in ("occupied_values", "dnd_values", "skip_values"):
+    for key in ("occupied_values", "dnd_values", "skip_values",
+                "priority_values"):
         if key in profile:
             vals = profile[key]
             if isinstance(vals, str):
@@ -238,8 +240,35 @@ def map_records(records, profile):
         if profile.get("dnd_field"):
             extra["dnd"] = _match(_get(rec, profile["dnd_field"]),
                                   profile.get("dnd_values", []))
+        if profile.get("priority_field"):
+            # VIP, early check-in, same-day arrival -- whatever the PMS
+            # marks; the values that count are listed in the profile
+            extra["priority"] = _match(_get(rec, profile["priority_field"]),
+                                       profile.get("priority_values", []))
+        if profile.get("after_field"):
+            hm = _time_of(_get(rec, profile["after_field"]))
+            if hm:
+                extra["not_before"] = hm       # late check-out
         entries.append((room, kind, extra))
     return entries, problems
+
+
+def _time_of(value):
+    """'13:00', '1:00 PM', '2026-12-08 13:00' or '2026-12-08T13:00' ->
+    '13:00' (hotel time); anything else -> ''."""
+    import re
+    v = (value or "").strip().upper()
+    m = re.search(r"(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$", v)
+    if not m:
+        return ""
+    h, mi = int(m.group(1)), int(m.group(2))
+    if m.group(3) == "PM" and h < 12:
+        h += 12
+    if m.group(3) == "AM" and h == 12:
+        h = 0
+    if not (0 <= h < 24 and 0 <= mi < 60):
+        return ""
+    return "%02d:%02d" % (h, mi)
 
 
 def preview(data, fmt, profile, limit=15):
