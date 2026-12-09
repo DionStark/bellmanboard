@@ -1043,4 +1043,7 @@ FR_EXTRA = {
     "Profile": "Profil",
     "Room checks on the phone": "Contrôles sur le téléphone",
     "Repairs on the phone": "Réparations sur le téléphone",
+    "Back to the system": "Rendre au système",
+    "Nobody on a shift": "Personne en service",
+    "Choose a housekeeper": "Choisir une femme de chambre",
 }

@@ -1200,15 +1200,24 @@ def page_plans(req):
     people = [(w["id"], w["full_name"]) for w, _q, _f in crews]
 
     def give(r):
+        """Hand a room to someone. A room already in a queue can also go
+        back to the system; with nobody on shift there is no one to give
+        it to, so the form is replaced by a plain note."""
         opts = "".join('<option value="%d">%s</option>' % (pid, esc(n))
                        for pid, n in people if pid != r["assignee_id"])
+        if r["assignee_id"]:
+            opts += '<option value="system">%s</option>' % esc(
+                _("Back to the system"))
+        if not opts:
+            return '<span class="sub">%s</span>' % esc(
+                _("Nobody on a shift"))
         return ('<form method="post" action="/plans/give" style="display:'
                 'inline-flex;gap:4px">%s<input type="hidden" name="id" value='
-                '"%d"><select name="to" aria-label="%s"><option value="">%s'
-                '</option>%s</select><button class="btn small" type="submit">'
-                '%s</button></form>' % (csrf_field(acc), r["id"],
-                                        esc(_("Give to")), esc(_("System")),
-                                        opts, esc(_("Give"))))
+                '"%d"><select name="to" aria-label="%s" required><option '
+                'value="" disabled selected>%s</option>%s</select><button '
+                'class="btn small" type="submit">%s</button></form>'
+                % (csrf_field(acc), r["id"], esc(_("Give to")),
+                   esc(_("Choose a housekeeper")), opts, esc(_("Give"))))
 
     def help_form(r, owner):
         opts = "".join('<option value="%d">%s</option>' % (pid, esc(n))
@@ -1355,7 +1364,9 @@ def act_plans_move(req):
 
 
 def act_plans_give(req):
-    hk.give_room(req.conn, req.account, req.f("id"), req.f("to") or None)
+    to = req.f("to")
+    hk.give_room(req.conn, req.account, req.f("id"),
+                 None if to in ("", "system") else to)
     raise Redirect("/plans", ("ok", _("Saved.")))
 
 
