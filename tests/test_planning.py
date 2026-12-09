@@ -225,6 +225,35 @@ class PlanningRulesTest(unittest.TestCase):
         self.assertEqual(m["hours"], 2.0)
         self.assertEqual(m["cleans"], 0)        # sent back: not finished
 
+    def test_photos_sorted_by_date_and_time(self):
+        start = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        clock.set_now(start)
+        hk.start_shift(self.conn, self.maria, "rooms")
+        room, _m = hk.current(self.conn, self.maria)
+        hk.start_room(self.conn, self.maria, room["id"])
+        for i in range(6):
+            clock.set_now(start + timedelta(minutes=5 * i))
+            hk.add_photos(self.conn, self.maria, room["id"],
+                          [("p%d.jpg" % i, "image/jpeg")])
+        clock.set_now(start + timedelta(hours=1))
+        day = services.today(self.conn, self.gm)
+        rows, total = services.photo_feed(self.conn, self.gm, day, day)
+        self.assertEqual(total, 6)
+        stamps = [r["at"] for r in rows]
+        self.assertEqual(stamps, sorted(stamps, reverse=True))
+        old, _t = services.photo_feed(self.conn, self.gm, day, day,
+                                      newest=False)
+        self.assertEqual([r["at"] for r in old], sorted(stamps))
+        after, n = services.photo_feed(self.conn, self.gm, day, day,
+                                       kind="after")
+        self.assertTrue(0 < n < 6)
+        self.assertTrue(all(r["kind"] == "after" for r in after))
+        none, n = services.photo_feed(self.conn, self.gm, "2020-01-01",
+                                      "2020-01-02")
+        self.assertEqual(n, 0)
+        with self.assertRaises(LookupError):
+            services.photo_file_row(self.conn, self.gm, "nope", rows[0]["id"])
+
     def test_team_efficiency_score(self):
         from bellmanboard import stats
         start = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
@@ -352,6 +381,8 @@ class PlanningHttpTest(unittest.TestCase):
         for path in ("/plans", "/staffing", "/reports/daily", "/fix",
                      "/hk-setup", "/training", "/stats/housekeepers",
                      "/stats", "/stats/team", "/stats/team?from=2026-11-01&to=2026-11-30",
+                     "/photos", "/photos?from=2026-12-01&to=2026-12-08&kind=after&order=old&page=2",
+                     "/photos?kind=found&who=1&room=101",
                      "/stats/person/%d" % self.ids["maria"]):
             st, page, _h, _d = g.request("GET", path)
             self.assertEqual(st, 200, path)

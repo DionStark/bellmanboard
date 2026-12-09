@@ -1019,6 +1019,87 @@ def list_photos(conn, account, day=None, room=None):
     return conn.execute(sql, args).fetchall()
 
 
+PHOTO_KINDS = ("before", "after", "inspection", "repair", "found")
+
+
+def photo_feed(conn, account, date_from, date_to, kind="", room="",
+               person=None, newest=True, limit=60, offset=0):
+    """Every photo of the hotel in one list, sorted by the moment it was
+    taken: cleaning (before/after), room checks, repairs and Lost & Found.
+    Dates are hotel-local; returns (rows, total).  Each row: source, id,
+    kind, at (UTC), room, who, what."""
+    require_cap(account, "photos.view")
+    hid = account["hotel_id"]
+    start = _local_hm_to_utc(conn, hid, _date(date_from), "00:00")
+    from datetime import date as _d, timedelta as _td
+    end = _local_hm_to_utc(conn, hid, (_d.fromisoformat(_date(date_to))
+                                        + _td(days=1)).isoformat(), "00:00")
+    parts, args = [], []
+    if kind in ("", "before", "after", "inspection"):
+        q = ("SELECT 'clean' AS source, p.id, p.phase AS kind, p.uploaded_at "
+             "AS at, r.number AS room, a.full_name AS who, a.id AS who_id, "
+             "dr.kind AS what FROM clean_photos p JOIN day_rooms dr ON "
+             "dr.id=p.day_room_id JOIN rooms r ON r.id=dr.room_id JOIN "
+             "accounts a ON a.id=p.uploaded_by WHERE p.hotel_id=? AND "
+             "p.uploaded_at>=? AND p.uploaded_at<?")
+        a = [hid, start, end]
+        if kind:
+            q += " AND p.phase=?"
+            a.append(kind)
+        parts.append(q)
+        args += a
+    if kind in ("", "repair") and roles_mod.has_cap(account, "tickets.view"):
+        parts.append(
+            "SELECT 'ticket' AS source, p.id, 'repair' AS kind, p.uploaded_at AS at, "
+            "COALESCE(r.number, '') AS room, a.full_name AS who, a.id AS "
+            "who_id, t.title AS what FROM "
+            "ticket_photos p JOIN tickets t ON t.id=p.ticket_id LEFT JOIN "
+            "rooms r ON r.id=t.room_id JOIN accounts a ON a.id=p.uploaded_by "
+            "WHERE p.hotel_id=? AND p.uploaded_at>=? AND p.uploaded_at<?")
+        args += [hid, start, end]
+    if kind in ("", "found") and roles_mod.has_cap(account,
+                                                   "lostfound.view"):
+        parts.append(
+            "SELECT 'found' AS source, p.id, 'found' AS kind, p.uploaded_at AS at, "
+            "COALESCE(r.number, '') AS room, a.full_name AS who, a.id AS "
+            "who_id, l.description AS what FROM "
+            "lostfound_photos p JOIN lost_found l ON l.id=p.item_id LEFT JOIN "
+            "rooms r ON r.id=l.room_id JOIN accounts a ON a.id=p.uploaded_by "
+            "WHERE p.hotel_id=? AND p.uploaded_at>=? AND p.uploaded_at<?")
+        args += [hid, start, end]
+    if not parts:
+        return [], 0
+    sql = "SELECT * FROM (%s) WHERE 1=1" % " UNION ALL ".join(parts)
+    if room:
+        sql += " AND room=?"
+        args.append(str(room).strip()[:20])
+    if person:
+        sql += " AND who_id=?"
+        args.append(int(person))
+    total = conn.execute("SELECT COUNT(*) FROM (%s)" % sql,
+                         args).fetchone()[0]
+    sql += " ORDER BY at %s, id %s LIMIT ? OFFSET ?" % (
+        ("DESC",) * 2 if newest else ("ASC",) * 2)
+    rows = conn.execute(sql, args + [int(limit), int(offset)]).fetchall()
+    return rows, total
+
+
+def photo_file_row(conn, account, source, photo_id):
+    """The stored file of one photo from the feed, with the same rights."""
+    table = {"clean": ("clean_photos", "photos.view"),
+             "ticket": ("ticket_photos", "tickets.view"),
+             "found": ("lostfound_photos", "lostfound.view")}.get(source)
+    if table is None:
+        raise LookupError("photo")
+    require_cap(account, table[1])
+    row = conn.execute("SELECT * FROM %s WHERE id=? AND hotel_id=?"
+                       % table[0], (int(photo_id),
+                                    account["hotel_id"])).fetchone()
+    if row is None:
+        raise LookupError("photo")
+    return row
+
+
 # --------------------------------------------------------------- day log
 
 def day_log(conn, account, day, person_id=None, time_from=None,

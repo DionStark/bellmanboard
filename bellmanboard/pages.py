@@ -993,38 +993,153 @@ def act_photo_upload(req):
     raise Redirect(req.h._back_target(req.path), ("ok", _("Photo saved.")))
 
 
+PHOTO_KIND_LABELS = {"before": "Before cleaning", "after": "After cleaning",
+                     "inspection": "Room check", "repair": "Repair",
+                     "found": "Lost & found"}
+PHOTO_KIND_COLOURS = {"before": "#9aa6bb", "after": "#177a45",
+                      "inspection": "#2f5aa8", "repair": "#d97316",
+                      "found": "#64449b"}
+PHOTOS_PER_PAGE = 60
+
+
 def page_photos(req):
-    acc, conn = req.account, req.conn
-    day = req.query.get("date") or req.today()
-    room = req.query.get("room", "")
-    rows = services.list_photos(conn, acc, day, room or None)
-    groups = {}
-    for p in rows:
-        groups.setdefault((p["date"], p["room_number"]), []).append(p)
-    out = []
-    for (d, number), group in groups.items():
-        imgs = "".join(
-            '<figure class="photo"><a href="/photos/file/%d"><img src="'
-            '/photos/file/%d" alt="%s" loading="lazy"></a><figcaption '
-            'class="sub">%s · %s</figcaption></figure>'
-            % (p["id"], p["id"], esc(p["phase"]), esc(_(p["phase"].title())),
-               esc(p["uploader_name"])) for p in group)
-        out.append(card('<div class="photo-grid grid grid-4">%s</div>' % imgs,
-                        "%s %s · %s" % (_("Room"), number, d)))
-    form = ('<form method="get" action="/photos" style="display:flex;gap:'
-            '10px;align-items:end;flex-wrap:wrap">%s%s<button class="btn '
-            'navy" type="submit">%s</button></form>'
-            % (field(_("Date"), '<input type="date" name="date" value="%s">'
-                     % esc(day)),
-               field(_("Room"), '<input name="room" value="%s" '
-                     'style="width:100px">' % esc(room)), esc(_("Show"))))
-    return req.page(_("Photos"), form + ("".join(out) or card(
-        '<div class="empty-note">%s</div>' % esc(_("No photos.")))))
+    """All photos sorted by date and time (newest or oldest first), with
+    the calendar for the period and filters by type, room and person."""
+    from urllib.parse import urlencode
+    acc, conn, q = req.account, req.conn, req.query
+    today = req.today()
+    d_from = services._date(q.get("from") or q.get("date") or today)
+    d_to = services._date(q.get("to") or q.get("date") or today)
+    if d_from > d_to:
+        raise ValueError(_("The start date is after the end date."))
+    kind = q.get("kind", "")
+    kind = kind if kind in services.PHOTO_KINDS else ""
+    room = q.get("room", "").strip()[:20]
+    who = q.get("who", "")
+    who = int(who) if who.isdigit() else None
+    newest = q.get("order", "") != "old"
+    page = max(1, int(q["page"])) if q.get("page", "").isdigit() else 1
+    rows, total = services.photo_feed(
+        conn, acc, d_from, d_to, kind, room, who, newest,
+        PHOTOS_PER_PAGE, (page - 1) * PHOTOS_PER_PAGE)
+    base = {"from": d_from, "to": d_to}
+    for k, v in (("kind", kind), ("room", room), ("who", who),
+                 ("order", "" if newest else "old")):
+        if v:
+            base[k] = v
+
+    def href(**over):
+        params = dict(base)
+        params.update(over)
+        return "/photos?" + urlencode({k: v for k, v in params.items()
+                                       if v not in ("", None)})
+    people = conn.execute(
+        "SELECT id, full_name FROM accounts WHERE hotel_id=? AND id IN ("
+        "SELECT uploaded_by FROM clean_photos WHERE hotel_id=? UNION "
+        "SELECT uploaded_by FROM ticket_photos WHERE hotel_id=? UNION "
+        "SELECT uploaded_by FROM lostfound_photos WHERE hotel_id=?) "
+        "ORDER BY full_name", (acc["hotel_id"],) * 4).fetchall()
+    filters = (
+        '<form method="get" action="/photos" style="display:flex;gap:10px;'
+        'align-items:end;flex-wrap:wrap"><input type="hidden" name="from" '
+        'value="%s"><input type="hidden" name="to" value="%s">%s%s%s%s'
+        '<button class="btn navy" type="submit">%s</button></form>' % (
+            esc(d_from), esc(d_to),
+            field(_("Type"), '<select name="kind"><option value="">%s'
+                  '</option>%s</select>' % (esc(_("All photos")), "".join(
+                      '<option value="%s"%s>%s</option>' % (
+                          k, " selected" if k == kind else "",
+                          esc(_(PHOTO_KIND_LABELS[k])))
+                      for k in services.PHOTO_KINDS))),
+            field(_("Room"), '<input name="room" value="%s" style="width:'
+                  '90px">' % esc(room)),
+            field(_("Who took it"), '<select name="who"><option value="">%s'
+                  '</option>%s</select>' % (esc(_("Everyone")), "".join(
+                      '<option value="%d"%s>%s</option>' % (
+                          p["id"], " selected" if p["id"] == who else "",
+                          esc(p["full_name"])) for p in people))),
+            field(_("Order"), '<select name="order"><option value="">%s'
+                  '</option><option value="old"%s>%s</option></select>' % (
+                      esc(_("Newest first")),
+                      "" if newest else " selected",
+                      esc(_("Oldest first")))),
+            esc(_("Show"))))
+    days, order = {}, []
+    for r in rows:
+        local = clock.to_local(conn, acc["hotel_id"], r["at"])
+        day = local.date().isoformat() if local else ""
+        if day not in days:
+            days[day] = []
+            order.append(day)
+        days[day].append((local.strftime("%H:%M") if local else "", r))
+    blocks = []
+    for day in order:
+        figs = []
+        for hm, r in days[day]:
+            label = _(PHOTO_KIND_LABELS.get(r["kind"], r["kind"]))
+            colour = PHOTO_KIND_COLOURS.get(r["kind"], "#8494ad")
+            url = "/photos/file/%d?src=%s" % (r["id"], r["source"])
+            where = (_("Room %s") % r["room"]) if r["room"] else ""
+            what = r["what"] or ""
+            if r["source"] == "clean":
+                what = _({"checkout": "Check-out", "stayover": "Stayover",
+                          "stayover_full": "Stayover", "arrival": "Arrival"}
+                         .get(what, what.replace("_", " ").title()))
+            figs.append(
+                '<figure style="margin:0"><a href="%s" target="_blank" rel="'
+                'noopener"><img src="%s" alt="%s" loading="lazy" style="'
+                'width:100%%;aspect-ratio:4/3;object-fit:cover;border-radius'
+                ':8px;display:block;background:#eef1f6"></a><figcaption '
+                'style="margin-top:6px;line-height:1.35"><b style="font-size'
+                ':15px">%s</b> <span class="pill" style="background:%s;color'
+                ':#fff">%s</span><div class="sub">%s%s</div><div class="sub">'
+                '%s</div></figcaption></figure>' % (
+                    url, url, esc(label), esc(hm), colour, esc(label),
+                    esc(where), (" · " + esc(what[:60])) if what else "",
+                    esc(r["who"])))
+        blocks.append(card('<div style="display:grid;grid-template-columns:'
+                           'repeat(auto-fill,minmax(170px,1fr));gap:14px">'
+                           '%s</div>' % "".join(figs), _day_title(day),
+                           _("%d photos") % len(figs)))
+    pages = (total + PHOTOS_PER_PAGE - 1) // PHOTOS_PER_PAGE
+    nav = ""
+    if pages > 1:
+        nav = '<div class="mt" style="display:flex;gap:8px;align-items:' \
+              'center">%s<span class="sub">%s</span>%s</div>' % (
+                  '<a class="btn" href="%s">← %s</a>' % (
+                      esc(href(page=page - 1)), esc(_("Previous")))
+                  if page > 1 else "",
+                  esc(_("Page %d of %d") % (page, pages)),
+                  '<a class="btn" href="%s">%s →</a>' % (
+                      esc(href(page=page + 1)), esc(_("Next")))
+                  if page < pages else "")
+    note = '<div class="sub mt">%s</div>' % esc(
+        _("%d photos in the period. Cleaning, check and repair photos are "
+          "kept 7 days.") % total)
+    body = (_period_form("/photos", d_from, d_to, req) +
+            card(filters) + note +
+            ("".join(blocks) or card('<div class="empty-note">%s</div>'
+                                     % esc(_("No photos.")))) + nav)
+    return req.page(_("Photos"), body, subtitle="%s — %s" % (d_from, d_to))
+
+
+def _day_title(day):
+    try:
+        d = date_cls.fromisoformat(day)
+    except ValueError:
+        return day
+    return "%s, %d %s %d" % (_(d.strftime("%A")), d.day,
+                             _(_MONTHS[d.month - 1]), d.year)
 
 
 def photo_file(req):
-    photo = services.get_photo(req.conn, req.account,
-                               req.int_param("id"))
+    src = req.query.get("src", "clean")
+    if src == "clean":
+        photo = services.get_photo(req.conn, req.account,
+                                   req.int_param("id"))
+    else:
+        photo = services.photo_file_row(req.conn, req.account, src,
+                                        req.int_param("id"))
     path = os.path.join(req.h.server.app.storage_dir,
                         os.path.basename(photo["stored_name"]))
     if not os.path.isfile(path):
@@ -1203,8 +1318,9 @@ def _period_form(action, d_from, d_to, req=None):
     from urllib.parse import urlencode
     keep = {}
     q = req.query if req is not None else {}
-    if q.get("room"):
-        keep["room"] = q["room"]
+    for key in ("room", "kind", "who", "order"):
+        if q.get(key):
+            keep[key] = q[key]
 
     def href(**params):
         params.update(keep)
