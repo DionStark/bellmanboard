@@ -92,6 +92,16 @@ error page shows a request ID; Operator → System → "Find by request ID"
 opens the recorded error with a plain cause and what to do.
 
 ## Automatic updates from GitHub
+Simplest way (no GitHub secrets): the server checks `main` every 5 minutes.
+```bash
+sudo cp deploy/bellmanboard-update.service deploy/bellmanboard-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now bellmanboard-update.timer
+journalctl -u bellmanboard-update -n 30     # what the last update did
+```
+It needs the read-only deploy key and the sudoers line below; the
+GitHub Actions SSH key is then not needed.
+
+The other way, push-triggered:
 Every push to `main` runs the tests on GitHub and then calls the server
 over SSH. The key may only run `deploy/update.sh` (forced command), which:
 backs up and verifies -> fetches `main` -> runs the tests on the server ->
