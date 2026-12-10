@@ -769,7 +769,8 @@ def make_handler(app):
             path = self.path.split("?", 1)[0]
             app_page = path.startswith(("/hk", "/inspect", "/fix",
                                         "/notifications", "/sw.js",
-                                        "/rooms/tv")) or path == "/m" or \
+                                        "/rooms/tv")) or path in (
+                                            "/m", "/me") or \
                 path.startswith("/m/")
             self.send_header(
                 "Content-Security-Policy",

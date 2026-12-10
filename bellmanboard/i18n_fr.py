@@ -1320,6 +1320,10 @@ FR_EXTRA.update({
         "Les autres marquent « corrigé » avec une photo. La personne ou le "
         "service et leur responsable sont avertis ; vous voyez quand c'est "
         "corrigé.",
+    "Account": "Compte", "Your shift is still running. End the shift "
+    "first, or it keeps counting after you sign out.":
+        "Votre service est toujours en cours. Terminez-le d'abord, sinon "
+        "il continue de compter après la déconnexion.",
     "Hotel card": "Fiche hôtel", "Full hotel card": "Fiche complète",
     "Contract ends": "Fin du contrat", "Payment": "Paiement",
     "Active in 7 days": "Actifs sur 7 jours", "Open repairs":

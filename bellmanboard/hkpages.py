@@ -62,7 +62,7 @@ body{background:#eef1f6;color:#1b2a47;font:16px/1.45 "IBM Plex Sans",-apple-syst
 .top .mark{width:34px;height:34px;border-radius:9px;background:#b98c2e;color:#0d2149;font:700 14px "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
 .top .ttl{flex:1;min-width:0}.top .ttl b{display:block;font-size:16px}.top .ttl span{display:block;font-size:13px;color:#c9d3e6}
 .top a.back{color:#fff;display:flex;width:44px;height:44px;align-items:center;margin-left:-10px}
-.av{width:36px;height:36px;border-radius:50%;background:#2f5aa8;display:flex;align-items:center;justify-content:center;font-weight:600}
+.av{width:44px;height:44px;border-radius:50%;background:#2f5aa8;color:#fff;text-decoration:none;display:flex;align-items:center;justify-content:center;font-weight:600;flex:none}
 .main{flex:1;padding:22px 18px;display:flex;flex-direction:column;gap:16px}
 .foot{padding:12px 18px 22px;display:flex;flex-direction:column;gap:10px;position:sticky;bottom:0;background:#eef1f6}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -242,7 +242,7 @@ def _top(req, status=None, back=None, title=None):
             % (back, esc(_("Back")), ic("back", 24))) if back else \
         '<span class="mark">BB</span>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<span class="av" aria-label="%s">%s</span></header>'
+            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title or acc.get("hotel_name") or ""),
                ('<span>%s</span>' % esc(status)) if status else "",
                esc(acc["full_name"]), esc(acc["full_name"][:1].upper())))

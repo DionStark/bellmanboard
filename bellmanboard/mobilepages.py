@@ -84,7 +84,7 @@ def _top(req, title, back="/m", status=None):
             % (back, esc(_("Back")), ic("back", 24))) if back else \
         '<span class="mark">BB</span>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<span class="av" aria-label="%s">%s</span></header>'
+            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title), ('<span>%s</span>' % esc(status))
                if status else "", esc(acc["full_name"]),
                esc(acc["full_name"][:1].upper())))
@@ -262,6 +262,63 @@ def _desktop_home(acc):
     home = home_for(acc)
     return "/rooms" if home in ("/m", "/fix") and \
         roles_mod.has_cap(acc, "rooms.view") else home
+
+
+# --------------------------------------------------------------- account
+
+def page_me(req):
+    """The circle with the initial, top right of every phone screen:
+    who is signed in, language, sign out (owner, 09.12: there was no
+    visible way out on the phone)."""
+    acc, conn = req.account, req.conn
+    from . import hk, i18n
+    hkapp = acc["role"] in roles_mod.NO_PANEL
+    shift = hk.open_shift(conn, acc) if hkapp and acc["hotel_id"] else None
+    lang = i18n.get_lang()
+    home = "/hk" if hkapp else ("/fix" if acc["role"] == "MAINTENANCE"
+                                else "/m")
+    body = ('<div class="card pad center"><div class="av" style="width:72px;'
+            'height:72px;font-size:28px;margin:0 auto 10px">%s</div><h1 '
+            'style="font-size:22px">%s</h1><p class="muted" style="margin:6px'
+            ' 0 0">%s%s</p></div>'
+            % (esc(acc["full_name"][:1].upper()), esc(acc["full_name"]),
+               esc(_(roles_mod.title(acc["role"]))),
+               (" · " + esc(acc.get("hotel_name") or ""))
+               if acc.get("hotel_name") else ""))
+    rows = []
+    if acc["hotel_id"]:
+        rows.append(_row("/notifications" if hkapp else "/m/notes",
+                         esc(_("Messages"))))
+    rows.append(
+        '<form method="post" action="/me/lang">%s<input type="hidden" name='
+        '"lang" value="%s"><button class="row" type="submit"><span class="t"'
+        '>%s<span class="muted small" style="display:block;font-weight:400">'
+        '%s</span></span></button></form>'
+        % (csrf_field(acc), "fr" if lang == "en" else "en",
+           esc(_("Language")), "English → Français" if lang == "en"
+           else "Français → English"))
+    if not hkapp:
+        rows.append(_row(_desktop_home(acc), esc(_("Full panel"))))
+    body += '<div class="card list">%s</div>' % "".join(rows)
+    foot = ""
+    if shift:
+        body += ('<div class="flash err">%s</div>' % esc(_(
+            "Your shift is still running. End the shift first, or it keeps "
+            "counting after you sign out.")))
+        foot += _post(acc, "/hk/shift/end", _("End Shift"), "btn gold",
+                      icon="power")
+    foot += _post(acc, "/logout", _("Sign out"), "btn red", icon="out")
+    return _screen(req, body, _("Account"), back=home, foot=foot)
+
+
+def act_me_lang(req):
+    lang = req.f("lang")
+    if lang not in ("en", "fr"):
+        raise ValueError("bad language")
+    req.conn.execute("UPDATE accounts SET lang=? WHERE id=?",
+                     (lang, req.account["id"]))
+    req.conn.commit()
+    raise Redirect("/me")
 
 
 # ----------------------------------------------------------------- rooms
@@ -1058,6 +1115,8 @@ def panel_remarks(req):
 
 def register(app):
     app.add(G, "/m", "AUTH", page_home)
+    app.add(G, "/me", "AUTH", page_me)
+    app.add(P, "/me/lang", "AUTH", act_me_lang)
     app.add(G, "/m/state", "AUTH", page_state)
     app.add(G, "/m/rooms", "HOTEL:rooms.view", page_rooms)
     app.add(G, r"/m/rooms/(?P<id>\d+)", "HOTEL:rooms.view", page_room)

@@ -17,7 +17,7 @@ def _top(req, title, back=None, status=None):
             % (back, esc(_("Back")), ic("back", 24))) if back else \
         '<span class="mark">BB</span>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<span class="av" aria-label="%s">%s</span></header>'
+            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title), ('<span>%s</span>' % esc(status))
                if status else "", esc(acc["full_name"]),
                esc(acc["full_name"][:1].upper())))
