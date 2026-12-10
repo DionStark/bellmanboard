@@ -468,7 +468,13 @@ its own two-factor applies. Lockout after failed passwords stays.
    the hotel card). Managers still upload the day file on Day when the
    PMS source is a manual file. Bug: browser autofill puts the login into
    "Address or folder" and a password into "Authorization header" —
-   autocomplete off on those fields.
+   autocomplete off on those fields. **Autofill bug built (Miko,
+   09.12):** the PMS connection form and the write-back form in
+   `adminpages._pms_block` now carry `autocomplete="off"`, the
+   "Address or folder" field too, and the "Authorization header"
+   password field uses `autocomplete="new-password"`, so browsers no
+   longer drop the sign-in into the PMS fields. Covered by
+   `tests/test_owner_0912b.py`.
 2. **Audit log readable**: one line per event in plain words ("20:13 ·
    Rodion (Owner) ran the check of Audit Test Hotel"), owner's local time,
    grouped by day, icon/colour per kind (sign-in, staff, settings, checks,

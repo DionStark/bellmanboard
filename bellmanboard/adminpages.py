@@ -489,7 +489,8 @@ def _pms_block(req, hotel_id, back):
          pill(r["status"], "green" if r["status"] == "ok" else "red"),
          esc(r["detail"])] for r in pms.sync_log(conn, hotel_id, 8)])
     form = (
-        '<form method="post" action="/pms/save">%s<input type="hidden" '
+        '<form method="post" action="/pms/save" autocomplete="off">%s'
+        '<input type="hidden" '
         'name="hotel" value="%d"><input type="hidden" name="back" value="%s">'
         '<div class="grid grid-3">%s%s%s%s%s%s</div><div class="grid grid-3">'
         '%s%s%s%s%s%s%s%s%s</div>%s<label><input type="checkbox" name="active" '
@@ -503,11 +504,12 @@ def _pms_block(req, hotel_id, back):
                [("upload", _("File upload")), ("url", _("HTTPS address")),
                 ("folder", _("Drop folder"))], c["source"] if c
                else "upload")),
-           field(_("Address or folder"), '<input name="location" value="%s">'
+           field(_("Address or folder"), '<input name="location" '
+                 'autocomplete="off" value="%s">'
                  % esc(c["location"] if c else "")),
            field(_("Authorization header"), '<input type="password" '
-                 'name="secret" placeholder="%s">' % esc(
-                     _("unchanged") if c and c["secret"] else "")),
+                 'name="secret" autocomplete="new-password" placeholder="%s">'
+                 % esc(_("unchanged") if c and c["secret"] else "")),
            field(_("Format"), '<select name="format">%s</select>' % options(
                [("csv", "CSV"), ("json", "JSON")], c["format"] if c
                else "csv")),
@@ -558,7 +560,8 @@ def _pms_block(req, hotel_id, back):
                                                            "yet."))
         wb = (
             '<h3 class="mt">%s</h3><p class="sub">%s</p><form method="post" '
-            'action="/pms/writeback">%s<input type="hidden" name="hotel" '
+            'action="/pms/writeback" autocomplete="off">%s'
+            '<input type="hidden" name="hotel" '
             'value="%d"><input type="hidden" name="back" value="%s"><div '
             'class="grid grid-3">%s%s%s</div><label><input type="checkbox" '
             'name="enabled" value="1"%s> %s</label> <button class="btn navy" '
@@ -569,8 +572,8 @@ def _pms_block(req, hotel_id, back):
                 "and {status} (clean, inspected, dirty) in the address or "
                 "the body. The Authorization header above is used.")),
                csrf_field(acc), hotel_id, esc(back),
-               field(_("Address"), '<input name="url" value="%s" '
-                     'placeholder="https://…/rooms/{room}/status">'
+               field(_("Address"), '<input name="url" autocomplete="off" '
+                     'value="%s" placeholder="https://…/rooms/{room}/status">'
                      % esc(c["writeback_url"])),
                field(_("Method"), '<select name="method">%s</select>'
                      % options([(m, m) for m in ("POST", "PUT", "PATCH")],
