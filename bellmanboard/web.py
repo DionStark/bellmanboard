@@ -243,6 +243,10 @@ NAV = [
      "fom-handover", "Operations"),
     ("/reports", "Reports", "reports.view", "gm-reports", "Management"),
     ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
+    ("/stats/housekeepers", "Housekeepers", "stats.person", "gm-analytics",
+     "Management"),
+    ("/stats/ops", "Operations", "stats.view", "gm-analytics",
+     "Management"),
     ("/history", "History", "history.view", "gm-reports", "Management"),
     ("/staff", "Staff", "staff.view", "gm-people", "Management"),
     ("/staffing", "Staffing", "staffing.approve", "gm-people",
@@ -305,7 +309,8 @@ NAV_GROUPS = [
                              "/room-stock"]),
     ("People", "gm-people", ["/staff", "/staffing", "/training",
                              "/timesheets", "/payroll"]),
-    ("Reports", "gm-analytics", ["/stats", "/reports", "/history"]),
+    ("Reports", "gm-analytics", ["/stats", "/stats/housekeepers",
+                                 "/stats/ops", "/reports", "/history"]),
     ("Settings", "gm-settings", ["/settings"]),
     ("Chain", "owner-hotels", ["/admin/hotels", "/admin/operators"]),
     ("System", "owner-system", ["/operator", "/operator/hotel-checks",
@@ -822,9 +827,10 @@ class App:
         hkpages.register(self)
         inspectpages.register(self)
         fixpages.register(self)
-        from . import mobilepages, stockpages
+        from . import insightpages, mobilepages, stockpages
         mobilepages.register(self)
         stockpages.register(self)
+        insightpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)

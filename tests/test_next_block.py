@@ -311,6 +311,41 @@ class NextBlockTest(unittest.TestCase):
             stock.request(self.conn, self.a("gm_b"), "", item, 1)
 
 
+    def test_housekeeper_efficiency_and_pauses(self):
+        """Owner 09.12: fast rooms but a long pause after -- it shows."""
+        from bellmanboard import insights
+        from datetime import timedelta
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "rooms")
+        t0 = clock.now_utc()
+        sid = self.conn.execute("SELECT id FROM shifts").fetchone()[0]
+        self.conn.execute("UPDATE shifts SET started_at=? WHERE id=?",
+                          (clock.iso(t0 - timedelta(minutes=120)), sid))
+        for i, (a, b) in enumerate(((115, 95), (40, 20))):  # 55 min pause
+            dr = self.board[["101", "102"][i]]
+            self.conn.execute(
+                "INSERT INTO cleaning_sessions(hotel_id, day_room_id, "
+                "cleaner_id, recorded_by, started_at, finished_at) VALUES "
+                "(?,?,?,?,?,?)", (self.ids["hotel"], dr["id"],
+                                  self.ids["maria"], self.ids["maria"],
+                                  clock.iso(t0 - timedelta(minutes=a)),
+                                  clock.iso(t0 - timedelta(minutes=b))))
+        self.conn.commit()
+        day = services.today(self.conn, maria)
+        e = insights.efficiency(self.conn, self.ids["hotel"], day, day)
+        me = e[self.ids["maria"]]
+        self.assertEqual(me["gaps"][0]["minutes"], 55)
+        self.assertEqual((me["gaps"][0]["after"], me["gaps"][0]["before"]),
+                         ("101", "102"))
+        self.assertEqual(me["useful_pct"], 33)          # 40 of 120 min
+        # 20 min with no room now -> supervisors told once
+        self.assertEqual(insights.alert_long_pauses(self.conn), 1)
+        self.assertEqual(insights.alert_long_pauses(self.conn), 0)
+        self.assertTrue(self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=? AND text "
+            "LIKE 'Maria%no room%'", (self.ids["hks"],)).fetchone()[0])
+
+
 class PhoneScreensTest(unittest.TestCase):
     def setUp(self):
         self.conn, self.ids = make_fixture()
@@ -335,7 +370,8 @@ class PhoneScreensTest(unittest.TestCase):
         cases = {
             "gm@test.example": ["/m", "/m/rooms", "/m/remark", "/m/remarks",
                                 "/m/tickets", "/m/requests", "/m/audit",
-                                "/night-audit", "/remarks"],
+                                "/night-audit", "/remarks", "/stats/ops",
+                                "/stats/housekeepers", "/menu", "/me"],
             "na@test.example": ["/m", "/m/audit", "/m/requests",
                                 "/m/tickets", "/m/rooms", "/night-audit"],
             "gss@test.example": ["/m", "/m/requests", "/m/rooms",

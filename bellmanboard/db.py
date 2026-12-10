@@ -51,7 +51,9 @@ CREATE TABLE IF NOT EXISTS hotels (
     sso_enabled INTEGER NOT NULL DEFAULT 0,
     chain_id INTEGER REFERENCES chains(id),    -- NULL: independent hotel
     day_report_time TEXT NOT NULL DEFAULT '23:30', -- GM summary, local
-    request_minutes INTEGER NOT NULL DEFAULT 20    -- guest request deadline
+    request_minutes INTEGER NOT NULL DEFAULT 20,   -- guest request deadline
+    avg_room_rate REAL NOT NULL DEFAULT 0,         -- for lost revenue (OOO)
+    gap_alert_minutes INTEGER NOT NULL DEFAULT 20  -- pause between rooms
 );
 
 -- Out-of-order history: one row per period a room was out of service
@@ -777,7 +779,8 @@ CREATE TABLE IF NOT EXISTS shifts (
     start_lng REAL,
     start_accuracy REAL,
     start_distance_m INTEGER,
-    start_geo TEXT NOT NULL DEFAULT ''          -- ok far denied none unset
+    start_geo TEXT NOT NULL DEFAULT '',         -- ok far denied none unset
+    gap_notified_for TEXT                       -- pause already reported
 );
 
 -- A manager sends a housekeeper to help on another's room (rush).
@@ -1299,7 +1302,17 @@ def _m16_stock(conn):
                          % (col, decl))
 
 
-SCHEMA_VERSION = 16
+def _m17_insights(conn):
+    for table, col, decl in (
+            ("hotels", "avg_room_rate", "REAL NOT NULL DEFAULT 0"),
+            ("hotels", "gap_alert_minutes", "INTEGER NOT NULL DEFAULT 20"),
+            ("shifts", "gap_notified_for", "TEXT")):
+        if col not in _columns(conn, table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                         % (table, col, decl))
+
+
+SCHEMA_VERSION = 17
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1309,7 +1322,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (13, [_m13_remark_place]),
               (14, [_m14_no_two_factor]),
               (15, [_m15_guest_requests]),
-              (16, [_m16_stock])]
+              (16, [_m16_stock]),
+              (17, [_m17_insights])]
 
 
 def _columns(conn, table):

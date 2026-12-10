@@ -2007,6 +2007,8 @@ def page_stats_housekeepers(req):
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
     rows = stats.housekeeper_stats(conn, acc["hotel_id"], d_from, d_to)
+    from . import insights
+    eff = insights.efficiency(conn, acc["hotel_id"], d_from, d_to)
     avg = stats.team_average(rows)
     work = [r for r in rows if r["cleans"] or r["hours"]]
     link = lambda r: '<a href="/stats/person/%d?from=%s&to=%s">%s</a>' % (
@@ -2022,8 +2024,24 @@ def page_stats_housekeepers(req):
                                                r["returned_pct"]),
         str(r["rooms_per_hour"] or "—"), str(r["hours"]),
         str(r["overtime_hours"]), str(r["help_sessions"]),
-        "%s / %s" % (r["dnd"], r["guests_in"]), str(r["auto_closed"])]
+        "%s / %s" % (r["dnd"], r["guests_in"]), str(r["auto_closed"]),
+        ("%s%%" % eff[r["id"]]["useful_pct"]) if eff.get(r["id"]) and
+        eff[r["id"]]["useful_pct"] else "—",
+        str(eff[r["id"]]["between"]) if eff.get(r["id"]) else "—",
+        str(eff[r["id"]]["breaks"]) if eff.get(r["id"]) else "—"]
         for r in rows]
+    pauses = sorted(((g, e["name"]) for e in eff.values()
+                     for g in e["gaps"]), key=lambda x: -x[0]["minutes"])
+    pause_rows = [[esc(n), esc(g["date"]), "<b>%d</b>" % g["minutes"],
+                   esc("%s → %s" % (clock.local_hm(conn, acc["hotel_id"],
+                                                   g["from"]),
+                                    clock.local_hm(conn, acc["hotel_id"],
+                                                   g["to"]))),
+                   esc("%s → %s" % (g["after"] or _("shift start"),
+                                    g["before"]))]
+                  for g, n in pauses[:20]]
+    useful = [(e["name"], e["useful_pct"], e["color"]) for e in eff.values()
+              if e["useful_pct"]]
     body = (_period_form("/stats/housekeepers", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % _kpis([
                 (_("Housekeepers working"), len(work), _("in the period")),
@@ -2057,9 +2075,31 @@ def page_stats_housekeepers(req):
                         _("Within standard"), _("Sent back"),
                         _("Rooms / hour"), _("Hours"), _("Overtime, h"),
                         _("Helped others"), _("DND / guests in"),
-                        _("Shifts closed by the system")], table_rows,
-                       _("Nothing found.")), _("All housekeepers")))
-    return req.page(_("Statistics by housekeeper"), body, active="/stats",
+                        _("Shifts closed by the system"), _("Useful time"),
+                        _("Between rooms, min"), _("Breaks, min")],
+                       table_rows, _("Nothing found.")), _("All housekeepers"))
+            + '<div class="grid grid-2">%s%s</div>' % (
+                card(bar_chart(useful, "%"), _("Useful time of the shift"),
+                     _("cleaning, helping, laundry and public areas ÷ hours "
+                       "worked (breaks not counted)")),
+                card(table([_("Housekeeper"), _("Day"), _("Minutes"),
+                            _("From → to"), _("Rooms")], pause_rows,
+                           _("No pauses of %d minutes or more.")
+                           % insights.GAP_MIN), _("Longest pauses between "
+                                                  "rooms")))
+            + (card('<form method="post" action="/stats/gap-alert" class="'
+                    'inline">%s<input type="number" name="minutes" min="0" '
+                    'max="240" value="%d" style="width:90px"> <button class='
+                    '"btn small" type="submit">%s</button></form>' % (
+                        csrf_field(acc), insights.gap_alert_minutes(
+                            conn, acc["hotel_id"]), esc(_("Save"))),
+                    _("Alert after a pause between rooms, minutes"),
+                    _("The housekeeping supervisors get a notification when "
+                      "a housekeeper has had no room for this long (0 = "
+                      "off)."))
+               if roles_mod.has_cap(acc, "settings.manage") else ""))
+    return req.page(_("Statistics by housekeeper"), body,
+                    active="/stats/housekeepers",
                     subtitle="%s — %s" % (d_from, d_to),
                     head_actions='<a class="btn" href="/stats?from=%s&to=%s">'
                     '%s</a>' % (esc(d_from), esc(d_to), esc(_("Team"))))
@@ -2093,6 +2133,20 @@ def _housekeeper_page(req, person, d_from, d_to):
         (_("Helped others"), p["help_sessions"],
          _("%s min of help") % p["help_minutes"]),
     ])
+    from . import insights
+    e = insights.efficiency(conn, acc["hotel_id"], d_from, d_to,
+                            person["id"]).get(person["id"])
+    if e:
+        kpi += _kpis([
+            (_("Useful time"), "%s%%" % e["useful_pct"] if e["useful_pct"]
+             else "—", _("of %d min worked") % e["worked"]),
+            (_("Between rooms"), "%d min" % e["between"],
+             _("%d pauses of %d+ min") % (len(e["gaps"]), insights.GAP_MIN)),
+            (_("Breaks"), "%d min" % e["breaks"], ""),
+            (_("Longest pause"), "%d min" % e["gaps"][0]["minutes"]
+             if e["gaps"] else "—", ("%s → %s" % (
+                 e["gaps"][0]["after"] or _("shift start"),
+                 e["gaps"][0]["before"])) if e["gaps"] else "")])
     kinds = sorted(p["by_kind"].items())
     by_kind = card(table(
         [_("Type"), _("Rooms"), _("Avg, min"), _("Standard, min")],
@@ -2113,6 +2167,14 @@ def _housekeeper_page(req, person, d_from, d_to):
         [esc(_("Rooms sent back")), esc(", ".join(
             "%s (%s)" % (n, d[5:]) for d, n in p["returned_rooms"][:30])
             or "—")]]), _("Other"))
+    if e and e["gaps"]:
+        other += card(table([_("Day"), _("Minutes"), _("From → to"),
+                             _("Rooms")], [[
+            esc(g["date"]), "<b>%d</b>" % g["minutes"],
+            esc("%s → %s" % (clock.local_hm(conn, acc["hotel_id"], g["from"]),
+                             clock.local_hm(conn, acc["hotel_id"], g["to"]))),
+            esc("%s → %s" % (g["after"] or _("shift start"), g["before"]))]
+            for g in e["gaps"][:20]]), _("Longest pauses between rooms"))
     body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to,
                          req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi +
