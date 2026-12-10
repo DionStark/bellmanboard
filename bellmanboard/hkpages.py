@@ -59,7 +59,7 @@ CSS = """
 body{background:#eef1f6;color:#1b2a47;font:16px/1.45 "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
 .app{max-width:520px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
 .top{background:#0d2149;color:#fff;padding:14px 18px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:2}
-.top .mark{width:34px;height:34px;border-radius:9px;background:#b98c2e;color:#0d2149;font:700 14px ui-monospace,monospace;display:flex;align-items:center;justify-content:center}
+.top .mark{width:34px;height:34px;border-radius:9px;background:#b98c2e;color:#0d2149;font:700 14px "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
 .top .ttl{flex:1;min-width:0}.top .ttl b{display:block;font-size:16px}.top .ttl span{display:block;font-size:13px;color:#c9d3e6}
 .top a.back{color:#fff;display:flex;width:44px;height:44px;align-items:center;margin-left:-10px}
 .av{width:36px;height:36px;border-radius:50%;background:#2f5aa8;display:flex;align-items:center;justify-content:center;font-weight:600}
@@ -80,8 +80,8 @@ form{margin:0}
 .pad{padding:20px}.center{text-align:center}
 h1{margin:0;font-size:26px;line-height:1.25;color:#0d2149}
 .muted{color:#5d6d88}.small{font-size:14px}
-.big{font:600 84px/1 ui-monospace,"IBM Plex Mono",monospace;color:#0d2149;margin:10px 0 12px}
-.mid{font:600 64px/1 ui-monospace,"IBM Plex Mono",monospace;color:#0d2149;margin:8px 0 10px}
+.big{font:600 84px/1 "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;color:#0d2149;margin:10px 0 12px}
+.mid{font:600 64px/1 "IBM Plex Sans",-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;color:#0d2149;margin:8px 0 10px}
 .chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#e6edf8;color:#2f5aa8;font-weight:600;font-size:13px}
 .chip.gold{background:#f8efdb;color:#7a5406}.chip.green{background:#e5f3ea;color:#177a45}.chip.gray{background:#edf0f5;color:#5d6d88}
 .row{display:flex;align-items:center;gap:14px;min-height:58px;padding:0 16px;border-bottom:1px solid #e7ecf3;text-decoration:none;color:#1b2a47;font-size:17px;font-weight:500;width:100%;background:none;border-left:0;border-right:0;border-top:0;font-family:inherit;text-align:left;cursor:pointer}
@@ -130,6 +130,47 @@ def _notes_banner(req):
     return "".join(out)
 
 
+def _remark_cards(req):
+    """Photo remarks for the housekeeper: a room sent back ("redo room
+    105: ...") and remarks without a room, each closed with a photo."""
+    acc = req.account
+    if acc is None or acc.get("role") not in roles_mod.NO_PANEL or \
+            req.path != "/hk":
+        return ""
+    from . import remarks
+    out = []
+    for r in req.conn.execute(
+            "SELECT m.*, rm.number FROM remarks m JOIN day_rooms d ON "
+            "d.id=m.day_room_id JOIN rooms rm ON rm.id=d.room_id WHERE "
+            "m.assignee_id=? AND m.status='open' ORDER BY m.id",
+            (acc["id"],)):
+        out.append('<div class="flash err"><b>%s</b> %s</div>' % (
+            esc(_("Redo room %s:") % r["number"]), esc(r["text"])))
+    for r in remarks.open_for_housekeeper(req.conn, acc):
+        photo = req.conn.execute(
+            "SELECT id FROM remark_photos WHERE remark_id=? AND phase="
+            "'remark' ORDER BY id LIMIT 1", (r["id"],)).fetchone()
+        out.append(
+            '<div class="card pad" style="display:flex;flex-direction:column;'
+            'gap:10px"><div><b>%s</b> %s</div>%s<form method="post" action='
+            '"/m/remarks/fix" enctype="multipart/form-data" data-photos="1" '
+            'data-step="%s" data-label="%s">%s<input type="hidden" name="id" '
+            'value="%d"><label class="btn green file">%s%s<input type="file" '
+            'name="photo" accept="image/*" capture="environment" required '
+            'aria-label="%s"></label><button class="btn sm" type="submit" '
+            'style="margin-top:8px;width:100%%">%s</button></form></div>'
+            % (esc(_("Remark from %s:") % r["sender"]), esc(r["text"]),
+               ('<a href="/m/remarks/%d/photo/remark/%d"><img src="/m/remarks'
+                '/%d/photo/remark/%d" alt="%s" style="width:100%%;border-'
+                'radius:10px"></a>' % (r["id"], photo["id"], r["id"],
+                                        photo["id"], esc(_("Photo"))))
+               if photo else "", esc(_("Fixed")), esc(r["text"][:40]),
+               csrf_field(acc), r["id"], ic("cam"), esc(_("Fixed: take a "
+                                                          "photo")),
+               esc(_("Fixed: take a photo")), esc(_("Send"))))
+    return "".join(out)
+
+
 def _page(req, body, title, top="", foot="", sig=None, poll=None,
           tips=False):
     flash = req.flash()
@@ -174,8 +215,8 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
             '<div class="app">%s<main class="main">%s%s%s%s</main>%s</div>'
             '<script src="/assets/app.js" defer></script></body></html>'
             % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl,
-               _notes_banner(req) if req.path in ("/hk", "/inspect", "/fix")
-               else "", body,
+               (_notes_banner(req) + _remark_cards(req)) if req.path in (
+                   "/hk", "/inspect", "/fix") else "", body,
                a2hs + notify if tips else "",
                ('<div class="foot">%s</div>' % foot) if foot else ""))
     return html
@@ -258,7 +299,11 @@ def _signature(conn, acc):
     import hashlib
     shift = hk.open_shift(conn, acc)
     notes = services.unread_notifications(conn, acc)
+    open_remarks = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM remarks WHERE "
+        "assignee_id=? AND status='open'", (acc["id"],)).fetchone()
     parts = ["n%d" % (notes[0]["id"] if notes else 0),
+             "m%d.%d" % (open_remarks[0], open_remarks[1]),
              str(shift["id"]) if shift else "-",
              shift["activity"] if shift else "",
              "b" if shift and hk.open_break(conn, shift) else ""]
@@ -430,7 +475,7 @@ def _rooms(req, shift):
         trainer = {"id": tr["trainer_id"], "hotel_id": acc["hotel_id"]}
         rows = "".join(
             '<div class="row" style="cursor:default"><span class="t" style='
-            '"font:600 20px ui-monospace,monospace">%s</span><span class='
+            '"font-weight:600;font-size:20px;font-variant-numeric:tabular-nums">%s</span><span class='
             '"muted small">%s</span></div>'
             % (esc(r["number"]), esc(_(KIND.get(r["kind"], ""))))
             for r in hk.my_queue(conn, trainer)[:12])
@@ -559,7 +604,7 @@ def _rooms(req, shift):
             if r["id"] != room["id"] and not r["paused_at"]][:4]
     then_html = ('<div class="card" style="padding:16px 18px"><div '
                  'class="muted small" style="margin-bottom:6px">%s</div><div '
-                 'style="font:600 20px ui-monospace,monospace">%s</div></div>'
+                 'style="font-weight:600;font-size:20px;font-variant-numeric:tabular-nums">%s</div></div>'
                  % (esc(_("Then")), esc(" · ".join(then)))) if then and \
         mode == "next" else ""
     if hk.needs_break(conn, acc):
@@ -924,7 +969,7 @@ def page_plan(req):
                     'border:2px solid #dbe1ec"></span>')
             tag = '<span class="muted small">%s</span>' % esc(_("Next"))
         return ('<div class="row" style="cursor:default;%s">%s<div class="t">'
-                '<div style="font:600 20px ui-monospace,monospace">%s</div>'
+                '<div style="font-weight:600;font-size:20px;font-variant-numeric:tabular-nums">%s</div>'
                 '<div class="muted small" style="font-weight:400">%s</div>'
                 '</div>%s</div>' % ("background:#f4f7fc" if state == "now"
                                     else "", mark, esc(r["number"]),
@@ -959,8 +1004,8 @@ def page_hours(req):
         if is_today:
             label += " · " + _("today")
         lines.append('<div class="row" style="cursor:default;%s"><span '
-                     'class="t" style="%s">%s</span><span style="font:600 '
-                     '18px ui-monospace,monospace;color:%s">%s</span></div>'
+                     'class="t" style="%s">%s</span><span style="font-weight:600;'
+                     'font-size:18px;font-variant-numeric:tabular-nums;color:%s">%s</span></div>'
                      % ("background:#f4f7fc" if is_today else "",
                         "font-weight:600" if is_today else "font-weight:400",
                         esc(label), "#0d2149" if h else "#8494ad",

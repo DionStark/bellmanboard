@@ -338,3 +338,53 @@ the server is off.
   remarks, tickets, notifications), night auditor, front desk / guest
   service (guest requests, room status), owner (hotels, card, system
   state).
+
+## Next block built (10.12): night auditor, manager photos, phone screens
+
+- **Night Auditor** (`NIGHT_AUDITOR`, reports to the FOM; enabled per
+  hotel like every role). Rights: rooms and room status, DND, guest
+  requests (all), repair tickets (see, create), incidents, lost & found,
+  rounds, day log, handover, announcements, alerts, night audit. No
+  staff, statistics, settings, payroll or timers.
+- **Night audit** (`/m/audit` on the phone, `/night-audit` in the panel,
+  menu Today). The hotel's checklist (ten standard points; the GM, AGM,
+  OM switch points off and add their own). Each point: Done / Problem
+  (note required) / Not needed tonight. The audit belongs to the
+  business date: before noon hotel time that is yesterday, so an audit
+  at 02:00 closes yesterday and survives midnight and restarts. Closing
+  needs every point marked; it writes a summary, every problem and the
+  auditor's note into the morning's handover and notifies the FOM (the
+  next enabled superior if there is none). Who does it: Night Auditor,
+  FOM, Front Office Supervisor (and RDM, AGM, OM, GM).
+- **25 % check with photos**: already enforced (a picked room is not
+  ready for sale until a manager checks it with at least one photo); it
+  now has a tile with the count on the phone home screen.
+- **Photo remarks** (`/m/remark`; list `/m/remarks`; panel `/remarks`).
+  Photo + comment + room (optional) + "send to": a team (Maintenance,
+  Housekeeping supervisors, Front desk) or a person of this hotel
+  (housekeepers only while on shift). Sent by GM ... FOM, EHK, HKS, FOS,
+  GSM, GSS (`remarks.send`).
+  - to Maintenance -> a repair ticket with its own copy of the photo,
+    assigned when sent to one technician; closing the ticket needs a
+    photo of the repair and fixes the remark;
+  - to a housekeeper with a room -> the room goes back to her list,
+    first (not ready for sale again, PMS told "dirty"); she sees "Redo
+    room N: comment"; finishing the room again fixes the remark (her
+    "after" photos are the proof);
+  - otherwise -> a task the person (or anyone in the team) marks Fixed
+    with a photo, also from the housekeeper app.
+  The assignee and the assignee's manager get a notification (and an
+  e-mail when they have one) with the comment and a link to the photo;
+  the sender and the assignee's manager get "Fixed by ...". Remark
+  photos are kept while the remark is open and 7 days after it is fixed.
+- **Phone screens** (`/m`). A phone signing in lands there (managers,
+  night auditor, front desk, owner; housekeepers and Maintenance keep
+  their apps); the panel has a "Phone view" button and the phone a "Full
+  panel" one. Home tiles by right: rooms, room checks, night audit,
+  photo remark, remarks, repairs, guest requests, notifications; owner:
+  hotels (status, contract and payment marks, last check), short hotel
+  card with contacts, system state. Room screen: status, housekeeper,
+  DND / guests still in / urgent, and links to a remark, ticket or
+  guest request for that room. Incidents, lost & found, rounds and
+  handover open their full pages for now.
+- No monospace font anywhere any more (phone screens and panel styles).

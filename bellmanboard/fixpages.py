@@ -156,8 +156,12 @@ def act_start(req):
 
 
 def act_done(req):
-    photo = req.save_upload("photo") if req.files.get("photo") and \
-        req.files["photo"][1] else (None, None)
+    from . import remarks
+    has_photo = bool(req.files.get("photo") and req.files["photo"][1])
+    if not has_photo and remarks.needs_repair_photo(req.conn, int(req.f("id"))):
+        raise ValueError(_("This repair came from a photo remark: take a "
+                           "photo of the repair."))
+    photo = req.save_upload("photo") if has_photo else (None, None)
     services.work_ticket(req.conn, req.account, req.f("id"), "closed")
     if photo and photo[0]:
         req.conn.execute(

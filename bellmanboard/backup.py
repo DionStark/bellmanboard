@@ -46,6 +46,7 @@ FILE_TABLES = (
     ("clean_photos", "stored_name"),
     ("ticket_photos", "stored_name"),
     ("lostfound_photos", "stored_name"),
+    ("remark_photos", "stored_name"),
     ("report_runs", "stored_name"),
     ("hotel_profiles", "contract_file"),
 )

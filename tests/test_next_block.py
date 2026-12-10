@@ -1,0 +1,236 @@
+"""Next block 09.12 -- small targeted tests only (testing split: the full,
+load, extreme and security tests are Miko's, see docs/TESTS-FOR-MIKO.md).
+
+Night Auditor rights and checklist, photo remarks (maintenance ->
+ticket, housekeeper -> redo, fixed with a photo, other hotel refused),
+and that the phone screens open for the roles that need them."""
+import os
+import unittest
+
+from helpers import JPEG, PASSWORD, Client, acct, load_board, make_fixture, \
+    start_server
+
+from bellmanboard import auth, clock, hk, nightaudit, remarks, roles, \
+    services
+from datetime import datetime, timezone
+
+
+def _photo(storage, name="p.jpg"):
+    os.makedirs(storage, exist_ok=True)
+    with open(os.path.join(storage, name), "wb") as fh:
+        fh.write(JPEG)
+    return (name, "image/jpeg")
+
+
+class NextBlockTest(unittest.TestCase):
+    def setUp(self):
+        self.conn, self.ids = make_fixture()
+        self.board = load_board(self.conn, self.ids)
+        self.storage = os.path.join(self.ids["_tmp"], "uploads")
+        self.ids["na"] = auth.create_account(
+            self.conn, email="na@test.example", full_name="Nina Night",
+            role="NIGHT_AUDITOR", password=PASSWORD,
+            hotel_id=self.ids["hotel"], created_by=self.ids["owner"])
+
+    def tearDown(self):
+        clock.set_now(None)
+        self.conn.close()
+
+    def a(self, key):
+        return acct(self.conn, self.ids[key])
+
+    # ------------------------------------------------------ night auditor
+    def test_night_auditor_rights(self):
+        caps = roles.caps_for("NIGHT_AUDITOR")
+        for need in ("nightaudit.perform", "guest_requests.manage",
+                     "tickets.create", "incidents.manage",
+                     "lostfound.manage", "rounds.perform",
+                     "handover.comment"):
+            self.assertIn(need, caps)
+        for never in ("staff.view", "staff.manage", "stats.view",
+                      "stats.person", "settings.view", "payroll.view",
+                      "timers.view"):
+            self.assertNotIn(never, caps)
+        self.assertEqual(roles.SUPERIOR["NIGHT_AUDITOR"], "FOM")
+
+    def test_checklist_closes_into_morning_handover(self):
+        # 02:00 Edmonton on 9 Dec closes the business date 8 Dec
+        clock.set_now(datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc))
+        na = self.a("na")
+        hid = self.ids["hotel"]
+        self.assertEqual(nightaudit.business_date(self.conn, hid),
+                         "2026-12-08")
+        nightaudit.start(self.conn, na)
+        _a, rows, _d = nightaudit.progress(self.conn, na)
+        first, second = rows[0][0], rows[1][0]
+        with self.assertRaises(ValueError):        # a problem needs a note
+            nightaudit.mark(self.conn, na, first["id"], "issue", "")
+        nightaudit.mark(self.conn, na, first["id"], "issue",
+                        "Room 104 no-show not posted")
+        with self.assertRaises(ValueError):        # points left
+            nightaudit.close(self.conn, na, "")
+        # still the same audit after "midnight" passes and a restart
+        clock.set_now(datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc))
+        _a, rows, done = nightaudit.progress(self.conn, na)
+        self.assertEqual(done, 1)
+        for it, m in rows:
+            if m is None:
+                nightaudit.mark(self.conn, na, it["id"], "done")
+        morning = nightaudit.close(self.conn, na, "Quiet night")
+        self.assertEqual(morning, "2026-12-09")
+        notes = self.conn.execute(
+            "SELECT text FROM handover_comments WHERE hotel_id=? AND date=?",
+            (hid, morning)).fetchall()
+        self.assertTrue(any("Room 104 no-show" in n["text"] and
+                            "Quiet night" in n["text"] for n in notes))
+        fom_note = self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=?",
+            (self.ids["fom"],)).fetchone()[0]
+        self.assertEqual(fom_note, 1)
+        with self.assertRaises(ValueError):        # closed is closed
+            nightaudit.mark(self.conn, na, second["id"], "done")
+
+    # ------------------------------------------------------- photo remarks
+    def test_remark_to_maintenance_is_a_ticket(self):
+        ehk = self.a("ehk")
+        room = self.board["101"]["room_id"]
+        rid = remarks.create(self.conn, ehk, self.storage, "Leaking tap",
+                             _photo(self.storage), "person:%d"
+                             % self.ids["ivanov"], room)
+        r = remarks.get_row(self.conn, rid)
+        t = self.conn.execute("SELECT * FROM tickets WHERE id=?",
+                              (r["ticket_id"],)).fetchone()
+        self.assertEqual(t["assignee_id"], self.ids["ivanov"])
+        self.assertEqual(t["room_id"], room)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM ticket_photos WHERE ticket_id=?",
+            (t["id"],)).fetchone()[0], 1)
+        # assignee and his manager (EHK is the sender: skipped) notified
+        n = self.conn.execute("SELECT COUNT(*) FROM notifications WHERE "
+                              "account_id=?", (self.ids["ivanov"],)
+                              ).fetchone()[0]
+        self.assertEqual(n, 1)
+        services.work_ticket(self.conn, self.a("ivanov"), t["id"], "closed")
+        self.assertEqual(remarks.get_row(self.conn, rid)["status"], "fixed")
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=? AND text "
+            "LIKE 'Fixed by%'", (self.ids["ehk"],)).fetchone()[0], 1)
+
+    def test_remark_to_housekeeper_sends_room_back(self):
+        gm = self.a("gm")
+        dr = self.board["102"]
+        self.conn.execute("UPDATE day_rooms SET status='done' WHERE id=?",
+                          (dr["id"],))
+        self.conn.commit()
+        rid = remarks.create(self.conn, self.a("hks"), self.storage,
+                             "Hair in the bathroom", _photo(self.storage),
+                             "person:%d" % self.ids["maria"], dr["room_id"])
+        row = self.conn.execute("SELECT * FROM day_rooms WHERE id=?",
+                                (dr["id"],)).fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(row["assignee_id"], self.ids["maria"])
+        self.assertEqual(row["priority"], 1)
+        self.assertEqual(remarks.get_row(self.conn, rid)["day_room_id"],
+                         dr["id"])
+        # she cleans it again: finishing the room fixes the remark
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "rooms")
+        self.conn.execute("UPDATE day_rooms SET status='in_progress', "
+                          "started_at=? WHERE id=?", (clock.iso(), dr["id"]))
+        self.conn.commit()
+        services.finish_clean(self.conn, hk._actor(maria), dr["id"])
+        self.assertEqual(remarks.get_row(self.conn, rid)["status"], "fixed")
+        del gm
+
+    def test_plain_remark_fixed_with_photo_and_isolation(self):
+        fom = self.a("fom")
+        rid = remarks.create(self.conn, fom, self.storage, "Lobby lamp off",
+                             _photo(self.storage), "person:%d"
+                             % self.ids["gss"])
+        gss = self.a("gss")
+        with self.assertRaises(ValueError):
+            remarks.fix(self.conn, gss, rid, None)
+        remarks.fix(self.conn, gss, rid, _photo(self.storage, "f.jpg"),
+                    "bulb changed")
+        self.assertEqual(remarks.get_row(self.conn, rid)["status"], "fixed")
+        # another hotel's people are never accepted, nor offered
+        with self.assertRaises(LookupError):
+            remarks.create(self.conn, fom, self.storage, "x",
+                           _photo(self.storage), "person:%d"
+                           % self.ids["fom_b"])
+        _teams, people = remarks.recipients(self.conn, fom)
+        self.assertNotIn("person:%d" % self.ids["fom_b"],
+                         [p[0] for p in people])
+        with self.assertRaises(LookupError):
+            remarks.get(self.conn, self.a("gm_b"), rid)
+        with self.assertRaises(PermissionError):    # no right to send
+            remarks.create(self.conn, self.a("ivanov"), self.storage, "x",
+                           _photo(self.storage), "team:frontdesk")
+
+
+class PhoneScreensTest(unittest.TestCase):
+    def setUp(self):
+        self.conn, self.ids = make_fixture()
+        load_board(self.conn, self.ids)
+        self.ids["na"] = auth.create_account(
+            self.conn, email="na@test.example", full_name="Nina Night",
+            role="NIGHT_AUDITOR", password=PASSWORD,
+            hotel_id=self.ids["hotel"], created_by=self.ids["owner"])
+        self.server, self.port = start_server(self.ids["_db"])
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.conn.close()
+
+    def client(self, email):
+        c = Client(self.port)
+        c.login(email)
+        return c
+
+    def test_screens_per_role(self):
+        cases = {
+            "gm@test.example": ["/m", "/m/rooms", "/m/remark", "/m/remarks",
+                                "/m/tickets", "/m/requests", "/m/audit",
+                                "/night-audit", "/remarks"],
+            "na@test.example": ["/m", "/m/audit", "/m/requests",
+                                "/m/tickets", "/m/rooms", "/night-audit"],
+            "gss@test.example": ["/m", "/m/requests", "/m/rooms",
+                                 "/m/remark"],
+            "owner@test.example": ["/m", "/m/hotels",
+                                   "/m/hotels/%d" % self.ids["hotel"],
+                                   "/m/system"],
+        }
+        for email, paths in cases.items():
+            c = self.client(email)
+            for path in paths:
+                st, body, _h, _d = c.request("GET", path)
+                self.assertEqual(st, 200, (email, path))
+                self.assertNotIn("monospace", body)
+        na = self.client("na@test.example")
+        for path in ("/m/remark", "/stats", "/staff", "/settings"):
+            self.assertEqual(na.request("GET", path)[0], 403, path)
+        # a phone lands on /m after signing in
+        c = Client(self.port)
+        c.login("fom@test.example")
+        st, _b, h, _d = c.request("GET", "/", headers={
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like "
+                          "Mac OS X) Mobile/15E148"})
+        self.assertEqual(h.get("Location"), "/m")
+
+    def test_remark_through_the_phone_form(self):
+        c = self.client("ehk@test.example")
+        c.request("GET", "/m/remark")
+        st, _b, h, _d = c.upload("/m/remark", {
+            "text": "Stain on carpet, floor 1", "target": "team:maintenance",
+            "room": ""}, {"photo": ("a.jpg", JPEG)})
+        self.assertEqual(st, 303)
+        self.assertTrue(h["Location"].startswith("/m/remarks/"))
+        st, body, _h, _d = c.request("GET", h["Location"].split("?")[0])
+        self.assertEqual(st, 200)
+        self.assertIn("Stain on carpet", body)
+        self.assertIn("/photo/remark/", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

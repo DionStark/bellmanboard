@@ -52,8 +52,8 @@ def page_list(req):
     rows = _waiting(conn, acc)
     pct = services.inspect_percent(conn, acc["hotel_id"])
     items = "".join(
-        '<a class="row" href="/inspect/%d"><span class="t"><span style="font:'
-        '600 20px ui-monospace,monospace">%s</span><span class="muted small" '
+        '<a class="row" href="/inspect/%d"><span class="t"><span style="font-'
+        'weight:600;font-size:20px;font-variant-numeric:tabular-nums">%s</span><span class="muted small" '
         'style="display:block;font-weight:400">%s · %s %s</span></span>'
         '<span class="c">%s</span></a>'
         % (r["id"], esc(r["number"]), esc(_(KIND.get(r["kind"], ""))),

@@ -24,6 +24,9 @@ Owner decisions of 2026-12-07 (docs/DECISIONS.md) are baked in here:
 - Operator = system administrator / support (the former Sysadmin role
   is merged into it).  The Operator always sees hotel data, read-only,
   and every look is written to the audit log.
+- Night Auditor (09.12): reports to the FOM; night-audit checklist and
+  night work (guest requests, tickets, incidents, lost & found, rounds);
+  no staff, statistics, settings or timers.
 - GM vacation: the nearest enabled step below the GM receives the GM's
   rights except staff management for the vacation window.
 """
@@ -42,6 +45,7 @@ ROLES = {
     "FOS": ("Front Office Supervisor", "hotel"),
     "GSM": ("Guest Service Manager", "hotel"),
     "GSS": ("Guest Service Supervisor", "hotel"),
+    "NIGHT_AUDITOR": ("Night Auditor", "hotel"),
     "CHECKER": ("Room Checker", "hotel"),
     "MAINTENANCE": ("Maintenance", "hotel"),
     "HOUSEKEEPER": ("Housekeeper", "hotel"),
@@ -81,6 +85,8 @@ CAPS = [
     "rounds.view", "rounds.manage", "rounds.perform",
     "minibar.view", "minibar.manage",
     "vacation.manage", "integrations.manage",
+    # next block 09.12: night audit, photo remarks
+    "nightaudit.view", "nightaudit.perform", "remarks.send",
     # platform
     "hotels.manage", "platform.tech", "platform.view_hotels",
 ]
@@ -106,6 +112,7 @@ _FOM = {
     "inspections.view", "reports.view",
     "incidents.view", "incidents.manage", "rounds.view",
     "rounds.perform", "minibar.view",
+    "nightaudit.view", "nightaudit.perform", "remarks.send",
 }
 
 _EHK = {
@@ -126,6 +133,7 @@ _EHK = {
     # Guest requests are open to every manager role (owner, 19.11).
     "guest_requests.view", "guest_requests.create",
     "guest_requests.manage",
+    "remarks.send",
 }
 
 ROLE_CAPS = {
@@ -147,7 +155,7 @@ ROLE_CAPS = {
         "handover.view", "handover.comment", "announcements.view",
         "supplies.view", "inspections.view", "inspections.perform",
         "lostfound.view", "minibar.view", "rounds.view",
-        "rounds.perform",
+        "rounds.perform", "remarks.send",
     },
     "FOS": {
         "rooms.view", "rooms.status", "timers.view", "floorplan.view",
@@ -156,7 +164,8 @@ ROLE_CAPS = {
         "handover.view", "handover.comment", "announcements.view",
         "guest_requests.view", "guest_requests.create",
         "incidents.view", "incidents.manage", "rounds.view",
-        "rounds.perform",
+        "rounds.perform", "nightaudit.view", "nightaudit.perform",
+        "remarks.send",
     },
     "GSM": {
         "rooms.view", "timers.view", "floorplan.view", "tv.view",
@@ -165,6 +174,7 @@ ROLE_CAPS = {
         "dnd.manage", "daylog.view", "tickets.view", "tickets.create",
         "photos.view", "announcements.view", "announcements.create",
         "reports.view", "incidents.view", "incidents.manage",
+        "remarks.send",
     },
     "GSS": {
         "rooms.view", "timers.view", "floorplan.view", "tv.view",
@@ -172,6 +182,23 @@ ROLE_CAPS = {
         "guest_requests.manage", "lostfound.view", "lostfound.manage",
         "dnd.manage", "daylog.view", "tickets.view", "tickets.create",
         "announcements.view", "incidents.view", "incidents.manage",
+        "remarks.send",
+    },
+    # Night Auditor (owner, 09.12): reports to the FOM.  The night-audit
+    # checklist and the night's work -- guest requests, repair tickets,
+    # incidents, lost & found, rounds.  No staff, no statistics, no
+    # settings, no timers.
+    "NIGHT_AUDITOR": {
+        "rooms.view", "rooms.status", "floorplan.view", "dnd.manage",
+        "guest_requests.view", "guest_requests.create",
+        "guest_requests.manage",
+        "tickets.view", "tickets.create",
+        "incidents.view", "incidents.manage",
+        "lostfound.view", "lostfound.manage",
+        "rounds.view", "rounds.perform",
+        "daylog.view", "handover.view", "handover.comment",
+        "announcements.view", "alerts.view",
+        "nightaudit.view", "nightaudit.perform",
     },
     "CHECKER": {
         "rooms.view", "photos.view", "photos.upload", "tickets.create",
@@ -200,6 +227,7 @@ SUPERIOR = {
     "MAINTENANCE": "EHK",
     "EHK": "RDM",
     "FOS": "FOM",
+    "NIGHT_AUDITOR": "FOM",
     "GSS": "GSM",
     "GSM": "FOM",
     "FOM": "RDM",

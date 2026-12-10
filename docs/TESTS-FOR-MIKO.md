@@ -23,13 +23,36 @@ Mark a line done with the test name.
 - [ ] Month simulator: 30 days, then statistics, daily reports and
       timesheets agree with each other.
 
-## Coming with the next block (mobile, night auditor, manager photos)
-- [ ] Every mobile screen on iPhone Safari and Android Chrome, each role.
-- [ ] Night auditor: only the rights decided (no staff, no statistics);
-      checklist survives restart and midnight; handover notes appear in
-      the morning.
+## Next block (built 10.12) — Claude's small tests: tests/test_next_block.py
+- [ ] Every phone screen (`/m`, `/m/rooms`, `/m/rooms/<id>`, `/m/remark`,
+      `/m/remarks`, `/m/remarks/<id>`, `/m/tickets`, `/m/tickets/new`,
+      `/m/requests`, `/m/notes`, `/m/audit`, `/m/hotels`,
+      `/m/hotels/<id>`, `/m/system`) on iPhone Safari and Android Chrome,
+      for each role, also added to the Home Screen; the sign-in from a
+      phone lands on `/m`, from a computer on the panel.
+- [ ] Night auditor: page access for every route (the role matrix test
+      with NIGHT_AUDITOR added to the fixture); never staff, statistics,
+      settings, payroll, timers; audit across midnight with a server
+      restart in the middle; two people marking the same audit at once;
+      handover notes appear in the morning under the right date in
+      hotels of different time zones; FOM notified once.
+- [ ] Night-audit checklist setup: adding / switching off points while an
+      audit is open; 50 points; French screens.
 - [ ] 25 % inspection with photos: room not ready for sale until
-      confirmed; photos on bad connection (phone queue).
-- [ ] Photo remark: to maintenance -> ticket, to a housekeeper -> redo
-      in her list; notifications to assignee and manager; fixed-with-photo
-      loop; another hotel's people never offered as recipients.
+      confirmed; photos on a bad connection (phone queue); share kept
+      over a month (simulator).
+- [ ] Photo remark: to maintenance -> ticket (with photo, assigned to the
+      person), closing without a photo refused, closing fixes the remark;
+      to a housekeeper -> redo first in her list, "Redo room" shown,
+      finishing fixes it; a room another housekeeper is cleaning is
+      refused; plain remark fixed with photo from the panel phone screen
+      and from the housekeeper app; notifications to assignee, manager
+      and back to the sender, e-mails queued; another hotel's people
+      never offered nor accepted (forged form value); remark photo URLs
+      of another hotel answer 404.
+- [ ] Remark photos through the phone queue: offline, duplicate sends
+      (one remark only), session ended while queued.
+- [ ] Photo clean-up: remark photos stay while open, go 7 days after
+      fixed; backup / one-hotel restore carries remark photos; hotel
+      deletion removes them.
+- [ ] Load: 30 managers polling `/m/state` every 30 s plus housekeepers.

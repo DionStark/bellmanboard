@@ -111,6 +111,81 @@ CREATE TABLE IF NOT EXISTS saved_views (
 -- hotels).  Gives nobody access to anything.
 -- The hotel's business card for the owner (Our hotels -> a hotel):
 -- address, legal entity, tariff, payment, contract, status.
+-- Photo remarks (owner, 09.12): a manager walking the hotel takes a
+-- photo, writes a comment and sends it to a person or a team.  It is a
+-- task with control: to Maintenance it becomes a repair ticket
+-- (ticket_id); to a housekeeper with a room it sends the room back to
+-- her list (day_room_id).  Closed with a photo of the fix.
+CREATE TABLE IF NOT EXISTS remarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    text TEXT NOT NULL,
+    room_id INTEGER REFERENCES rooms(id),
+    team TEXT NOT NULL DEFAULT '',             -- '' | maintenance |
+                                               -- housekeeping | frontdesk
+    assignee_id INTEGER REFERENCES accounts(id),
+    ticket_id INTEGER REFERENCES tickets(id),
+    day_room_id INTEGER REFERENCES day_rooms(id),
+    status TEXT NOT NULL DEFAULT 'open',       -- open | fixed
+    fixed_at TEXT,
+    fixed_by INTEGER REFERENCES accounts(id),
+    fix_note TEXT NOT NULL DEFAULT '',
+    client_id TEXT                             -- phone queue: no repeats
+);
+CREATE INDEX IF NOT EXISTS ix_remarks_hotel ON remarks(hotel_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_remarks_client ON
+    remarks(created_by, client_id) WHERE client_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS remark_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    remark_id INTEGER NOT NULL REFERENCES remarks(id),
+    phase TEXT NOT NULL DEFAULT 'remark',      -- remark | fixed
+    stored_name TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    uploaded_by INTEGER NOT NULL REFERENCES accounts(id),
+    uploaded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_remark_photos ON remark_photos(remark_id);
+
+-- Night audit (owner, 09.12).  The hotel's checklist, then one audit per
+-- business date (the day being closed: a night audit at 02:00 closes
+-- yesterday), one mark per point.  Kept in the database, so a restart
+-- or midnight changes nothing.
+CREATE TABLE IF NOT EXISTS night_audit_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS night_audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    business_date TEXT NOT NULL,
+    started_by INTEGER NOT NULL REFERENCES accounts(id),
+    started_at TEXT NOT NULL,
+    closed_by INTEGER REFERENCES accounts(id),
+    closed_at TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    UNIQUE (hotel_id, business_date)
+);
+
+CREATE TABLE IF NOT EXISTS night_audit_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    audit_id INTEGER NOT NULL REFERENCES night_audits(id),
+    item_id INTEGER NOT NULL REFERENCES night_audit_items(id),
+    state TEXT NOT NULL,                       -- done | issue | skipped
+    note TEXT NOT NULL DEFAULT '',
+    marked_by INTEGER NOT NULL REFERENCES accounts(id),
+    marked_at TEXT NOT NULL,
+    UNIQUE (audit_id, item_id)
+);
+
 CREATE TABLE IF NOT EXISTS hotel_profiles (
     hotel_id INTEGER PRIMARY KEY REFERENCES hotels(id) ON DELETE CASCADE,
     city TEXT NOT NULL DEFAULT '',

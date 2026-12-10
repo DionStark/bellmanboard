@@ -1190,3 +1190,123 @@ FR_EXTRA = {
     "Freed %s. Free now: %s (%.0f %%). Backups and hotel data were not touched.": "%s libérés. Libre maintenant : %s (%.0f %%). Sauvegardes et données des hôtels intactes.",
     "The service is temporarily unavailable. Please try again in a few minutes.": "Le service est temporairement indisponible. Réessayez dans quelques minutes.",
 }
+
+# Next block 09.12: phone screens, night audit, photo remarks
+FR_EXTRA.update({
+    "Night Auditor": "Auditeur de nuit", "Night audit": "Audit de nuit",
+    "Photo remarks": "Remarques photo", "Photo remark": "Remarque photo",
+    "Phone view": "Vue téléphone", "Full panel": "Panneau complet",
+    "Today": "Aujourd'hui", "Remarks": "Remarques", "Remark": "Remarque",
+    "Room checks": "Contrôles des chambres", "Repairs": "Réparations",
+    "Notifications": "Notifications", "Hotel checks": "Contrôles des hôtels",
+    "photo, comment, send": "photo, commentaire, envoi",
+    "open for you": "ouvertes pour vous", "waiting for a check":
+        "en attente de contrôle", "%d urgent": "%d urgentes", "full page": "page complète",
+    "ready · %d to clean": "prêtes · %d à nettoyer", "in progress": "en cours",
+    "not started": "pas commencé", "Not started yet": "Pas encore commencé",
+    "all checks pass": "tous les contrôles sont bons",
+    "need attention": "à vérifier", "OK": "OK",
+    "Teams": "Équipes", "People": "Personnes", "Choose…": "Choisir…", "Housekeeping supervisors":
+        "Superviseurs d'étage", "Front desk": "Réception",
+    "Housekeeper on shift": "Femme de chambre en service",
+    "Comment": "Commentaire", "What is wrong, what to do":
+        "Ce qui ne va pas, ce qu'il faut faire",
+    "Send to": "Envoyer à", "Send": "Envoyer", "No room": "Sans chambre",
+    "Take photo": "Prendre une photo",
+    "Maintenance gets a repair ticket with the photo. A housekeeper with a "
+    "room gets the room back first in her list. The person and their "
+    "manager are notified; you see when it is fixed.":
+        "La maintenance reçoit un ticket avec la photo. Une femme de chambre "
+        "reçoit la chambre en tête de sa liste. La personne et son "
+        "responsable sont avertis ; vous voyez quand c'est corrigé.",
+    "Remark sent.": "Remarque envoyée.", "Not fixed": "Non corrigé", "Fixed": "Corrigé", "For me": "Pour moi", "No remarks here.": "Aucune remarque ici.",
+    "No remarks yet.": "Aucune remarque pour l'instant.", "Status": "Statut", "Room": "Chambre",
+    "Repair ticket": "Ticket de réparation", "Room list": "Liste",
+    "sent back to the housekeeper": "renvoyée à la femme de chambre",
+    "Note": "Note", "Note (optional)": "Note (facultatif)",
+    "Photo of the fix": "Photo de la correction",
+    "Photo of the remark": "Photo de la remarque",
+    "Open the repair": "Ouvrir la réparation",
+    "Marked fixed. Thank you!": "Marqué corrigé. Merci !",
+    "Redo room %s:": "À refaire, chambre %s :",
+    "Remark from %s:": "Remarque de %s :",
+    "Fixed: take a photo": "Corrigé : prendre une photo",
+    "This repair came from a photo remark: take a photo of the repair.":
+        "Cette réparation vient d'une remarque photo : prenez une photo de "
+        "la réparation.",
+    "New repair ticket": "Nouveau ticket de réparation",
+    "What is broken": "Ce qui est cassé", "Urgency": "Urgence",
+    "Normal": "Normale", "Urgent": "Urgent",
+    "Create the ticket": "Créer le ticket", "Ticket created.":
+        "Ticket créé.", "Work on it": "Y travailler",
+    "Photo of the problem (optional)": "Photo du problème (facultatif)",
+    "New request": "Nouvelle demande", "Extra towels, late check-out…":
+        "Serviettes en plus, départ tardif…", "Add": "Ajouter",
+    "Request added.": "Demande ajoutée.", "New": "Nouvelle", "Saved.": "Enregistré.",
+    "No open guest requests.": "Aucune demande client ouverte.",
+    "Guests still in": "Clients encore là", "Guests left":
+        "Clients partis", "Not urgent": "Pas urgent",
+    "Do Not Disturb: remove": "Ne pas déranger : retirer",
+    "Photo remark about this room": "Remarque photo sur cette chambre",
+    "Guest request": "Demande client", "Housekeeper": "Femme de chambre",
+    "Checked by": "Contrôlée par", "Type": "Type", "Floor": "Étage",
+    "No rooms on the board for today.":
+        "Aucune chambre au tableau aujourd'hui.",
+    "Business date": "Date d'exploitation",
+    "Business date %s": "Date d'exploitation %s",
+    "Closed by %s at %s": "Clôturé par %s à %s", "Closed by %s":
+        "Clôturé par %s", "%d of %d points marked": "%d points sur %d notés",
+    "Problem": "Problème", "Not needed": "Pas nécessaire",
+    "Not needed tonight": "Pas nécessaire cette nuit",
+    "Note (for a problem)": "Note (en cas de problème)",
+    "Start the night audit": "Commencer l'audit de nuit",
+    "Notes for the morning shift": "Notes pour l'équipe du matin",
+    "Close the audit and hand over": "Clôturer l'audit et passer le relais",
+    "%d points left to mark": "%d points restent à noter",
+    "Audit closed. The notes are in the handover for %s.":
+        "Audit clôturé. Les notes sont dans la passation du %s.",
+    "Open the checklist": "Ouvrir la liste", "Point": "Point",
+    "Mark": "Note", "Who": "Qui", "Not marked": "Non noté",
+    "Started": "Commencé", "Problems": "Problèmes",
+    "not closed": "non clôturé", "No audits yet.": "Aucun audit.",
+    "Checklist of this hotel": "Liste de cet hôtel",
+    "Points switched off stay in old audits.":
+        "Les points désactivés restent dans les anciens audits.",
+    "New point": "Nouveau point", "Switch off": "Désactiver",
+    "Switch on": "Activer", "Off": "Inactif",
+    "Every arrival is checked in or marked as a no-show":
+        "Chaque arrivée est enregistrée ou marquée non présentée",
+    "Every due departure is checked out or extended":
+        "Chaque départ prévu est fait ou prolongé",
+    "Room and tax charges are posted":
+        "Les nuitées et les taxes sont passées",
+    "Cash and card payments balance with the shift report":
+        "Les paiements espèces et carte concordent avec le rapport",
+    "Room status matches the PMS (occupied, vacant, out of order)":
+        "L'état des chambres concorde avec le PMS (occupée, libre, hors "
+        "service)",
+    "Open guest requests are handled or passed on":
+        "Les demandes clients ouvertes sont traitées ou transmises",
+    "Open repair tickets and out-of-order rooms are reviewed":
+        "Les tickets ouverts et les chambres hors service sont revus",
+    "Night round is done": "La ronde de nuit est faite",
+    "End of day is run in the PMS and the reports are kept":
+        "La clôture est faite dans le PMS et les rapports sont gardés",
+    "Arrivals list for the morning is ready":
+        "La liste des arrivées du matin est prête",
+    "Hotel card": "Fiche hôtel", "Full hotel card": "Fiche complète",
+    "Contract ends": "Fin du contrat", "Payment": "Paiement",
+    "Active in 7 days": "Actifs sur 7 jours", "Open repairs":
+        "Réparations ouvertes", "Errors in 7 days": "Erreurs sur 7 jours",
+    "Last check": "Dernier contrôle", "Platform": "Plateforme",
+    "open, last 7 days": "ouvertes, 7 derniers jours",
+    "hotels with problems": "hôtels avec problèmes",
+    "Full system page": "Page système complète",
+    "contract: %d days": "contrat : %d jours",
+    "payment overdue": "paiement en retard", "Warnings": "Avertissements",
+    "New photo remark": "Nouvelle remarque photo",
+    "A remark to Maintenance is also a repair ticket; to a housekeeper "
+    "with a room, the room goes back to her list.":
+        "Une remarque à la maintenance est aussi un ticket ; à une femme "
+        "de chambre avec une chambre, la chambre revient dans sa liste.",
+})

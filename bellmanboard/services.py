@@ -906,6 +906,8 @@ def finish_clean(conn, account, day_room_id):
         "AND finished_at IS NULL", (now, dr["id"]))
     _log(conn, account, dr["date"], "clean_finish", dr["room_id"],
          started_at=dr["started_at"], finished_at=now)
+    from . import remarks          # a photo remark sent the room back
+    remarks.on_room_finished(conn, account, dr["id"])
     if _pick_for_inspection(conn, account["hotel_id"], dr["date"]):
         conn.execute("UPDATE day_rooms SET inspect_required=1 WHERE id=?",
                      (dr["id"],))
@@ -1059,6 +1061,20 @@ def purge_old_photos(conn, storage_dir, days=PHOTO_KEEP_DAYS):
                              "WHERE uploaded_at<?)", (cutoff,))
             conn.execute("DELETE FROM %s WHERE uploaded_at<?" % table,
                          (cutoff,))
+    # remark photos: only once the remark is fixed (an open remark keeps
+    # its photo, or nobody could see what to fix)
+    rows = conn.execute(
+        "SELECT p.id, p.stored_name FROM remark_photos p JOIN remarks m ON "
+        "m.id=p.remark_id WHERE p.uploaded_at<? AND m.status='fixed' AND "
+        "m.fixed_at<?", (cutoff, cutoff)).fetchall()
+    for r in rows:
+        try:
+            os.remove(os.path.join(storage_dir, os.path.basename(
+                r["stored_name"])))
+        except FileNotFoundError:
+            pass
+        conn.execute("DELETE FROM remark_photos WHERE id=?", (r["id"],))
+        gone += 1
     conn.execute("DELETE FROM upload_receipts WHERE created_at<?", (cutoff,))
     conn.commit()
     return gone
@@ -1399,6 +1415,8 @@ def work_ticket(conn, account, ticket_id, new_status):
             (today(conn, account), today(conn, account), ticket["id"]))
         _log(conn, account, today(conn, account), "ticket_closed",
              ticket["room_id"], details=ticket["title"])
+        from . import remarks
+        remarks.on_ticket_closed(conn, account, ticket["id"])
         _emit(conn, account["hotel_id"], "ticket.closed",
               {"id": ticket["id"],
                "room": _room_number(conn, ticket["room_id"])})
@@ -2043,8 +2061,9 @@ def delete_hotel(conn, account, hotel_id, confirm_name):
     hid = hotel["id"]
     files = [r[0] for r in conn.execute(
         "SELECT stored_name FROM clean_photos WHERE hotel_id=? UNION ALL "
+        "SELECT stored_name FROM remark_photos WHERE hotel_id=? UNION ALL "
         "SELECT stored_name FROM report_runs WHERE hotel_id=? AND "
-        "stored_name<>''", (hid, hid))]
+        "stored_name<>''", (hid, hid, hid))]
     tables = [t for (t,) in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")
         if "hotel_id" in {r[1] for r in conn.execute(

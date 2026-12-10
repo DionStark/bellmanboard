@@ -1825,7 +1825,9 @@ def api_handler(req):
 def root(req):
     if req.account is None:
         raise Redirect("/login")
-    raise Redirect(home_for(req.account))
+    from .web import is_phone
+    raise Redirect(home_for(req.account, is_phone(
+        req.h.headers.get("User-Agent", ""))))
 
 
 # ------------------------------------------------------------- register

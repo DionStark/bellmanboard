@@ -141,6 +141,10 @@ NAV = [
     ("/room-inspections", "Room Inspections", "inspections.view",
      "fom-evidence", "Operations"),
     ("/photos", "Photos", "photos.view", "fom-evidence", "Operations"),
+    ("/night-audit", "Night audit", "nightaudit.view", "fom-today",
+     "Operations"),
+    ("/remarks", "Photo remarks", "remarks.send", "fom-evidence",
+     "Operations"),
     ("/handover", "Handover", "handover.view", "fom-handover",
      "Operations"),
     ("/day-log", "Day log", "daylog.view", "gm-reports", "Operations"),
@@ -204,6 +208,7 @@ def nav_items(account):
 # many). A path missing here still opens, it just has no menu line.
 NAV_GROUPS = [
     ("Today", "fom-today", ["/day", "/plans", "/alerts", "/handover",
+                            "/night-audit", "/remarks",
                             "/day-log", "/announcements",
                             "/guest-requests"]),
     ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/room-inspections",
@@ -288,7 +293,21 @@ STATIC_FILES = {
 }
 
 
-def home_for(account):
+MOBILE_UA = re.compile(r"iPhone|iPod|Android.*Mobile|Mobile.*Firefox|"
+                       r"Windows Phone", re.I)
+
+
+def is_phone(user_agent):
+    return bool(MOBILE_UA.search(user_agent or ""))
+
+
+def home_for(account, phone=False):
+    """Where an account lands after signing in.  On a phone, managers,
+    the night auditor, the front desk and the owner land on the phone
+    screens (/m); housekeepers and Maintenance keep their own apps."""
+    if phone and account["role"] not in roles_mod.NO_PANEL and \
+            account["role"] != "MAINTENANCE":
+        return "/m"
     if account["role"] in roles_mod.NO_PANEL:
         return "/hk"
     if account["role"] == "MAINTENANCE":
@@ -327,7 +346,9 @@ def layout(account, title, body, active="", subtitle="", flash=None,
                                'border-radius:999px;padding:0 7px">%d</b>'
                                % unread) if unread else "")) \
             if account.get("hotel_id") else ""
-        who = bell + (
+        phone_view = ('<a class="btn small" href="/m">%s</a>'
+                      % esc(_("Phone view")))
+        who = bell + phone_view + (
             '%s<div class="date-chip">%s</div>'
             '<div class="person"><span class="avatar">%s</span>'
             '<span><span class="p-role">%s</span><br>%s</span></div>'
@@ -693,6 +714,8 @@ class App:
         hkpages.register(self)
         inspectpages.register(self)
         fixpages.register(self)
+        from . import mobilepages
+        mobilepages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
@@ -746,7 +769,8 @@ def make_handler(app):
             path = self.path.split("?", 1)[0]
             app_page = path.startswith(("/hk", "/inspect", "/fix",
                                         "/notifications", "/sw.js",
-                                        "/rooms/tv"))
+                                        "/rooms/tv")) or path == "/m" or \
+                path.startswith("/m/")
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
