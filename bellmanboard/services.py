@@ -15,6 +15,8 @@ All dates a person sees are the hotel's local dates (clock module).
 import hashlib
 import json
 import random
+import threading
+from contextlib import contextmanager
 from datetime import date as date_cls, datetime, time, timedelta
 
 from . import auth, clock, roles as roles_mod
@@ -32,6 +34,30 @@ STATUSES = ("pending", "in_progress", "awaiting_check", "done")
 
 def _iso(dt=None):
     return clock.iso(dt)
+
+
+_external = threading.local()
+
+
+@contextmanager
+def suppress_external():
+    """This thread's actions stay inside the app: notifications land
+    under the bell, but no e-mail, no Web Push, no webhook and no PMS
+    write-back leaves.  The demo simulation (demosim.py) works a whole
+    fictitious hotel through these very functions; its people must
+    never mail a real server, buzz a real phone or talk to a real PMS.
+    Thread-local, so a person using the live server meanwhile is
+    untouched."""
+    before = getattr(_external, "off", False)
+    _external.off = True
+    try:
+        yield
+    finally:
+        _external.off = before
+
+
+def _external_off():
+    return bool(getattr(_external, "off", False))
 
 
 def today(conn, account_or_hotel):
@@ -117,6 +143,8 @@ def _log(conn, account, date, action, room_id=None, started_at=None,
 
 def _emit(conn, hotel_id, event, data):
     """Queue an integration event (webhooks); never fails the action."""
+    if _external_off():
+        return
     try:
         from . import integrations
         integrations.emit(conn, hotel_id, event, data)
@@ -693,6 +721,8 @@ def load_day(conn, account, day, entries, source="manual", replace=False):
 
 def _pms_writeback(conn, hotel_id, room_id, status):
     """Queue a room status for the hotel's PMS (sent by the scheduler)."""
+    if _external_off():
+        return
     from . import pms
     pms.queue_status(conn, hotel_id, _room_number(conn, room_id), status)
 
@@ -976,6 +1006,22 @@ def finish_clean(conn, account, day_room_id):
     if _pick_for_inspection(conn, account["hotel_id"], dr["date"]):
         conn.execute("UPDATE day_rooms SET inspect_required=1 WHERE id=?",
                      (dr["id"],))
+        # The checker is the person the /inspect poller buzzed.  In a
+        # hotel without one, housekeeping's own supervisors hear it --
+        # not every manager who happens to hold the capability.
+        people = [r[0] for r in conn.execute(
+            "SELECT id FROM accounts WHERE hotel_id=? AND active=1 AND "
+            "role='CHECKER'", (account["hotel_id"],))]
+        if not people:
+            people = [r[0] for r in conn.execute(
+                "SELECT id FROM accounts WHERE hotel_id=? AND active=1 "
+                "AND role IN ('HKS','EHK')", (account["hotel_id"],))]
+        for person in people:
+            if person != account["id"]:
+                notify(conn, account["hotel_id"], person,
+                       _("Room %s is waiting for a check") %
+                       _room_number(conn, dr["room_id"]),
+                       "/inspect/%d" % dr["id"])
     else:
         # not picked for a check: the room is ready for sale at once
         conn.execute("UPDATE day_rooms SET status='done', "
@@ -1294,7 +1340,7 @@ def day_log(conn, account, day, person_id=None, time_from=None,
 # --------------------------------------------------------------- tickets
 
 def create_ticket(conn, account, title, details="", urgency="normal",
-                  room_id=None, source="manual"):
+                  room_id=None, source="manual", announce=True):
     require_cap(account, "tickets.create")
     require_hotel_account(account)
     if urgency not in ("low", "normal", "urgent"):
@@ -1312,8 +1358,29 @@ def create_ticket(conn, account, title, details="", urgency="normal",
     _emit(conn, account["hotel_id"], "ticket.created",
           {"id": cur.lastrowid, "title": title[:200], "urgency": urgency,
            "room": _room_number(conn, int(room_id) if room_id else None)})
+    if announce and urgency == "urgent":
+        # The /fix poller always buzzed for this; now it is a real
+        # notification too, so a closed phone hears the same event.
+        # Guest requests announce themselves to their own audience.
+        _notify_maintenance(conn, account["hotel_id"],
+                            _("Urgent repair: %s") % title[:200],
+                            "/fix/%d" % cur.lastrowid,
+                            skip=account["id"])
     conn.commit()
     return cur.lastrowid
+
+
+def _notify_maintenance(conn, hotel_id, text, link, skip=None,
+                        assignee_id=None):
+    if assignee_id:
+        people = [assignee_id]
+    else:
+        people = [r[0] for r in conn.execute(
+            "SELECT id FROM accounts WHERE hotel_id=? AND "
+            "role='MAINTENANCE' AND active=1", (hotel_id,))]
+    for person in people:
+        if person != skip:
+            notify(conn, hotel_id, person, text, link)
 
 
 def _ticket_visible(account, ticket):
@@ -1454,6 +1521,11 @@ def assign_ticket(conn, account, ticket_id, assignee_id):
     target = _person(conn, account, assignee_id, ("MAINTENANCE",))
     conn.execute("UPDATE tickets SET assignee_id=? WHERE id=?",
                  (target["id"], ticket["id"]))
+    if ticket["assignee_id"] != target["id"] and \
+            ticket["status"] != "closed":
+        notify(conn, account["hotel_id"], target["id"],
+               _("Repair ticket for you: %s") % ticket["title"],
+               "/fix/%d" % ticket["id"])
     conn.commit()
 
 
@@ -1522,6 +1594,12 @@ def triage_ticket(conn, account, ticket_id, triage):
         _sync_room_ooo(conn, ticket["room_id"])
     _log(conn, account, today(conn, account), "ticket_triage",
          ticket["room_id"], details=triage or "cleared")
+    if triage in ("urgent", "ooo") and ticket["triage"] != triage and \
+            ticket["status"] != "closed":
+        _notify_maintenance(conn, account["hotel_id"],
+                            _("Urgent repair: %s") % ticket["title"],
+                            "/fix/%d" % ticket["id"], skip=account["id"],
+                            assignee_id=ticket["assignee_id"])
     conn.commit()
 
 
@@ -2221,6 +2299,9 @@ _HOTEL_CHILDREN = (
      "accounts WHERE hotel_id=?)"),
     ("report_template_roles", "template_id IN (SELECT id FROM "
      "report_templates WHERE hotel_id=?)"),
+    ("report_reads", "run_id IN (SELECT id FROM report_runs WHERE "
+     "hotel_id=?) OR account_id IN (SELECT id FROM accounts WHERE "
+     "hotel_id=?)"),
 )
 
 
@@ -2285,10 +2366,19 @@ def delete_hotel(conn, account, hotel_id, confirm_name):
 
 def notify(conn, hotel_id, account_id, text, link="", mail_subject=None):
     """A message for one person: shown in the phone app and under the
-    bell in the panel; also e-mailed when the person has an e-mail."""
-    conn.execute("INSERT INTO notifications(hotel_id, account_id, text, "
-                 "link, created_at) VALUES (?,?,?,?,?)",
-                 (hotel_id, account_id, text[:300], link[:200], _iso()))
+    bell in the panel, pushed empty to that person's devices (the
+    service worker reads the text back from here), and also e-mailed
+    when the caller asks.  This is the one notification point: a new
+    event that should reach a closed phone calls this, never Web Push
+    directly."""
+    cur = conn.execute(
+        "INSERT INTO notifications(hotel_id, account_id, text, link, "
+        "created_at) VALUES (?,?,?,?,?)",
+        (hotel_id, account_id, text[:300], link[:200], _iso()))
+    if _external_off():
+        return cur.lastrowid        # the bell only (suppress_external)
+    from . import webpush
+    webpush.queue_notification(conn, hotel_id, account_id, cur.lastrowid)
     if mail_subject:
         row = conn.execute("SELECT email FROM accounts WHERE id=?",
                            (account_id,)).fetchone()
@@ -2296,6 +2386,7 @@ def notify(conn, hotel_id, account_id, text, link="", mail_subject=None):
             from . import mailer
             mailer.queue(conn, row["email"], mail_subject[:150], text[:2000],
                          kind="notice", hotel_id=hotel_id)
+    return cur.lastrowid
 
 
 def unread_notifications(conn, account):

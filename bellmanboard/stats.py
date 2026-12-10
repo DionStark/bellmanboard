@@ -132,19 +132,25 @@ def metric_values(conn, hotel_id, date_from, date_to):
                                              h["finished_at"]) or 0
                        for h in _help_sessions(conn, hotel_id, date_from,
                                                date_to))
+    # the hotel-local window of the period, as UTC stamps: a state
+    # "open" means open at the END of the period, never "open right now"
+    # (a report for last week must not change when a ticket closes today)
+    from datetime import date as _d
+    win_from = services._local_hm_to_utc(conn, hotel_id, date_from, "00:00")
+    win_to = services._local_hm_to_utc(
+        conn, hotel_id, (_d.fromisoformat(date_to)
+                         + timedelta(days=1)).isoformat(), "00:00")
     tickets = conn.execute(
         "SELECT created_at, closed_at, status FROM tickets WHERE hotel_id=? "
         "AND deleted_at=''", (hotel_id,)).fetchall()
     opened = closed = still_open = 0
     for t in tickets:
-        c = _local_date(conn, hotel_id, t["created_at"])
-        if date_from <= c <= date_to:
+        if win_from <= t["created_at"] < win_to:
             opened += 1
-        if t["closed_at"]:
-            cd = _local_date(conn, hotel_id, t["closed_at"])
-            if date_from <= cd <= date_to:
-                closed += 1
-        if t["status"] != "closed":
+        if t["closed_at"] and win_from <= t["closed_at"] < win_to:
+            closed += 1
+        if t["created_at"] < win_to and (not t["closed_at"]
+                                         or t["closed_at"] >= win_to):
             still_open += 1
     laundry = conn.execute(
         "SELECT COALESCE(SUM(loads),0) AS loads, "
@@ -170,8 +176,8 @@ def metric_values(conn, hotel_id, date_from, date_to):
         (hotel_id, date_from, date_to)).fetchone()["n"]
     incidents = conn.execute(
         "SELECT COUNT(*) AS n FROM incidents WHERE hotel_id=? AND "
-        "substr(occurred_at,1,10)>=? AND substr(occurred_at,1,10)<=?",
-        (hotel_id, date_from, date_to)).fetchone()["n"]
+        "occurred_at>=? AND occurred_at<?",
+        (hotel_id, win_from, win_to)).fetchone()["n"]
     minibar = conn.execute(
         "SELECT COALESCE(SUM(m.quantity*i.price),0) AS total FROM "
         "minibar_records m JOIN minibar_items i ON i.id=m.item_id WHERE "
@@ -205,6 +211,121 @@ def metric_values(conn, hotel_id, date_from, date_to):
         "spot_checks_missed": spots.get("missed", 0),
         "incidents": incidents,
         "minibar_revenue": round(minibar, 2),
+        **_department_metrics(conn, hotel_id, date_from, date_to,
+                              win_from, win_to),
+    }
+
+
+def _department_metrics(conn, hotel_id, date_from, date_to, start, end):
+    """The rest of the template catalogue (10.12): every department a
+    GM writes a template for -- front desk, guest service, checks,
+    maintenance, stock, the night.  Same rules as the department
+    reports: a state is the state at the END of the period (below par
+    is counted back through the movements, an open ticket closed
+    later was open then), quantities of different units are never
+    added, and nothing is invented -- a hotel without the data reads
+    an honest zero of things that did not happen."""
+    def one(sql, args):
+        return conn.execute(sql, args).fetchone()[0] or 0
+
+    reqs = conn.execute(
+        "SELECT created_at, done_at, due_at FROM guest_requests WHERE "
+        "hotel_id=? AND deleted_at='' AND created_at<?",
+        (hotel_id, end)).fetchall()
+    done = sum(1 for g in reqs
+               if g["done_at"] and start <= g["done_at"] < end)
+    # late in the period: the deadline fell inside it and the request
+    # was not done by then (done after it, or not done by the end)
+    late = sum(1 for g in reqs if g["due_at"]
+               and start <= g["due_at"] < end
+               and (not g["done_at"] or g["done_at"] > g["due_at"]))
+    open_reqs = sum(1 for g in reqs
+                    if not g["done_at"] or g["done_at"] >= end)
+    inc = conn.execute(
+        "SELECT occurred_at, resolved_at FROM incidents WHERE hotel_id=? "
+        "AND occurred_at<?", (hotel_id, end)).fetchall()
+    tickets = conn.execute(
+        "SELECT created_at, closed_at, urgency, triage, source FROM "
+        "tickets WHERE hotel_id=? AND deleted_at='' AND created_at<?",
+        (hotel_id, end)).fetchall()
+    open_then = [t for t in tickets
+                 if not t["closed_at"] or t["closed_at"] >= end]
+    below = 0
+    for i in conn.execute("SELECT id, stock, par_level FROM supply_items "
+                          "WHERE hotel_id=? AND active=1", (hotel_id,)):
+        later = one("SELECT COALESCE(SUM(delta),0) FROM "
+                    "supply_movements WHERE item_id=? AND at>=?",
+                    (i["id"], end))
+        if i["par_level"] and i["stock"] - later < i["par_level"]:
+            below += 1
+    orders = conn.execute(
+        "SELECT created_at, sent_at, received_at, status FROM "
+        "supply_orders WHERE hotel_id=? AND created_at<?",
+        (hotel_id, end)).fetchall()
+    floor = conn.execute(
+        "SELECT created_at, done_at FROM supply_requests WHERE hotel_id=? "
+        "AND created_at<?", (hotel_id, end)).fetchall()
+    return {
+        "rooms_checked": one(
+            "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND "
+            "checked_at>=? AND checked_at<?", (hotel_id, start, end)),
+        "dnd_rooms": one(
+            "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND dnd=1 "
+            "AND date>=? AND date<=?", (hotel_id, date_from, date_to)),
+        "shifts_worked": one(
+            "SELECT COUNT(*) FROM shifts WHERE hotel_id=? AND date>=? "
+            "AND date<=?", (hotel_id, date_from, date_to)),
+        "guest_requests_done": done,
+        "guest_requests_late": late,
+        "guest_requests_open_end": open_reqs,
+        "incidents_resolved": sum(
+            1 for i in inc
+            if i["resolved_at"] and start <= i["resolved_at"] < end),
+        "incidents_open_end": sum(
+            1 for i in inc
+            if not i["resolved_at"] or i["resolved_at"] >= end),
+        "tickets_urgent_open_end": sum(
+            1 for t in open_then
+            if t["urgency"] == "urgent" or t["triage"] in ("urgent", "ooo")),
+        "pm_tickets_closed": sum(
+            1 for t in tickets if t["source"] == "pm" and t["closed_at"]
+            and start <= t["closed_at"] < end),
+        "rooms_out_of_order_end": one(
+            "SELECT COUNT(DISTINCT room_id) FROM room_ooo_periods WHERE "
+            "hotel_id=? AND started_at<? AND (ended_at IS NULL OR "
+            "ended_at>=?)", (hotel_id, end, end)),
+        "stock_movements": one(
+            "SELECT COUNT(*) FROM supply_movements WHERE hotel_id=? AND "
+            "at>=? AND at<?", (hotel_id, start, end)),
+        "stock_below_par_end": below,
+        "orders_open_end": sum(
+            1 for o in orders if o["status"] != "cancelled"
+            and (not o["received_at"] or o["received_at"] >= end)),
+        "orders_received": sum(
+            1 for o in orders if o["received_at"]
+            and start <= o["received_at"] < end),
+        "floor_requests_open_end": sum(
+            1 for r in floor
+            if not r["done_at"] or r["done_at"] >= end),
+        "lost_found_new": one(
+            "SELECT COUNT(*) FROM lost_found WHERE hotel_id=? AND "
+            "created_at>=? AND created_at<?", (hotel_id, start, end)),
+        "rounds_done": one(
+            "SELECT COUNT(*) FROM round_runs WHERE hotel_id=? AND "
+            "performed_at>=? AND performed_at<?", (hotel_id, start, end)),
+        "remarks_open_end": one(
+            "SELECT COUNT(*) FROM remarks WHERE hotel_id=? AND "
+            "created_at<? AND (fixed_at IS NULL OR fixed_at='' OR "
+            "fixed_at>=?)", (hotel_id, end, end)),
+        "night_audit_problems": one(
+            "SELECT COUNT(*) FROM night_audit_marks m JOIN night_audits a "
+            "ON a.id=m.audit_id WHERE a.hotel_id=? AND m.state='issue' AND "
+            "a.business_date>=? AND a.business_date<=?",
+            (hotel_id, date_from, date_to)),
+        "night_audits_closed": one(
+            "SELECT COUNT(*) FROM night_audits WHERE hotel_id=? AND "
+            "closed_at IS NOT NULL AND business_date>=? AND "
+            "business_date<=?", (hotel_id, date_from, date_to)),
     }
 
 
@@ -220,7 +341,7 @@ METRIC_LABELS = {
     "rooms_returned": "Rooms returned by inspection",
     "tickets_opened": "Repair tickets opened",
     "tickets_closed": "Repair tickets closed",
-    "tickets_open_now": "Repair tickets open now",
+    "tickets_open_now": "Repair tickets open at the end",
     "guest_requests_total": "Guest requests",
     "laundry_loads": "Laundry loads",
     "laundry_minutes": "Laundry minutes",
@@ -229,6 +350,29 @@ METRIC_LABELS = {
     "spot_checks_missed": "Spot checks missed",
     "incidents": "Incidents",
     "minibar_revenue": "Minibar revenue",
+    "rooms_ready": "Rooms ready",
+    "help_minutes": "Help on rooms, minutes",
+    "rooms_checked": "Rooms checked",
+    "dnd_rooms": "Do not disturb rooms",
+    "shifts_worked": "Shifts worked",
+    "guest_requests_done": "Guest requests done",
+    "guest_requests_late": "Guest requests late",
+    "guest_requests_open_end": "Guest requests open at the end",
+    "incidents_resolved": "Incidents resolved",
+    "incidents_open_end": "Incidents open at the end",
+    "tickets_urgent_open_end": "Urgent repairs open at the end",
+    "pm_tickets_closed": "Planned maintenance done",
+    "rooms_out_of_order_end": "Rooms out of order at the end",
+    "stock_movements": "Stock movements",
+    "stock_below_par_end": "Items below par at the end",
+    "orders_open_end": "Orders open at the end",
+    "orders_received": "Orders received",
+    "floor_requests_open_end": "Floor requests open at the end",
+    "lost_found_new": "Lost and found, new items",
+    "rounds_done": "Rounds done",
+    "remarks_open_end": "Photo remarks open at the end",
+    "night_audit_problems": "Night audit problems",
+    "night_audits_closed": "Night audits closed",
 }
 
 

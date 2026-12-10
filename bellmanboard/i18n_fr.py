@@ -1767,3 +1767,248 @@ FR_EXTRA.update({
     "Floor plan": "Plan d'étage", "Out of sale": "Hors vente",
     "Day": "Jour", "In progress": "En cours", "Closed": "Fermé",
 })
+
+# 10.12 owner decision: real Web Push, asked once
+FR_EXTRA.update({
+    "Turn on notifications?": "Activer les notifications ?",
+    "Urgent rooms, repairs and requests will reach this phone even "
+    "when BellmanBoard is closed. We ask only this once; later it is "
+    "in your account settings.":
+        "Les chambres urgentes, les réparations et les demandes "
+        "arriveront sur ce téléphone même quand BellmanBoard est "
+        "fermé. Nous le demandons une seule fois ; ensuite, cela se "
+        "règle dans votre compte.",
+    "Turn on": "Activer", "Turn off": "Désactiver",
+    "Not now": "Pas maintenant",
+    "Notifications on this device": "Notifications sur cet appareil",
+    "On for this device.": "Activées sur cet appareil.",
+    "Off for this device.": "Désactivées sur cet appareil.",
+    "Blocked in this browser. Allow notifications for BellmanBoard "
+    "in the browser settings first.":
+        "Bloquées dans ce navigateur. Autorisez d'abord les "
+        "notifications pour BellmanBoard dans les réglages du "
+        "navigateur.",
+    "This browser cannot receive push notifications.":
+        "Ce navigateur ne peut pas recevoir de notifications push.",
+    "On an iPhone, add BellmanBoard to the Home Screen first "
+    "(Share → Add to Home Screen), then open it from there.":
+        "Sur un iPhone, ajoutez d'abord BellmanBoard à l'écran "
+        "d'accueil (Partager → Sur l'écran d'accueil), puis ouvrez-le "
+        "depuis là.",
+    "One moment…": "Un instant…",
+    "It did not work. Check the connection and try again.":
+        "Cela n'a pas fonctionné. Vérifiez la connexion et réessayez.",
+    "Urgent rooms, repairs and requests, even when BellmanBoard is "
+    "closed.":
+        "Chambres urgentes, réparations et demandes, même quand "
+        "BellmanBoard est fermé.",
+    "You have a new notification.": "Vous avez une nouvelle notification.",
+    "Repair ticket for you: %s": "Ticket de réparation pour vous : %s",
+    "Room %s is waiting for a check":
+        "La chambre %s attend un contrôle",
+})
+
+# 10.12 owner: the push card on the desktop too; the night auditor's
+# home is his required checklist
+FR_EXTRA.update({
+    "Urgent rooms, repairs and requests will reach this device even "
+    "when BellmanBoard is closed. We ask only this once; later it is "
+    "in your account settings.":
+        "Les chambres urgentes, les réparations et les demandes "
+        "arriveront sur cet appareil même quand BellmanBoard est "
+        "fermé. Nous le demandons une seule fois ; ensuite, cela se "
+        "règle dans votre compte.",
+    "Required": "Obligatoire",
+    "Marked": "Noté",
+    "Every point is required: the audit cannot be closed until each "
+    "one is marked Done, Problem or Not needed.":
+        "Chaque point est obligatoire : l'audit ne peut pas être "
+        "clôturé avant que chacun soit noté Terminé, Problème ou "
+        "Pas nécessaire.",
+})
+
+# 10.12 owner: automatic daily reports and the report archive
+FR_EXTRA.update({
+    "Housekeeping report": "Rapport des étages",
+    "Front office": "Réception",
+    "Front office report": "Rapport de la réception",
+    "Maintenance report": "Rapport de l'entretien",
+    "Stock report": "Rapport du stock",
+    "Inspections": "Inspections",
+    "Inspections report": "Rapport des inspections",
+    "Night audit report": "Rapport de l'audit de nuit",
+    "Report archive": "Archives des rapports",
+    "All departments": "Tous les services",
+    "Department": "Service",
+    "Templates": "Modèles",
+    "Template": "Modèle",
+    "Made by": "Fait par",
+    "BellmanBoard, by itself": "BellmanBoard, tout seul",
+    "%d reports": "%d rapports",
+    "new for you": "nouveaux pour vous",
+    "Newer": "Plus récents",
+    "Older": "Plus anciens",
+    "Figure": "Chiffre",
+    "Value": "Valeur",
+    "By person": "Par personne",
+    "One person": "Une personne",
+    "Showing %d of %d.": "%d sur %d affichés.",
+    "Nothing was recorded in this period.":
+        "Rien n'a été enregistré dans cette période.",
+    "No reports yet. The day's reports are built by themselves after "
+    "the night audit, or in the morning.":
+        "Pas encore de rapports. Les rapports du jour se font tout "
+        "seuls après l'audit de nuit, ou le matin.",
+    "A department report for a period":
+        "Un rapport de service pour une période",
+    "Up to 366 days, from the real data. Yours until you send it up.":
+        "Jusqu'à 366 jours, à partir des vraies données. À vous "
+        "jusqu'à ce que vous l'envoyiez plus haut.",
+    "Rebuild one day": "Refaire une journée",
+    "Rebuild the day": "Refaire la journée",
+    "The same reports, counted again from the data as it stands now.":
+        "Les mêmes rapports, recomptés à partir des données "
+        "d'aujourd'hui.",
+    "The day was rebuilt.": "La journée a été refaite.",
+    "Reports for %s are ready: %s":
+        "Les rapports du %s sont prêts : %s",
+    "Reports for %s were updated: %s":
+        "Les rapports du %s ont été mis à jour : %s",
+    "The report archive is built: %d days of history.":
+        "Les archives des rapports sont faites : %d jours "
+        "d'historique.",
+    "Daily reports without a night audit at":
+        "Rapports du jour sans audit de nuit à",
+    "The next morning, hotel time. A closed night audit builds the "
+    "day's reports at once; this is the time they are built when no "
+    "audit was closed.":
+        "Le lendemain matin, heure de l'hôtel. Un audit de nuit fermé "
+        "fait les rapports du jour tout de suite ; ceci est l'heure "
+        "où ils se font quand aucun audit n'a été fermé.",
+    "Photos are kept 7 days, so an older period has no photo count.":
+        "Les photos sont gardées 7 jours, une période plus ancienne "
+        "n'a donc pas de nombre de photos.",
+    "Rooms planned": "Chambres prévues",
+    "Planned": "Prévues",
+    "Not touched": "Pas touchées",
+    "Checked and ready": "Contrôlées et prêtes",
+    "Laundry loads": "Charges de buanderie",
+    "Public areas done": "Espaces publics faits",
+    "Housekeeper shifts": "Quarts des femmes de chambre",
+    "Within standard, %": "Dans la norme, %",
+    "Laundry minutes": "Buanderie, minutes",
+    "Public areas, minutes": "Espaces publics, minutes",
+    "By room type": "Par type de chambre",
+    "DND rooms": "Chambres NPD",
+    "Times sent back": "Fois renvoyée",
+    "Arrivals on the board": "Arrivées au tableau",
+    "Check-outs on the board": "Départs au tableau",
+    "Stayovers on the board": "Recouches au tableau",
+    "Vacant clean on the board": "Libres propres au tableau",
+    "The board is the day as it was loaded; real check-ins and "
+    "check-outs are not recorded in BellmanBoard.":
+        "Le tableau est la journée telle qu'elle a été chargée ; les "
+        "vraies arrivées et les vrais départs ne sont pas enregistrés "
+        "dans BellmanBoard.",
+    "Guest requests made": "Demandes des clients faites",
+    "Guest requests done": "Demandes des clients terminées",
+    "Guest requests open at the end":
+        "Demandes des clients ouvertes à la fin",
+    "Open past the deadline": "Ouvertes passé le délai",
+    "Done late": "Terminées en retard",
+    "Open with nobody on it": "Ouvertes sans personne dessus",
+    "Guest requests by team": "Demandes des clients par équipe",
+    "Made": "Faites",
+    "Incidents, high": "Incidents, gravité élevée",
+    "Incidents, medium": "Incidents, gravité moyenne",
+    "Incidents, low": "Incidents, gravité faible",
+    "Lost & found handed in": "Objets trouvés remis",
+    "Rounds done": "Rondes faites",
+    "Problems found on rounds": "Problèmes trouvés en ronde",
+    "Repair tickets opened": "Tickets de réparation ouverts",
+    "Repair tickets closed": "Tickets de réparation fermés",
+    "Repair tickets open at the end":
+        "Tickets de réparation ouverts à la fin",
+    "In progress at the end": "En cours à la fin",
+    "Planned maintenance opened": "Entretien planifié ouvert",
+    "Planned maintenance open at the end":
+        "Entretien planifié ouvert à la fin",
+    "Deferred at the end": "Reportés à la fin",
+    "Urgent at the end": "Urgents à la fin",
+    "Out-of-order tickets at the end":
+        "Tickets hors service à la fin",
+    "Rooms out of sale in the period":
+        "Chambres hors vente dans la période",
+    "Rooms out of sale at the end": "Chambres hors vente à la fin",
+    "Average time to take, hours":
+        "Temps moyen avant la prise en charge, heures",
+    "Average time to close, hours":
+        "Temps moyen avant la fermeture, heures",
+    "Open at the end": "Ouverts à la fin",
+    "Stock movements": "Mouvements de stock",
+    "Movements by reason": "Mouvements par raison",
+    "Movements": "Mouvements",
+    "Items": "Articles",
+    "Quantities of different units are never added together; "
+    "movements are counted as lines and items.":
+        "Les quantités d'unités différentes ne s'additionnent "
+        "jamais ; les mouvements sont comptés en lignes et en "
+        "articles.",
+    "Used in the period": "Utilisé dans la période",
+    "Used": "Utilisé",
+    "Items below par at the end": "Articles sous le seuil à la fin",
+    "Below par at the end": "Sous le seuil à la fin",
+    "In stock then": "En stock alors",
+    "Below par at the end is counted back from today's stock through "
+    "the movements; an item created or re-parred later is seen with "
+    "today's par level.":
+        "Le sous-seuil à la fin est recompté à rebours depuis le "
+        "stock d'aujourd'hui, à travers les mouvements ; un article "
+        "créé ou au seuil changé plus tard est vu avec le seuil "
+        "d'aujourd'hui.",
+    "Orders made": "Commandes faites",
+    "Orders sent": "Commandes envoyées",
+    "Orders received": "Commandes reçues",
+    "Orders open at the end": "Commandes ouvertes à la fin",
+    "Floor requests made": "Demandes des étages faites",
+    "Floor requests done": "Demandes des étages terminées",
+    "Floor requests open at the end":
+        "Demandes des étages ouvertes à la fin",
+    "Stock counts closed": "Inventaires fermés",
+    "Count differences booked": "Écarts d'inventaire enregistrés",
+    "Rooms picked for a check": "Chambres choisies pour un contrôle",
+    "Checks passed": "Contrôles réussis",
+    "Rooms checked": "Chambres contrôlées",
+    "Passed first time, %": "Réussies du premier coup, %",
+    "Inspection photos": "Photos d'inspection",
+    "Spot checks done": "Contrôles surprises faits",
+    "Spot checks missed": "Contrôles surprises manqués",
+    "Spot checks still open": "Contrôles surprises encore ouverts",
+    "Days in the period": "Jours dans la période",
+    "Audits closed": "Audits fermés",
+    "Audits started, not closed": "Audits commencés, pas fermés",
+    "Audits not started": "Audits pas commencés",
+    "Points done": "Points terminés",
+    "Points not needed": "Points pas nécessaires",
+    "Points left unmarked": "Points laissés sans marque",
+    "Audits": "Audits",
+    "Started by": "Commencé par",
+    "Night auditor's note": "Note de l'auditeur de nuit",
+})
+
+# Template metric catalogue, every department (10.12, demosim templates)
+FR_EXTRA.update({
+    "Help on rooms, minutes": "Aide sur les chambres, minutes",
+    "Do not disturb rooms": "Chambres Ne pas déranger",
+    "Shifts worked": "Services travaillés",
+    "Guest requests late": "Demandes des clients en retard",
+    "Incidents resolved": "Incidents résolus",
+    "Incidents open at the end": "Incidents ouverts à la fin",
+    "Urgent repairs open at the end": "Réparations urgentes ouvertes à la fin",
+    "Planned maintenance done": "Maintenance planifiée faite",
+    "Rooms out of order at the end": "Chambres hors service à la fin",
+    "Lost and found, new items": "Objets trouvés, nouveaux",
+    "Photo remarks open at the end": "Remarques photo ouvertes à la fin",
+    "Night audit problems": "Problèmes de l'audit de nuit",
+    "Night audits closed": "Audits de nuit fermés",
+})

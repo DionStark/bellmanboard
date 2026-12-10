@@ -19,7 +19,8 @@ import hashlib
 import json
 import os
 
-from . import clock, hotelinfo, nightaudit, opsconsole, remarks, services
+from . import (clock, hotelinfo, nightaudit, opsconsole, pushpages,
+               remarks, services)
 from . import roles as roles_mod
 from .hkpages import _page, _post, back_link, ic
 from .i18n import _
@@ -250,6 +251,11 @@ def page_home(req):
             n = len(services.list_guest_requests(conn, acc))
             tiles.append(_tile("/m/requests", "chat", _("Guest requests"),
                                n, _("open")))
+        if _can(acc, "reports.archive"):
+            from . import reports as reports_mod
+            fresh = reports_mod.inbox_count(conn, acc)
+            tiles.append(_tile("/m/reports", "list", _("Reports"), fresh,
+                               _("new for you"), hot=bool(fresh)))
         notes = services.unread_notifications(conn, acc)
         tiles.append(_tile("/m/notes", "bell", _("Notifications"),
                            len(notes), _("new"), hot=bool(notes)))
@@ -294,7 +300,7 @@ def page_me(req):
     hkapp = acc["role"] in roles_mod.NO_PANEL
     shift = hk.open_shift(conn, acc) if hkapp and acc["hotel_id"] else None
     lang = i18n.get_lang()
-    home = "/hk" if hkapp else "/m"
+    home = home_for(acc, phone=True)
     body = ('<div class="card pad center"><div class="av" style="width:72px;'
             'height:72px;font-size:28px;margin:0 auto 10px">%s</div><h1 '
             'style="font-size:22px">%s</h1><p class="muted" style="margin:6px'
@@ -320,6 +326,11 @@ def page_me(req):
         rows.append(_row(_desktop_home(acc), esc(_("Full panel"))))
         rows.append(_row("/profile", esc(_("Profile and password"))))
     body += '<div class="card list">%s</div>' % "".join(rows)
+    if acc["hotel_id"]:
+        body += ('<div class="card pad"><b style="display:block;'
+                 'margin-bottom:8px">%s</b>%s</div>'
+                 % (esc(_("Notifications on this device")),
+                    pushpages.settings(acc)))
     foot = ""
     if shift:
         body += ('<div class="flash err">%s</div>' % esc(_(
@@ -1167,6 +1178,63 @@ _STATE = {"done": ("Done", "green"), "issue": ("Problem", "red"),
           "skipped": ("Not needed tonight", "gray")}
 
 
+def _audit_box(m):
+    """The checklist's own box (owner, 10.12): the audit reads as a
+    required checklist before it is even started -- an empty, inactive
+    box on every point, ticked once the point is marked.  It is never
+    a control itself: Done / Problem / Not needed do the marking, so
+    a problem still needs its note."""
+    return ('<input type="checkbox" class="audit-box" disabled%s '
+            'aria-label="%s" style="width:22px;height:22px;flex:none;'
+            'margin:0">' % (" checked" if m else "",
+                            esc(_("Marked") if m else _("Not marked"))))
+
+
+def _audit_required():
+    return _("Every point is required: the audit cannot be closed "
+             "until each one is marked Done, Problem or Not needed.")
+
+
+def _audit_mark_form(acc, it, m, action, panel=False):
+    """One marking form for the phone and the panel, so the desktop
+    checklist can never drift from the phone one."""
+    return (
+        '<form method="post" action="%s">%s<input type="hidden" '
+        'name="item" value="%d"><input type="text" name="note" '
+        'maxlength="300" placeholder="%s" aria-label="%s" value="%s" '
+        'style="margin-top:8px;min-height:44px;%s"><div%s>'
+        '<button class="btn %s" name="state" value="done" '
+        'type="submit">%s</button><button class="btn %s" name="state" '
+        'value="issue" type="submit">%s</button><button class="btn" '
+        'name="state" value="skipped" type="submit">%s</button></div>'
+        '</form>'
+        % (action, csrf_field(acc), it["id"],
+           esc(_("Note (for a problem)")), esc(_("Note (for a problem)")),
+           esc(m["note"] if m else ""),
+           "width:100%;box-sizing:border-box;padding:10px 12px;"
+           "border:1.5px solid #dbe1ec;border-radius:10px" if panel else "",
+           ' style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"'
+           if panel else ' class="marks"',
+           "navy" if panel else "green", esc(_("Done")),
+           "danger" if panel else "red", esc(_("Problem")),
+           esc(_("Not needed"))))
+
+
+def _audit_close_form(acc, action, left):
+    return ('<form method="post" action="%s" style="display:flex;'
+            'flex-direction:column;gap:10px">%s<textarea name="note" '
+            'maxlength="1000" placeholder="%s" aria-label="%s" '
+            'style="width:100%%;box-sizing:border-box;min-height:64px">'
+            '</textarea>'
+            '<button class="btn gold" type="submit">%s</button></form>%s'
+            % (action, csrf_field(acc),
+               esc(_("Notes for the morning shift")),
+               esc(_("Notes for the morning shift")),
+               esc(_("Close the audit and hand over")),
+               ('<p class="muted small center" style="margin:0">%s</p>'
+                % esc(_("%d points left to mark") % left)) if left else ""))
+
+
 def page_audit(req):
     acc, conn = req.account, req.conn
     audit, rows, done = nightaudit.progress(conn, acc)
@@ -1175,12 +1243,15 @@ def page_audit(req):
     bdate = nightaudit.business_date(conn, acc["hotel_id"])
     head = ('<div class="card pad"><div class="muted small">%s</div><div '
             'style="font-size:22px;font-weight:700">%s</div><div class="muted"'
-            '>%s</div></div>'
+            '>%s</div>%s</div>'
             % (esc(_("Business date")), esc(bdate), esc(
                 (_("Closed by %s at %s") % (audit["closer"], _hm(
                     conn, acc, audit["closed_at"]))) if closed else
                 (_("%d of %d points marked") % (done, len(rows))) if audit
-                else _("Not started yet"))))
+                else _("Not started yet")),
+                "" if closed else
+                '<div class="muted small" style="margin-top:8px">%s</div>'
+                % esc(_audit_required())))
     items = []
     for it, m in rows:
         state = ""
@@ -1193,58 +1264,58 @@ def page_audit(req):
                         (" · " + esc(m["note"])) if m["note"] else ""))
         form = ""
         if perform and audit and not closed:
-            form = (
-                '<form method="post" action="/m/audit/mark">%s<input type='
-                '"hidden" name="item" value="%d"><input type="text" name='
-                '"note" maxlength="300" placeholder="%s" aria-label="%s" '
-                'value="%s" style="margin-top:8px;min-height:44px"><div '
-                'class="marks"><button class="btn green" name="state" value='
-                '"done" type="submit">%s</button><button class="btn red" '
-                'name="state" value="issue" type="submit">%s</button><button '
-                'class="btn" name="state" value="skipped" type="submit">%s'
-                '</button></div></form>'
-                % (csrf_field(acc), it["id"], esc(_("Note (for a problem)")),
-                   esc(_("Note (for a problem)")),
-                   esc(m["note"] if m else ""), esc(_("Done")),
-                   esc(_("Problem")), esc(_("Not needed"))))
-        items.append('<div class="item"><div style="font-weight:600">%s</div>'
-                     '<div>%s</div>%s</div>' % (esc(_(it["name"])), state,
-                                                 form))
-    body = head + '<div class="card">%s</div>' % "".join(items)
+            form = _audit_mark_form(acc, it, m, "/m/audit/mark")
+        items.append(
+            '<div class="item"><div style="display:flex;gap:10px;'
+            'align-items:flex-start;flex-wrap:wrap">%s<span style="'
+            'font-weight:600;flex:1;min-width:0">%s</span>%s</div>'
+            '<div>%s</div>%s</div>'
+            % (_audit_box(m), esc(_(it["name"])),
+               "" if m else '<span class="chip gold">%s</span>'
+               % esc(_("Required")), state, form))
+    body = head
+    if acc["role"] == "NIGHT_AUDITOR":
+        # The checklist is his home (owner, 10.12), not a trap: the
+        # grid with every other section is one tap away.
+        body += ('<div class="card list">%s</div>'
+                 % _row("/m", esc(_("All sections"))))
+    body += '<div class="card">%s</div>' % "".join(items)
     foot = ""
     if perform and not audit:
         foot = _post(acc, "/m/audit/start", _("Start the night audit"),
                      "btn gold", icon="play")
     elif perform and audit and not closed:
         left = len(rows) - done
-        foot = ('<form method="post" action="/m/audit/close" style="display:'
-                'flex;flex-direction:column;gap:10px">%s<textarea name="note" '
-                'maxlength="1000" placeholder="%s" aria-label="%s"></textarea>'
-                '<button class="btn gold" type="submit">%s</button></form>%s'
-                % (csrf_field(acc), esc(_("Notes for the morning shift")),
-                   esc(_("Notes for the morning shift")),
-                   esc(_("Close the audit and hand over")),
-                   ('<p class="muted small center" style="margin:0">%s</p>'
-                    % esc(_("%d points left to mark") % left)) if left
-                   else ""))
-    return _screen(req, body, _("Night audit"), foot=foot)
+        foot = _audit_close_form(acc, "/m/audit/close", left)
+    # Home for the auditor (logo, no arrow back); everybody else who
+    # opens the audit as a section keeps the chevron to the grid.
+    return _screen(req, body, _("Night audit"), foot=foot,
+                   back=None if acc["role"] == "NIGHT_AUDITOR" else "/m")
+
+
+def _audit_home(req):
+    """Back to the checklist the form came from: the panel's or the
+    phone's.  Decided by the route, never by anything in the form."""
+    return "/night-audit" if req.path.startswith("/night-audit") \
+        else "/m/audit"
 
 
 def act_audit_start(req):
     nightaudit.start(req.conn, req.account)
-    raise Redirect("/m/audit")
+    raise Redirect(_audit_home(req))
 
 
 def act_audit_mark(req):
     nightaudit.mark(req.conn, req.account, req.f("item"), req.f("state"),
                     req.f("note"))
-    raise Redirect("/m/audit")
+    raise Redirect(_audit_home(req))
 
 
 def act_audit_close(req):
     morning = nightaudit.close(req.conn, req.account, req.f("note"))
-    raise Redirect("/m/audit", ("ok", _("Audit closed. The notes are in the "
-                                        "handover for %s.") % morning))
+    raise Redirect(_audit_home(req),
+                   ("ok", _("Audit closed. The notes are in the "
+                            "handover for %s.") % morning))
 
 
 # ------------------------------------------------------------------ owner
@@ -1372,21 +1443,52 @@ def page_system(req):
 # ------------------------------------------------- panel pages (desktop)
 
 def panel_night_audit(req):
+    """The desktop checklist itself, not a table pointing at the
+    phone: it is the Night Auditor's main page after signing in
+    (owner, 10.12), so it carries the same points, the same required
+    boxes before the start and the same Done / Problem / Not needed
+    and closing as /m/audit.  History and the hotel's own points
+    stay below it."""
     acc, conn = req.account, req.conn
     audit, rows, done = nightaudit.progress(conn, acc)
+    perform = _can(acc, "nightaudit.perform")
+    closed = bool(audit and audit["closed_at"])
     bdate = nightaudit.business_date(conn, acc["hotel_id"])
-    tonight = table([_("Point"), _("Mark"), _("Who"), _("Note")], [[
-        esc(_(it["name"])),
-        pill(_(_STATE[m["state"]][0]), _STATE[m["state"]][1]) if m else
-        pill(_("Not marked"), "gray"),
-        esc(m["who"]) if m else "", esc(m["note"]) if m else ""]
-        for it, m in rows])
-    state = (_("Closed by %s") % audit["closer"]) if audit and \
-        audit["closed_at"] else (_("%d of %d points marked") % (
-            done, len(rows)) if audit else _("Not started yet"))
-    out = card(tonight + '<p class="mt"><a class="btn navy" href="/m/audit">'
-               '%s</a></p>' % esc(_("Open the checklist")),
-               _("Business date %s") % bdate, state)
+    items = []
+    for it, m in rows:
+        if m:
+            label, colour = _STATE[m["state"]]
+            state = ('%s <span class="muted">%s · %s%s</span>'
+                     % (pill(_(label), colour), esc(m["who"]),
+                        esc(_hm(conn, acc, m["marked_at"])),
+                        (" · " + esc(m["note"])) if m["note"] else ""))
+        else:
+            state = pill(_("Required"), "gold")
+        form = _audit_mark_form(acc, it, m, "/night-audit/mark",
+                                panel=True) \
+            if perform and audit and not closed else ""
+        items.append(
+            '<div style="padding:12px 0;border-bottom:1px solid '
+            '#e7ecf3"><div style="display:flex;gap:10px;align-items:'
+            'flex-start;flex-wrap:wrap">%s<span style="font-weight:600;'
+            'flex:1;min-width:0">%s</span>%s</div>%s</div>'
+            % (_audit_box(m), esc(_(it["name"])), state, form))
+    state = (_("Closed by %s") % audit["closer"]) if closed else \
+        (_("%d of %d points marked") % (done, len(rows)) if audit
+         else _("Not started yet"))
+    tonight = "".join(items)
+    if not closed:
+        tonight = ('<p class="muted" style="margin:0 0 6px">%s</p>'
+                   % esc(_audit_required())) + tonight
+    if perform and not audit:
+        tonight += ('<form method="post" action="/night-audit/start" '
+                    'class="mt">%s<button class="btn gold" type="submit">'
+                    '%s</button></form>'
+                    % (csrf_field(acc), esc(_("Start the night audit"))))
+    elif perform and audit and not closed:
+        tonight += ('<div class="mt">%s</div>' % _audit_close_form(
+            acc, "/night-audit/close", len(rows) - done))
+    out = card(tonight, _("Business date %s") % bdate, state)
     hist = nightaudit.history(conn, acc)
     out += card(table([_("Business date"), _("Started"), _("Closed"),
                        _("Problems"), _("Note")], [[
@@ -1500,5 +1602,11 @@ def register(app):
     app.add(G, r"/m/hotels/(?P<id>\d+)", "hotels.manage", page_hotel)
     app.add(G, "/m/system", "platform.tech", page_system)
     app.add(G, "/night-audit", "HOTEL:nightaudit.view", panel_night_audit)
+    app.add(P, "/night-audit/start", "HOTEL:nightaudit.perform",
+            act_audit_start)
+    app.add(P, "/night-audit/mark", "HOTEL:nightaudit.perform",
+            act_audit_mark)
+    app.add(P, "/night-audit/close", "HOTEL:nightaudit.perform",
+            act_audit_close)
     app.add(P, "/night-audit/item", "HOTEL:settings.manage", act_night_item)
     app.add(G, "/remarks", "HOTEL:remarks.send", panel_remarks)

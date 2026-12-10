@@ -16,6 +16,9 @@ for t in ("Leaking tap in bathroom with a long description", "Broken lamp", "TV 
     services.create_ticket(conn, gm, t, "details here", "normal", b["101"]["room_id"])
 services.create_guest_request(conn, gm, "Extra towels please", b["102"]["room_id"])
 server, port = start_server(ids["_db"])
+from bellmanboard import clock as _clock, dailyreports as _dr
+_dr.build_day(conn, ids["hotel"], _clock.hotel_today(conn, ids["hotel"]), server.app.storage_dir)
+_rep = conn.execute("SELECT id FROM report_runs WHERE department='housekeeping'").fetchone()[0]
 app = server.app
 routes = []
 for r in app.routes:
@@ -23,7 +26,7 @@ for r in app.routes:
     p = r.regex.pattern.strip("^$")
     if p.endswith((".xlsx", ".csv", ".js", ".json", ".pdf", ".webmanifest")) or "/state" in p or p.startswith("/api") or p in ("/logout",): continue
     routes.append(p)
-extra = ["/stats/person/%d" % ids["maria"], "/admin/hotels/%d" % ids["hotel"], "/m/rooms/%d" % b["101"]["id"], "/rooms/card/%d" % b["101"]["room_id"], "/m/rooms/card/%d" % b["101"]["room_id"]]
+extra = ["/stats/person/%d" % ids["maria"], "/admin/hotels/%d" % ids["hotel"], "/m/rooms/%d" % b["101"]["id"], "/rooms/card/%d" % b["101"]["room_id"], "/m/rooms/card/%d" % b["101"]["room_id"], "/m/reports/%d" % _rep, "/reports/run/%d" % _rep]
 from playwright.sync_api import sync_playwright
 users = sys.argv[1:] or ["gm@test.example", "owner@test.example", "ehk@test.example", "ivanov@test.example", "fos@test.example"]
 bad = []
@@ -51,3 +54,4 @@ with sync_playwright() as p:
 server.shutdown()
 for x in bad: print(x)
 print("checked", len(routes)+len(extra), "routes x", len(users), "users; wide pages:", len(bad))
+sys.exit(1 if bad else 0)

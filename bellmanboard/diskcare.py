@@ -25,6 +25,7 @@ LOG_RULES = (   # table, date column, days kept, extra condition
     ("error_log", "at", 90, ""),
     ("mail_outbox", "created_at", 90, "status='sent'"),
     ("webhook_deliveries", "created_at", 90, "status='sent'"),
+    ("push_outbox", "created_at", 30, "status IN ('sent','failed')"),
     ("pms_sync_log", "at", 90, ""),
     ("hotel_checks", "started_at", 180, ""),
 )

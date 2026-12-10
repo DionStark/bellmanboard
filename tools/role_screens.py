@@ -44,7 +44,9 @@ def main():
     base = "http://127.0.0.1:%d" % port
     shots = []
     with sync_playwright() as p:
-        br = p.chromium.launch(executable_path="/usr/bin/google-chrome",
+        br = p.chromium.launch(executable_path=("/usr/bin/google-chrome"
+                                 if os.path.exists("/usr/bin/google-chrome")
+                                 else None),
                                args=["--no-sandbox"])
 
         def page_for(who, mobile):

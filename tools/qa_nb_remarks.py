@@ -101,7 +101,8 @@ def section1():
         check("1.0 no Room Checker -> inspect share is 25%",
               pct == 25, "inspect_percent=%s" % pct)
         gm = a(conn, ids, "gm")
-        services.add_room_range(conn, gm, "", 107, 126, "Main", "1")
+        services.add_room_range(conn, a(conn, ids, "owner"), "", 107, 126, "Main", "1",
+                                hotel_id=ids["hotel"])
         text = "\n".join("%d checkout" % n for n in range(101, 127))
         board = load_board(conn, ids, text)
         maria, anna = a(conn, ids, "maria"), a(conn, ids, "anna")
@@ -179,7 +180,8 @@ def section1():
         services.set_hotel_role_enabled(conn, owner, ids["hotel"],
                                         "CHECKER", False)
         gm = a(conn, ids, "gm")
-        services.add_room_range(conn, gm, "", 107, 110, "Main", "1")
+        services.add_room_range(conn, a(conn, ids, "owner"), "", 107, 110, "Main", "1",
+                                hotel_id=ids["hotel"])
         maria, anna = a(conn, ids, "maria"), a(conn, ids, "anna")
         t0 = time.time()
         days_done, tot, pick = 0, 0, 0
@@ -712,7 +714,8 @@ def section6():
     conn, ids = make_fixture()
     try:
         gm = a(conn, ids, "gm")
-        services.add_room_range(conn, gm, "", 107, 111, "Main", "1")
+        services.add_room_range(conn, a(conn, ids, "owner"), "", 107, 111, "Main", "1",
+                                hotel_id=ids["hotel"])
         text = "\n".join("%d checkout" % n for n in range(101, 112))
         load_board(conn, ids, text)
         extra = []

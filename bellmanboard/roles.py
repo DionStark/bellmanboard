@@ -74,7 +74,7 @@ CAPS = [
     "daylog.view", "handover.view", "handover.comment",
     "inspections.view", "inspections.perform",
     "photos.view", "photos.upload",
-    "reports.view", "reports.manage_templates",
+    "reports.view", "reports.archive", "reports.manage_templates",
     "staff.view", "staff.manage",
     "settings.view", "settings.manage", "standards.manage",
     "roomstock.manage", "pms.manage",
@@ -115,7 +115,7 @@ _FOM = {
     "lostfound.view", "lostfound.manage", "dnd.manage",
     "daylog.view", "handover.view", "handover.comment",
     "announcements.view", "announcements.create",
-    "inspections.view", "reports.view",
+    "inspections.view", "reports.view", "reports.archive",
     "incidents.view", "incidents.manage", "rounds.view",
     "rounds.perform", "minibar.view",
     "nightaudit.view", "nightaudit.perform", "remarks.send",
@@ -133,7 +133,7 @@ _EHK = {
     "announcements.view", "announcements.create",
     "daylog.view", "handover.view", "handover.comment",
     "standards.manage", "inspections.view", "inspections.perform",
-    "lostfound.view", "reports.view",
+    "lostfound.view", "reports.view", "reports.archive",
     "minibar.view", "minibar.manage", "rounds.view", "rounds.perform",
     "incidents.view", "incidents.manage",
     # Guest requests are open to every manager role (owner, 19.11).
@@ -160,7 +160,7 @@ ROLE_CAPS = {
         "handover.view", "handover.comment", "announcements.view",
         "supplies.view", "inspections.view", "inspections.perform",
         "lostfound.view", "minibar.view", "rounds.view",
-        "rounds.perform", "remarks.send",
+        "rounds.perform", "remarks.send", "reports.archive",
     },
     "FOS": {
         "rooms.view", "rooms.status", "timers.view", "floorplan.view",
@@ -171,7 +171,7 @@ ROLE_CAPS = {
         "guest_requests.manage",          # owner, 09.12: FOS closes them
         "incidents.view", "incidents.manage", "rounds.view",
         "rounds.perform", "nightaudit.view", "nightaudit.perform",
-        "remarks.send",
+        "remarks.send", "reports.archive",
     },
     "GSM": {
         "rooms.view", "timers.view", "floorplan.view", "tv.view",
@@ -179,7 +179,7 @@ ROLE_CAPS = {
         "guest_requests.manage", "lostfound.view", "lostfound.manage",
         "dnd.manage", "daylog.view", "tickets.view", "tickets.create",
         "photos.view", "announcements.view", "announcements.create",
-        "reports.view", "incidents.view", "incidents.manage",
+        "reports.view", "reports.archive", "incidents.view", "incidents.manage",
         "remarks.send",
     },
     "GSS": {
@@ -188,7 +188,7 @@ ROLE_CAPS = {
         "guest_requests.manage", "lostfound.view", "lostfound.manage",
         "dnd.manage", "daylog.view", "tickets.view", "tickets.create",
         "announcements.view", "incidents.view", "incidents.manage",
-        "remarks.send",
+        "remarks.send", "reports.archive",
     },
     # Night Auditor (owner, 09.12): reports to the FOM.  The night-audit
     # checklist and the night's work -- guest requests, repair tickets,
@@ -204,25 +204,26 @@ ROLE_CAPS = {
         "rounds.view", "rounds.perform",
         "daylog.view", "handover.view", "handover.comment",
         "announcements.view", "alerts.view",
-        "nightaudit.view", "nightaudit.perform",
+        "nightaudit.view", "nightaudit.perform", "reports.archive",
     },
     # Storekeeper / Purchasing (owner, 09.12): everything about stock --
     # items, par levels, orders, counts, floor requests; no rooms, staff,
     # settings or statistics.  Reports to the Executive Housekeeper.
     "STOREKEEPER": {
         "supplies.view", "supplies.manage", "supplies.stock",
-        "laundry.view", "announcements.view",
+        "laundry.view", "announcements.view", "reports.archive",
     },
     "CHECKER": {
         "rooms.view", "photos.view", "photos.upload", "tickets.create",
         "dnd.manage", "inspections.view", "inspections.perform",
-        "announcements.view", "minibar.view",
+        "announcements.view", "minibar.view", "reports.archive",
     },
     "MAINTENANCE": {
         "rooms.view", "floorplan.view", "tickets.view", "tickets.work",
         "handover.view", "supplies.view", "timers.view",
         "announcements.view", "pm.view", "pm.manage",
         "rounds.view", "rounds.perform", "incidents.view",
+        "reports.archive",
     },
     "HOUSEKEEPER": {"hk.work"},
 }

@@ -25,10 +25,14 @@ for key, role in (("na", "NIGHT_AUDITOR"), ("store", "STOREKEEPER")):
     auth.create_account(conn, email="%s@test.example" % key,
                         full_name=key.title(), role=role, password=PASSWORD,
                         hotel_id=ids["hotel"], created_by=ids["owner"])
-services.add_room_range(conn, gm, "", 107, 199, "Main", "1")
-services.add_room_range(conn, gm, "", 200, 299, "Main", "2")
-services.add_room_range(conn, gm, "", 300, 394, "West", "3")
-services.add_room_range(conn, gm, "WW-", 1, 6, "West", "1")
+services.add_room_range(conn, acct(conn, ids["owner"]), "", 107, 199, "Main", "1",
+                        hotel_id=ids["hotel"])
+services.add_room_range(conn, acct(conn, ids["owner"]), "", 200, 299, "Main", "2",
+                        hotel_id=ids["hotel"])
+services.add_room_range(conn, acct(conn, ids["owner"]), "", 300, 394, "West", "3",
+                        hotel_id=ids["hotel"])
+services.add_room_range(conn, acct(conn, ids["owner"]), "WW-", 1, 6, "West", "1",
+                        hotel_id=ids["hotel"])
 rooms = list(conn.execute("SELECT id, number FROM rooms WHERE hotel_id=? "
                           "ORDER BY number", (ids["hotel"],)))
 print("rooms in fixture:", len(rooms))

@@ -122,7 +122,10 @@ def fulfil(status, state, message):
 
 def main():
     with sync_playwright() as p:
-        br = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        br = p.chromium.launch(
+            executable_path=CHROME if os.path.exists(CHROME) else None,
+            args=["--no-sandbox"])  # Playwright's Chromium when
+            # no system Chrome is installed
 
         def phone():
             ctx = br.new_context(viewport={"width": 390, "height": 844},

@@ -6,7 +6,7 @@ reference.  The housekeeper never chooses a room and never sees a time
 except her own weekly hours.  Manager-side pieces live here too: the
 laundry/zone set-up page and the board controls (priority, park).
 """
-from . import hk, i18n, services
+from . import hk, i18n, pushpages, services
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, card, csrf_field, esc, field, pill,
@@ -221,16 +221,16 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
     a2hs = ('<div class="a2hs flash ok">%s</div>' % esc(_(
         "Tip: add BellmanBoard to your Home Screen (Share → Add to Home "
         "Screen) to get updates and notifications.")))
-    notify = ('<button id="bb-allow-notify" class="btn" type="button" '
-              'hidden>%s</button>' % esc(_("Allow notifications")))
     html = ('<!doctype html><html lang="%s"><head><meta charset="utf-8">%s'
             '<title>%s · BellmanBoard</title><style>%s</style></head><body%s>'
             '<div class="app">%s<main class="main">%s%s%s%s</main>%s</div>'
-            '<script src="/assets/app.js" defer></script></body></html>'
+            '<script src="/assets/app.js" defer></script><script src='
+            '"/assets/push.js" defer></script></body></html>'
             % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl,
-               (_notes_banner(req) + _remark_cards(req)) if req.path in (
-                   "/hk", "/inspect", "/fix") else "", body,
-               a2hs + notify if tips else "",
+               pushpages.first_card(req.account) + (
+                   (_notes_banner(req) + _remark_cards(req))
+                   if req.path in ("/hk", "/inspect", "/fix") else ""),
+               body, a2hs if tips else "",
                ('<div class="foot">%s</div>' % foot) if foot else ""))
     return html
 

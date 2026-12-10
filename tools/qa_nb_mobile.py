@@ -255,7 +255,9 @@ def section_landing():
     c.request("POST", "/login", {"email": "na@test.example",
                                  "password": PASSWORD}, headers=phone)
     _st, _b, h, _d = c.request("GET", "/", headers=phone)
-    log(S, h.get("Location") == "/m", "NA sign-in with phone UA lands on /m",
+    # owner 10.12: the checklist IS the auditor's home
+    log(S, h.get("Location") == "/m/audit",
+        "NA sign-in with phone UA lands on his checklist /m/audit",
         "GET / -> %s" % h.get("Location"))
 
 
@@ -528,3 +530,4 @@ if __name__ == "__main__":
     for k, v in COUNTS.items():
         print("  %s: pass=%d fail=%d" % (k, v[0], v[1]))
     flush_log()
+    sys.exit(1 if total_fail else 0)

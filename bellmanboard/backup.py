@@ -357,9 +357,11 @@ def verify_latest(backup_dir):
 # rows that stay as they are when one hotel is rolled back: the audit
 # trail, errors, mail and outgoing queues (never re-sent or erased)
 KEEP_LIVE = {"audit_log", "error_log", "mail_outbox", "pms_outbox",
-             "pms_sync_log", "webhook_deliveries", "sso_states"}
+             "pms_sync_log", "webhook_deliveries", "sso_states",
+             "push_subscriptions"}
 # sign-in state of the hotel's people: cleared, not brought back
-CLEAR_ONLY = {"sessions", "login_challenges", "password_resets"}
+CLEAR_ONLY = {"sessions", "login_challenges", "password_resets",
+              "push_outbox"}
 BY_ACCOUNT = {"upload_receipts", "saved_views", "account_security",
               "announcement_acks"}
 
@@ -427,6 +429,11 @@ def restore_hotel(bundle, db_path, storage_dir, hotel_id, backup_dir=None):
                     elif t in BY_ACCOUNT or t in CLEAR_ONLY:
                         where_live = "account_id IN (%s)" % ids(live_acc)
                         where_bk = "account_id IN (%s)" % ids(bk_acc)
+                    elif t == "report_reads":
+                        where_live = ("run_id IN (SELECT id FROM "
+                                      "main.report_runs WHERE "
+                                      "hotel_id=%d)" % hotel_id)
+                        where_bk = where_live.replace("main.", "bk.")
                     elif t == "report_template_roles":
                         where_live = ("template_id IN (SELECT id FROM "
                                       "main.report_templates WHERE "

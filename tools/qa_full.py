@@ -162,7 +162,8 @@ def main():
         long_name)
 
     def sql_room():
-        services.add_room(conn, w.a("gm"), "1' OR '1'='1", "Main", "1")
+        services.add_room(conn, w.a("owner"), "1' OR '1'='1", "Main", "1",
+                          hotel_id=w.ids["hotel"])
         st, text, _h, _b = w.get("gm", "/rooms")
         return st == 200 and "Traceback" not in text, "status %d" % st
     run("input", "SQL quotes in a room number are inert", sql_room)

@@ -5,7 +5,8 @@ import json
 import os
 import urllib.parse
 
-from . import auth, clock, integrations, mailer, opsconsole, pms, services
+from . import (auth, clock, integrations, mailer, opsconsole, pms,
+               pushpages, services)
 from . import hotelcheck, hotelinfo, xlsxio
 from . import roles as roles_mod
 from .i18n import _
@@ -30,7 +31,9 @@ def _lang_links():
 
 def page_login(req):
     if req.account:
-        raise Redirect(home_for(req.account))
+        # Through / exactly as a fresh sign-in and the BB logo do, so
+        # the device decides the landing page in one place.
+        raise Redirect("/")
     error = _("Wrong login or password, or the account is not active.") \
         if req.query.get("error") else None
     note = req.query.get("ok")
@@ -220,6 +223,12 @@ def page_profile(req):
                                                       ("fr", "Français")],
                                                      acc["lang"])),
                     esc(_("Save"))), _("Interface language"))))
+    if acc["hotel_id"]:
+        body += card(pushpages.settings(acc),
+                     _("Notifications on this device"),
+                     _("Urgent rooms, repairs and requests, even when "
+                       "BellmanBoard is closed."))
+        body += '<script src="/assets/push.js" defer></script>'
     return req.page(_("Profile"), body)
 
 
@@ -385,7 +394,7 @@ def page_settings(req):
     blocks = []
     if roles_mod.has_cap(acc, "settings.manage"):
         blocks.append(card(
-            '<form method="post" action="/settings/hotel">%s%s%s%s%s%s<button '
+            '<form method="post" action="/settings/hotel">%s%s%s%s%s%s%s<button '
             'class="btn navy" type="submit">%s</button></form>'
             % (csrf_field(acc), field(_("Time zone"), '<select name="tz">%s'
                                       '</select>' % options(
@@ -403,7 +412,14 @@ def page_settings(req):
                      'name="day_report" value="%s">'
                      % esc(hotel["day_report_time"]),
                      _("Hotel time. The GM gets the day's summary under the "
-                       "bell and by e-mail.")), esc(_("Save"))),
+                       "bell and by e-mail.")),
+               field(_("Daily reports without a night audit at"),
+                     '<input type="time" name="report_fallback" '
+                     'value="%s">' % esc(hotel["report_fallback_time"]),
+                     _("The next morning, hotel time. A closed night "
+                       "audit builds the day's reports at once; this is "
+                       "the time they are built when no audit was "
+                       "closed.")), esc(_("Save"))),
             _("Hotel"), hotel["name"]))
     if roles_mod.has_cap(acc, "standards.manage"):
         std_rows = [[esc(s["name"]), esc(_(services.KIND_LABEL.get(
@@ -662,12 +678,15 @@ def act_settings_hotel(req):
     if w_from >= w_to:
         raise ValueError(_("The window must start before it ends."))
     rep = (req.f("day_report") or "23:30")[:5]
-    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", rep):
+    fallback = (req.f("report_fallback") or "06:00")[:5]
+    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", rep) or \
+            not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", fallback):
         raise ValueError(_("Enter the time as HH:MM."))
     req.conn.execute(
         "UPDATE hotels SET spot_checks_per_day=?, spot_window_start=?, "
-        "spot_window_end=?, day_report_time=? WHERE id=?",
-        (spots, w_from[:5], w_to[:5], rep, acc["hotel_id"]))
+        "spot_window_end=?, day_report_time=?, report_fallback_time=? "
+        "WHERE id=?",
+        (spots, w_from[:5], w_to[:5], rep, fallback, acc["hotel_id"]))
     req.conn.commit()
     req.audit("hotel_settings")
     raise Redirect("/settings", ("ok", _("Saved.")))

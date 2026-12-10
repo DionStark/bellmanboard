@@ -5,6 +5,8 @@ or filters by -- "today", the board's day, time-of-day filters, report
 periods -- is the HOTEL's local time (hotels.timezone), never the
 server's clock and never UTC.
 """
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 try:
@@ -16,6 +18,7 @@ except ImportError:  # pragma: no cover
 DEFAULT_TZ = "America/Edmonton"
 _override_now = None
 _base = None          # (fake start, real start): tests run on a fixed day
+_thread = threading.local()   # at(): one thread's moment, nobody else's
 
 
 def set_now(dt):
@@ -32,7 +35,26 @@ def set_base(dt):
     _base = None if dt is None else (dt, datetime.now(timezone.utc))
 
 
+@contextmanager
+def at(dt):
+    """Run this thread at `dt` for a while.  The demo simulation
+    (demosim.py) lives a past or just-due moment through the app's own
+    service calls inside the scheduler thread; the global test hooks
+    above would drag every request thread of the live server along
+    with it, so the simulation's clock is thread-local and nested
+    moments restore the one before."""
+    before = getattr(_thread, "now", None)
+    _thread.now = dt
+    try:
+        yield
+    finally:
+        _thread.now = before
+
+
 def now_utc():
+    mine = getattr(_thread, "now", None)
+    if mine is not None:
+        return mine.astimezone(timezone.utc)
     if _override_now is not None:
         return _override_now.astimezone(timezone.utc)
     if _base is not None:

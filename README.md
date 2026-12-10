@@ -42,11 +42,13 @@ python3 -m unittest discover -s tests
 | `roles.py` | role catalogue and capability matrix (owner decisions) |
 | `auth.py` | accounts, PBKDF2 passwords, hashed sessions, lockout, reset links, audit |
 | `services.py` | core business rules; every call re-checks capability, hotel and record rules |
-| `stats.py`, `reports.py`, `xlsxio.py` | statistics, report templates (.xlsx), pyramid |
+| `stats.py`, `reports.py`, `xlsxio.py` | statistics, report templates (.xlsx), pyramid, archive |
+| `dailyreports.py`, `reportpages.py` | automatic daily department reports + filled templates, report screens |
 | `pms.py` | PMS connector by configuration (HotelKey, Opera, Generic presets) |
 | `modules.py`, `payroll.py` | planned maintenance, incidents, rounds, minibar; timesheet |
 | `integrations.py` | read-only API, signed webhooks, OpenID Connect SSO |
 | `opsconsole.py`, `scheduler.py`, `backup.py` | Operator console, background jobs, backups |
+| `demosim.py`, `tools/demo_hotel.py` | the test hotel only: a seeded month, the GM's role templates and a living working day in the scheduler |
 | `web.py`, `pages.py`, `adminpages.py` | HTTP layer, pages, security headers |
 | `connectpages.py` | connect-a-hotel wizard for the Owner: hotel data, room stock, PMS, roles, GM invite |
 | `mobilepages.py` | phone screens `/m` for managers, night auditor, front desk, owner |

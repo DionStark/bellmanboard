@@ -21,11 +21,15 @@ ACCESS = {
             ["/staff", "/settings", "/stats", "/history", "/payroll"]),
     "ehk": (["/supplies", "/settings", "/day", "/guest-requests",
              "/minibar"], ["/stats", "/staff", "/payroll"]),
-    "hks": (["/rooms", "/day", "/handover", "/room-inspections"],
-            ["/day-log", "/stats", "/rooms/tv", "/reports"]),
+    # 10.12: the report archive is every hotel role's except the
+    # housekeeper's
+    "hks": (["/rooms", "/day", "/handover", "/room-inspections",
+             "/reports", "/m/reports"],
+            ["/day-log", "/stats", "/rooms/tv", "/reports/daily"]),
     "gsm": (["/guest-requests", "/day-log", "/lost-found"],
             ["/handover", "/stats", "/day"]),
-    "gss": (["/guest-requests", "/day-log"], ["/reports", "/stats"]),
+    "gss": (["/guest-requests", "/day-log", "/reports", "/m/reports"],
+            ["/stats", "/reports/daily"]),
     "checker": (["/room-inspections", "/photos", "/rooms"],
                 ["/tickets", "/day-log", "/stats", "/rooms/tv"]),
     "ivanov": (["/tickets", "/maintenance-plan", "/handover", "/rounds"],

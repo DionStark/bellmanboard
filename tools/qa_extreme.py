@@ -280,7 +280,9 @@ def t_clock_jump():
         "ended_at < started_at").fetchone()[0]
     open_left = conn2.execute(
         "SELECT COUNT(*) FROM shifts WHERE ended_at IS NULL").fetchone()[0]
-    clock.set_base(None)
+    clock.set_base(before)   # not None: the next test needs the
+    # fixture clock, or its 10:00 shift end is "in the future"
+    # whenever the sweep runs in the morning
     shutil.rmtree(tmp, ignore_errors=True)
     return bad == 0, \
         "negative shifts: %d, still open after 3 days idle: %d" % (

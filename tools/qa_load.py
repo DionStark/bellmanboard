@@ -53,8 +53,8 @@ def build(scale_hotels, hk_per_hotel, workdir):
                 full_name="Load GM %d" % h, role="GM", password=PASSWORD,
                 hotel_id=hid)
             for r in range(1, 41):
-                services.add_room(conn, acct(conn, gm_id), str(100 + r),
-                                  "Main", "1")
+                services.add_room(conn, owner, str(100 + r), "Main", "1",
+                                  hotel_id=hid)
         gm = acct(conn, gm_id)
         hk_ids = []
         existing = conn.execute(
@@ -152,7 +152,7 @@ def main():
         with tempfile.TemporaryDirectory() as td:
             failed += run_scale(n, 10 if n < 50 else 8, td)
     print("load sweep done, total errors:", failed)
-    return 0
+    return 1 if failed else 0   # was always 0: errors hid
 
 
 if __name__ == "__main__":

@@ -202,7 +202,11 @@ class PhoneHttpTest(unittest.TestCase):
     def test_script_only_on_phone_pages_and_files_served(self):
         c = Client(self.port)
         c.login("gm@test.example")
+        # His own landing carries only the asked-once push card
+        # (owner, 10.12); every other panel page still runs no script.
         st, _t, h, _d = c.request("GET", "/rooms")
+        self.assertIn("script-src 'self'", h["Content-Security-Policy"])
+        st, _t, h, _d = c.request("GET", "/floorplan")
         self.assertIn("script-src 'none'", h["Content-Security-Policy"])
         m = Client(self.port)
         m.login("maria")

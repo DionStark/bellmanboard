@@ -21,7 +21,8 @@ conn, ids = make_fixture()
 gm = acct(conn, ids["gm"])
 maria = acct(conn, ids["maria"])
 anna = acct(conn, ids["anna"])
-services.add_room_range(conn, gm, "", 107, 140, "Main", "1")
+services.add_room_range(conn, acct(conn, ids["owner"]), "", 107, 140,
+                        "Main", "1", hotel_id=ids["hotel"])
 from bellmanboard import clock  # noqa: E402
 today = clock.hotel_today(conn, ids["hotel"])
 text = "\n".join("%d checkout" % n for n in range(101, 141))

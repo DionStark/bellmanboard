@@ -243,6 +243,12 @@ class Owner0912bTest(unittest.TestCase):
         gm = self.a("gm")
         tid = self._template()
         reports.set_template_schedule(self.conn, gm, tid, "daily")
+        # 10.12: one mechanism -- the day cycle (night audit or the
+        # next-morning fallback) fills the template; the hotel must
+        # have existed on the day being built
+        self.conn.execute("UPDATE hotels SET created_at=? WHERE id=?",
+                          ("2026-12-07T18:00:00+00:00", self.ids["hotel"]))
+        self.conn.commit()
         clock.set_now(datetime(2026, 12, 8, 18, 0, tzinfo=timezone.utc))
         import tempfile
         storage = tempfile.mkdtemp()
@@ -252,6 +258,9 @@ class Owner0912bTest(unittest.TestCase):
                                 "template_id=?", (tid,)).fetchone()
         self.assertEqual(run["period_from"], "2026-12-07")
         self.assertEqual(run["period_to"], "2026-12-07")
+        self.assertIsNone(run["generated_by"])   # the system, not the GM
+        self.assertEqual(run["slot_key"],
+                         "tpl:daily:%d:2026-12-07" % tid)
 
     def test_reports_page_and_delete_flow(self):
         tid = self._template()

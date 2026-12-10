@@ -7,7 +7,8 @@
  * - no connection: photos wait and go by themselves; buttons warn;
  * - fresh screen: every 30 s the app asks whether something changed
  *   (urgent room, a new room while waiting) and then vibrates, beeps,
- *   shows a notification and reloads.
+ *   shows a notification and reloads.  Closed-app Web Push is push.js;
+ *   both use notification tag "bb", so they never stack two copies.
  * No third-party code.  Loaded only on /hk and /inspect pages.
  */
 (function () {
@@ -354,18 +355,6 @@
     }, 30000);
   }
 
-  /* -------------------------------------------- notifications */
-  function askNotify() {
-    var b = document.getElementById("bb-allow-notify");
-    if (!b || !window.Notification || Notification.permission !== "default") {
-      if (b) { b.hidden = true; }
-      return;
-    }
-    b.hidden = false;
-    b.addEventListener("click", function () {
-      Notification.requestPermission().then(function () { b.hidden = true; });
-    });
-  }
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js")
@@ -402,5 +391,4 @@
   window.addEventListener("online", function () { flush(true); });
   if (window.indexedDB) { flush(true); }
   poll();
-  askNotify();
 })();

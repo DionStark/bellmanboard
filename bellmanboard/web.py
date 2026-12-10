@@ -258,7 +258,8 @@ NAV = [
      "Operations"),
     ("/announcements", "Announcements", "announcements.view",
      "fom-handover", "Operations"),
-    ("/reports", "Reports", "reports.view", "gm-reports", "Management"),
+    ("/reports", "Reports", "reports.archive", "gm-reports",
+     "Management"),
     ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
     ("/stats/housekeepers", "Housekeepers", "stats.person", "gm-analytics",
      "Management"),
@@ -382,6 +383,8 @@ STATIC_FILES = {
                       {}),
     "/assets/app.js": ("app.js", "application/javascript; charset=utf-8",
                        {}),
+    "/assets/push.js": ("push.js", "application/javascript; charset=utf-8",
+                        {}),
     "/sw.js": ("sw.js", "application/javascript; charset=utf-8", {}),
     "/hk/manifest.webmanifest": ("manifest.webmanifest",
                                  "application/manifest+json", {}),
@@ -405,7 +408,13 @@ def home_for(account, phone=False):
     except a housekeeper lands on the card grid (/m) -- Maintenance
     too (owner, 10.12: "the main grid, sign-in goes there as well");
     his Repairs card still opens his working app.  On a desktop
-    Maintenance keeps /fix and a housekeeper keeps /hk."""
+    Maintenance keeps /fix and a housekeeper keeps /hk.  The Night
+    Auditor's main page is his checklist itself (owner, 10.12): the
+    phone checklist on a phone, the panel checklist on a desktop,
+    never the grid or Rooms; the rest of his sections stay one tap
+    away in the navigation."""
+    if account["role"] == "NIGHT_AUDITOR":
+        return "/m/audit" if phone else "/night-audit"
     if phone and account["role"] not in roles_mod.NO_PANEL:
         return "/m"
     if account["role"] in roles_mod.NO_PANEL:
@@ -420,6 +429,19 @@ def home_for(account, phone=False):
             roles_mod.has_cap(account, "supplies.view"):
         return "/supplies"
     return "/rooms"
+
+
+def push_card_page(account, path):
+    """The one panel page that may carry the asked-once push card and
+    its script: this hotel account's own desktop landing, and only
+    when that landing is a panel page.  A housekeeper's /hk and a
+    technician's /fix are phone shells and carry the card already;
+    the platform has no hotel notifications.  The same page opened
+    by anybody else (a technician looking at Rooms, a manager
+    looking at the night audit) runs no script, as before."""
+    return bool(account and account.get("hotel_id")
+                and path in ("/rooms", "/supplies", "/night-audit")
+                and path == home_for(account))
 
 
 def back_button(href):
@@ -583,7 +605,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         'initial-scale=1, viewport-fit=cover">'
         '<title>%s · BellmanBoard</title><style>%s</style></head>'
         '<body><div class="app">'
-        '<header class="topbar"><a class="brand" href="%s" aria-label="%s">'
+        '<header class="topbar"><a class="brand" href="/" aria-label="%s">'
         '<div class="monogram" aria-hidden="true">BB</div>'
         '<div class="brand-text"><div class="brand-name">BellmanBoard</div>'
         '<div class="brand-sub">%s</div></div></a>'
@@ -594,9 +616,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
-        % (lang, esc(title), css(),
-           esc("/" if account else "/login"),
-           esc(_("Home")), esc(brand_sub), who, "".join(mobile),
+        % (lang, esc(title), css(), esc(_("Home")), esc(brand_sub), who, "".join(mobile),
            "".join(links), back_html, esc(title), sub, head_actions, tabs,
            flash_html, body))
 
@@ -619,7 +639,7 @@ def auth_card(title, inner, error=None, note=None):
         '<div class="card card-pad login-card" style="max-width:400px;margin:8vh auto">'
         '<a class="brand" href="/" style="margin-bottom:14px">'
         '<div class="monogram">BB</div><div><div class="brand-name">'
-        'BellmanBoard</div><div class="brand-sub">%s</div></div></div>'
+        'BellmanBoard</div><div class="brand-sub">%s</div></div></a>'
         '<h3>%s</h3>%s%s%s</div>'
         % (esc(_("Hotel operations panel")), esc(title), err, ok, inner)))
 
@@ -932,8 +952,10 @@ class App:
         mobilepages.register(self)
         stockpages.register(self)
         insightpages.register(self)
-        from . import connectpages
+        from . import connectpages, pushpages, reportpages
         connectpages.register(self)
+        pushpages.register(self)
+        reportpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
@@ -981,22 +1003,25 @@ def make_handler(app):
 
         # -------------------------------------------------------- output
         def _security_headers(self, cache=None):
-            # The phone app (/hk, /inspect) runs one script of our own
-            # (assets/app.js) and the TV board its own (assets/tv.js);
-            # every other page runs no script at all.
+            # The phone app runs our own app/push scripts, the TV board
+            # its own, Profile only the push switch, and a hotel
+            # account's own desktop landing only the asked-once push
+            # card; every other panel page runs no script at all.
             path = self.path.split("?", 1)[0]
             app_page = path.startswith(("/hk", "/inspect", "/fix",
                                         "/notifications", "/sw.js",
                                         "/rooms/tv")) or path in (
                                             "/m", "/me") or \
                 path.startswith("/m/")
+            script_page = app_page or path == "/profile" or \
+                push_card_page(getattr(self, "account", None), path)
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; script-src %s; "
                 "worker-src 'self'; manifest-src 'self'; object-src 'none';"
                 " form-action 'self'; frame-ancestors 'none'; "
-                "base-uri 'none'" % ("'self'" if app_page else "'none'"))
+                "base-uri 'none'" % ("'self'" if script_page else "'none'"))
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "same-origin")
@@ -1134,6 +1159,7 @@ def make_handler(app):
                     pass
 
         def _dispatch(self, method):
+            self.account = None
             self.request_id = secrets.token_hex(6)
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -1166,6 +1192,7 @@ def make_handler(app):
             account = None
             try:
                 account, token = self.load_account(conn)
+                self.account = account   # the CSP knows whose landing
                 if account:
                     i18n.set_lang(account["lang"])
                 form, files = {}, {}
@@ -1374,6 +1401,14 @@ class Request:
                 self.conn, self.account))
         if back == "auto":
             back = back_target(self.account, self.path, self.query)
+        if push_card_page(self.account, self.path):
+            # First entry on a desktop asks once too (owner, 10.12):
+            # the same hidden card and the same asked flag per account
+            # as the phone shells, on this landing and nowhere else.
+            from . import pushpages
+            body = (pushpages.first_card(self.account, desktop=True)
+                    + body
+                    + '<script src="/assets/push.js" defer></script>')
         return layout(self.account, title, body, active or self.path,
                       subtitle, self.flash(), head_actions, back=back)
 

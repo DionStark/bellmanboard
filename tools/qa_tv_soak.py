@@ -1,6 +1,6 @@
 """TV board 8-hour soak (docs/TESTS-FOR-MIKO.md, 'Already built').
 
-    python3 tools/qa_tv_soak.py [log_path]
+    python3 tools/qa_tv_soak.py [log_path] [minutes]
 
 Local fixture only.  Opens /rooms/tv in Chromium at 1920x1080 and, once
 a minute for 8 hours, records the board state (tv-state class, clock
@@ -23,7 +23,7 @@ from helpers import PASSWORD, load_board, make_fixture, start_server  # noqa: E4
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 LOG = sys.argv[1] if len(sys.argv) > 1 else "/tmp/bbtv-soak/soak.log"
-MINUTES = 8 * 60
+MINUTES = int(sys.argv[2]) if len(sys.argv) > 2 else 8 * 60
 
 
 def main():

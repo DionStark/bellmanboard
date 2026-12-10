@@ -9,8 +9,12 @@ Every minute it runs the due jobs; each job records its last run in
   pm_tickets    -- preventive-maintenance tickets that fell due
   webhooks      -- deliver queued webhook messages
   mail          -- send queued e-mail over SMTP (retries with backoff)
+  web_push      -- empty Web Push to phones (also a 5-second loop)
   day_report    -- the GM's daily summary at each hotel's set time
-  report_schedules -- report templates on a schedule, sent up the pyramid
+  report_schedules -- the automatic daily reports: departments and
+                      assigned/scheduled templates, up the pyramid
+  demo_sim      -- the test hotel's living day (demosim.py); a no-op
+                      for every real hotel, and off until switched on
   housekeeping  -- purge expired sessions / challenges / reset links
   backup        -- daily backup of database + photos/reports (rotation 14)
   backup_check  -- daily full restore check of the newest backup
@@ -28,7 +32,7 @@ from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
 from . import diskcare, hotelcheck, hotelinfo, mailer, modules, opsconsole, pms, services
-from . import guestreq, insights, reports, staffing
+from . import dailyreports, demosim, guestreq, insights, staffing, webpush
 
 
 def _mark(conn, job, status, detail=""):
@@ -90,11 +94,16 @@ def run_once(db_path, backup_dir, storage_dir=None):
             ("webhooks", 0, lambda: integrations.deliver_pending(conn)),
             ("day_report", 0, lambda: staffing.run_day_reports(conn)),
             ("mail", 0, lambda: mailer.deliver_pending(conn)),
+            ("web_push", 0, lambda: webpush.deliver_pending(conn)),
             ("housekeeping", 60, lambda: auth.purge_expired(conn) or 0),
             ("photo_retention", 60, lambda: services.purge_old_photos(
                 conn, storage_dir) if storage_dir else 0),
+            # before the late alerts and the reports: the test hotel
+            # alerts its own requests without mail, and a night audit
+            # it just closed is reported in this same round
+            ("demo_sim", 0, lambda: demosim.run_due(conn, storage_dir)),
             ("guest_requests_late", 0, lambda: guestreq.alert_overdue(conn)),
-            ("report_schedules", 0, lambda: reports.run_scheduled(
+            ("report_schedules", 0, lambda: dailyreports.run_due_reports(
                 conn, storage_dir) if storage_dir else 0),
             ("long_pauses", 0, lambda: insights.alert_long_pauses(conn)),
             ("idle_shifts", 0, lambda: sum(
@@ -149,6 +158,23 @@ def start(db_path, backup_dir, interval=60, storage_dir=None):
     thread = threading.Thread(target=loop, name="bb-scheduler",
                               daemon=True)
     thread.start()
+
+    def push_loop():
+        # A notification is only useful while it is news.  The queue's
+        # claims make this safe beside the minute job and another
+        # process; the network never runs in the action's transaction.
+        while True:
+            time.sleep(5)
+            try:
+                conn = db.connect(db_path)
+                try:
+                    webpush.deliver_pending(conn)
+                finally:
+                    conn.close()
+            except Exception:  # pragma: no cover - the minute job logs it
+                pass
+    threading.Thread(target=push_loop, name="bb-web-push",
+                     daemon=True).start()
     return thread
 
 

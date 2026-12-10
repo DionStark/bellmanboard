@@ -53,7 +53,11 @@ CREATE TABLE IF NOT EXISTS hotels (
     day_report_time TEXT NOT NULL DEFAULT '23:30', -- GM summary, local
     request_minutes INTEGER NOT NULL DEFAULT 20,   -- guest request deadline
     avg_room_rate REAL NOT NULL DEFAULT 0,         -- for lost revenue (OOO)
-    gap_alert_minutes INTEGER NOT NULL DEFAULT 20  -- pause between rooms
+    gap_alert_minutes INTEGER NOT NULL DEFAULT 20, -- pause between rooms
+    report_fallback_time TEXT NOT NULL DEFAULT '06:00', -- next morning:
+                                               -- daily reports if no audit
+    reports_backfilled_through TEXT NOT NULL DEFAULT '',
+    reports_backfilled_at TEXT NOT NULL DEFAULT ''
 );
 
 -- Out-of-order history: one row per period a room was out of service
@@ -713,27 +717,71 @@ CREATE TABLE IF NOT EXISTS report_template_roles (
     PRIMARY KEY (template_id, role)
 );
 
+-- One built report (owner, 10.12).  kind 'standard': a department
+-- report the system builds by itself from the day's real data (data is
+-- a JSON snapshot dict, no file -- the xlsx is made on the fly, cut to
+-- what the reader may see).  kind 'template': a GM template filled in
+-- (data is the JSON list of its rows, stored_name the .xlsx).
+-- generated_by NULL = the system, not a person.  slot_key names an
+-- automatic slot (std:daily:<dept>:<date>, tpl:daily/weekly/monthly:...)
+-- so a rebuild updates the same run; '' for a manual run.
 CREATE TABLE IF NOT EXISTS report_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
-    template_id INTEGER NOT NULL REFERENCES report_templates(id),
-    generated_by INTEGER NOT NULL REFERENCES accounts(id),
+    template_id INTEGER REFERENCES report_templates(id),
+    generated_by INTEGER REFERENCES accounts(id),
     period_from TEXT NOT NULL,
     period_to TEXT NOT NULL,
-    data TEXT NOT NULL DEFAULT '[]',           -- JSON rows: label, value
+    data TEXT NOT NULL DEFAULT '[]',
     stored_name TEXT NOT NULL DEFAULT '',      -- generated .xlsx
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'template',     -- template | standard
+    department TEXT NOT NULL DEFAULT '',       -- dailyreports key
+    author_role TEXT NOT NULL DEFAULT '',      -- anchor / author's role
+    trigger TEXT NOT NULL DEFAULT 'manual',    -- manual | night_audit |
+                                               -- fallback | backfill |
+                                               -- rebuild
+    slot_key TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',            -- snapshot of the name
+    updated_at TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1
 );
 
--- A report sent up the pyramid lands in the superior's inbox.
+-- A report in a role's archive: delivered up the pyramid by the system
+-- (sent_by NULL) or sent by a person.  One row per run and role.
 CREATE TABLE IF NOT EXISTS report_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
     run_id INTEGER NOT NULL REFERENCES report_runs(id),
     to_role TEXT NOT NULL,
-    sent_by INTEGER NOT NULL REFERENCES accounts(id),
+    sent_by INTEGER REFERENCES accounts(id),
     sent_at TEXT NOT NULL,
-    read_at TEXT NOT NULL DEFAULT ''
+    read_at TEXT NOT NULL DEFAULT '',          -- legacy role-level mark
+    notified_at TEXT NOT NULL DEFAULT '',
+    UNIQUE (run_id, to_role)
+);
+
+-- One automatic report cycle per hotel day: built (by the night audit,
+-- the morning fallback, the backfill or a rebuild) or skipped_empty
+-- (the backfill found no data that day).
+CREATE TABLE IF NOT EXISTS report_days (
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'built',      -- built | skipped_empty
+    trigger TEXT NOT NULL DEFAULT 'fallback',
+    audit_id INTEGER REFERENCES night_audits(id),
+    built_at TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (hotel_id, date)
+);
+
+-- Read marks are per person: opening a report marks it read for that
+-- account only, never for the whole role.
+CREATE TABLE IF NOT EXISTS report_reads (
+    run_id INTEGER NOT NULL REFERENCES report_runs(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    read_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, account_id)
 );
 
 CREATE TABLE IF NOT EXISTS announcements (
@@ -835,6 +883,43 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS ix_notifications_person ON
     notifications(account_id, read_at);
+
+-- Real Web Push (owner, 10.12).  One row per browser/device.  The push
+-- itself carries no payload: the service worker wakes and reads the
+-- person's own unread notification over the signed-in connection, so
+-- the subscription keys are kept for the standard subscription record
+-- but no hotel text ever goes to a push service.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_ok_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_push_subscriptions_person ON
+    push_subscriptions(account_id);
+
+-- Written by services.notify in the same transaction as the
+-- notification; a short background loop sends it after the commit.
+CREATE TABLE IF NOT EXISTS push_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    notification_id INTEGER NOT NULL REFERENCES notifications(id),
+    subscription_id INTEGER NOT NULL REFERENCES push_subscriptions(id),
+    status TEXT NOT NULL DEFAULT 'queued', -- queued|sending|sent|failed
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at TEXT NOT NULL,
+    claimed_until TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(notification_id, subscription_id)
+);
+CREATE INDEX IF NOT EXISTS ix_push_outbox_due ON
+    push_outbox(status, next_at);
 
 -- Shifts the GM approved for a coming day (staffing plan).
 CREATE TABLE IF NOT EXISTS scheduled_shifts (
@@ -1118,6 +1203,36 @@ CREATE TABLE IF NOT EXISTS sso_states (
     verifier TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
+
+-- The demo simulation (demosim.py, owner 10.12): one row for the ONE
+-- fictitious hotel it may ever touch, the deterministic plan of each
+-- simulated day, and a marker per fixed event already lived, so a
+-- repeated scheduler tick (or a restarted seed) never does a thing
+-- twice.  A real hotel simply has no row here.
+CREATE TABLE IF NOT EXISTS demo_sim (
+    hotel_id INTEGER PRIMARY KEY REFERENCES hotels(id),
+    enabled INTEGER NOT NULL DEFAULT 0,   -- the live day runs or not
+    version INTEGER NOT NULL DEFAULT 1,   -- demosim.SIM_VERSION
+    seeded_from TEXT NOT NULL DEFAULT '',
+    seeded_through TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS demo_sim_days (
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    plan TEXT NOT NULL,                   -- JSON: board, crew, events
+    PRIMARY KEY (hotel_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS demo_sim_events (
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,                   -- the business day it belongs to
+    event_key TEXT NOT NULL,
+    done_at TEXT NOT NULL,                -- the moment it was lived at
+    PRIMARY KEY (hotel_id, date, event_key)
+);
 """
 
 # Numbered migrations for databases installed by an older build.  Each
@@ -1340,7 +1455,113 @@ def _m19_ticket_taken(conn):
         conn.execute("ALTER TABLE tickets ADD COLUMN taken_at TEXT")
 
 
-SCHEMA_VERSION = 19
+def _m20_web_push(conn):
+    """Owner, 10.12: push_subscriptions and push_outbox are in SCHEMA."""
+
+
+def _m21_daily_reports(conn):
+    """Owner, 10.12: automatic daily reports.  report_runs and
+    report_deliveries are rebuilt (a standard report has no template
+    and no person behind it, a system delivery no sender, one delivery
+    per run and role); report_days / report_reads are in SCHEMA.  The
+    indexes on the new columns live here, not in SCHEMA: _migrate runs
+    SCHEMA first, against the old tables."""
+    for col, decl in (
+            ("report_fallback_time", "TEXT NOT NULL DEFAULT '06:00'"),
+            ("reports_backfilled_through", "TEXT NOT NULL DEFAULT ''"),
+            ("reports_backfilled_at", "TEXT NOT NULL DEFAULT ''")):
+        if col not in _columns(conn, "hotels"):
+            conn.execute("ALTER TABLE hotels ADD COLUMN %s %s"
+                         % (col, decl))
+    if "kind" not in _columns(conn, "report_runs"):
+        conn.commit()               # foreign_keys is a no-op in a txn
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "CREATE TABLE report_runs_new ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " hotel_id INTEGER NOT NULL REFERENCES hotels(id),"
+                " template_id INTEGER REFERENCES report_templates(id),"
+                " generated_by INTEGER REFERENCES accounts(id),"
+                " period_from TEXT NOT NULL, period_to TEXT NOT NULL,"
+                " data TEXT NOT NULL DEFAULT '[]',"
+                " stored_name TEXT NOT NULL DEFAULT '',"
+                " created_at TEXT NOT NULL,"
+                " kind TEXT NOT NULL DEFAULT 'template',"
+                " department TEXT NOT NULL DEFAULT '',"
+                " author_role TEXT NOT NULL DEFAULT '',"
+                " trigger TEXT NOT NULL DEFAULT 'manual',"
+                " slot_key TEXT NOT NULL DEFAULT '',"
+                " title TEXT NOT NULL DEFAULT '',"
+                " updated_at TEXT NOT NULL DEFAULT '',"
+                " revision INTEGER NOT NULL DEFAULT 1)")
+            conn.execute(
+                "INSERT INTO report_runs_new(id, hotel_id, template_id, "
+                "generated_by, period_from, period_to, data, stored_name, "
+                "created_at, kind, author_role, trigger, title, "
+                "updated_at) SELECT rr.id, rr.hotel_id, rr.template_id, "
+                "rr.generated_by, rr.period_from, rr.period_to, rr.data, "
+                "rr.stored_name, rr.created_at, 'template', "
+                "COALESCE(a.role, ''), 'manual', COALESCE(t.name, ''), "
+                "rr.created_at FROM report_runs rr LEFT JOIN accounts a "
+                "ON a.id=rr.generated_by LEFT JOIN report_templates t "
+                "ON t.id=rr.template_id")
+            conn.execute(
+                "CREATE TABLE report_deliveries_new ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " hotel_id INTEGER NOT NULL REFERENCES hotels(id),"
+                " run_id INTEGER NOT NULL REFERENCES report_runs(id),"
+                " to_role TEXT NOT NULL,"
+                " sent_by INTEGER REFERENCES accounts(id),"
+                " sent_at TEXT NOT NULL,"
+                " read_at TEXT NOT NULL DEFAULT '',"
+                " notified_at TEXT NOT NULL DEFAULT '',"
+                " UNIQUE (run_id, to_role))")
+            # duplicate deliveries of one run to one role collapse into
+            # the earliest, keeping a read mark if any copy had one
+            seen = {}
+            for r in conn.execute("SELECT * FROM report_deliveries "
+                                  "ORDER BY id"):
+                row = seen.setdefault((r["run_id"], r["to_role"]), dict(r))
+                if r["read_at"] and not row["read_at"]:
+                    row["read_at"] = r["read_at"]
+            for r in seen.values():
+                conn.execute(
+                    "INSERT INTO report_deliveries_new(id, hotel_id, "
+                    "run_id, to_role, sent_by, sent_at, read_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (r["id"], r["hotel_id"], r["run_id"], r["to_role"],
+                     r["sent_by"], r["sent_at"], r["read_at"]))
+            conn.execute("DROP TABLE report_deliveries")
+            conn.execute("DROP TABLE report_runs")
+            conn.execute("ALTER TABLE report_runs_new "
+                         "RENAME TO report_runs")
+            conn.execute("ALTER TABLE report_deliveries_new "
+                         "RENAME TO report_deliveries")
+            broken = conn.execute(
+                "PRAGMA foreign_key_check(report_runs)").fetchall() + \
+                conn.execute(
+                    "PRAGMA foreign_key_check(report_deliveries)"
+                ).fetchall()
+            if broken:
+                raise RuntimeError("report migration broke %d references"
+                                   % len(broken))
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_report_slot ON "
+                 "report_runs(hotel_id, slot_key) WHERE slot_key<>''")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_report_runs_hotel ON "
+                 "report_runs(hotel_id, period_to DESC, id DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_report_deliveries_role "
+                 "ON report_deliveries(hotel_id, to_role, run_id)")
+
+
+SCHEMA_VERSION = 21
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1352,7 +1573,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (15, [_m15_guest_requests]),
               (16, [_m16_stock]),
               (17, [_m17_insights]),
-              (18, [_m18_template_life]), (19, [_m19_ticket_taken])]
+              (18, [_m18_template_life]), (19, [_m19_ticket_taken]),
+              (20, [_m20_web_push]), (21, [_m21_daily_reports])]
 
 
 def _columns(conn, table):

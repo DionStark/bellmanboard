@@ -143,3 +143,35 @@ Mark a line done with the test name.
       Done: tools/qa_package.py SK (stock pages 200; /day and /stats
       refused) + the bar probe above (only his sections).
       settings, statistics).
+
+## Final gate before the 10.12 push (back/notifications, floor plan,
+## web push, logo home, night-auditor home, automatic reports, demo sim)
+- [x] Everything, locally, 10.12: unittest 274/274 (115.8 s; new
+      test_v19_production_path_gets_push_and_reports -- plus a real
+      cd77e4b schema-19 database migrated to 21 by hand, data and
+      duplicate deliveries intact, server smoke 200s); qa_full 33/33,
+      qa_package 37/37, qa_photos_day (240 photos), qa_built_scale
+      21/21 (50 hotels, 300 rooms), qa_built_care 18/18 (30-day
+      simulator included), qa_extreme 7/7, restore_check 8/8,
+      stress_day (60/87 rooms, 0 broken invariants), workday 38/38,
+      qa_nb_remarks 29/29 (/m/state 300 req, p95 0.130 s),
+      qa_nb_mobile 533/533 (484 matrix), photo_queue_check 10/10,
+      qa_tv 12/12, qa_no_sideways 99 routes x 17 users at 390 px = 0
+      wide, qa_sideways_matrix 320 px fat fixture (300 rooms) + 412 /
+      landscape = 0 wide, bar failures 0, role_screens 11 PNGs,
+      desktop smoke 97 routes x 17 users = 1649 requests, 0 x 500.
+      qa_load 5/20/50 hotels, 0 errors, p95 2.20 / 3.31 / 3.76 s on
+      the 1.5-CPU VM (09.12: 2.39 / 3.90 / 4.06 -- no regression).
+      Stale tools fixed, not the product: room stock is Owner-only
+      since 09.12 evening (qa_full, qa_load, qa_nb_remarks,
+      qa_photos_day, qa_sideways_matrix seeded rooms as GM);
+      qa_extreme reset the clock to real time (morning runs failed);
+      qa_nb_mobile expected the auditor on /m (owner 10.12: his
+      checklist /m/audit) and now exits non-zero on failures, as do
+      qa_load and qa_no_sideways; photo_queue_check / role_screens
+      fall back to Playwright's Chromium.
+- [ ] TV 8-hour soak still not done: the 10.12 run died at 78 minutes
+      (0 JS errors, tiles steady) when its /tmp database vanished --
+      an environment loss, not a board failure. qa_tv_soak.py now
+      takes [minutes]; a 3-minute run passed. Rerun the 8 h with the
+      database outside /tmp.

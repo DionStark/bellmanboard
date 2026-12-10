@@ -1308,7 +1308,7 @@ def page_reports(req):
     templates = reports.visible_templates(conn, acc)
     today = req.today()
     month_start = today[:8] + "01"
-    runs = reports.runs_for(conn, acc)
+    runs = reports.runs_for(conn, acc, kind="template", limit=200)
     runs_by_tpl = {}
     for r in runs:
         runs_by_tpl.setdefault(r["template_id"], []).append(r)
@@ -1432,36 +1432,21 @@ def page_reports(req):
                         "the hotel's data. Rows it cannot fill say "
                         "\"no data\".")),
                 esc(_("Upload template"))), _("New template"))
-    run_rows = []
-    for r in runs:
-        acts = '<a class="btn small" href="/reports/file/%d">%s</a>' % (
-            r["id"], esc(_("Download")))
-        if r["generated_by"] == acc["id"] and reports.recipients(conn, acc):
-            acts += post_button(acc, "/reports/send", {"id": r["id"]},
-                                _("Send to %s") % ", ".join(
-                                    roles_mod.title(x) for x in
-                                    reports.recipients(conn, acc)))
-        run_rows.append([esc(r["template_name"]),
-                         "%s — %s" % (esc(r["period_from"]),
-                                      esc(r["period_to"])),
-                         "%s (%s)" % (esc(r["author"]),
-                                      esc(roles_mod.title(r["author_role"]))),
-                         esc(r["created_at"][:16].replace("T", " ")), acts])
-    inbox = reports.inbox_count(conn, acc)
     head = '<h2 class="mt">%s</h2>' % esc(_("My templates"))
     body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
         _("No templates yet. Add one at the bottom of this page.")
         if manage else _("No report templates are assigned to your role.")))
+    # the GM's 23:30 summary stays the managers' contour (reports.view);
+    # the archive above it is everybody's
     daily = card('<a class="btn gold" href="/reports/daily">%s</a> <span '
                  'class="sub">%s</span>' % (esc(_("Daily summary")), esc(_(
                      "Cleaned, not ready, DND and refused service, checks, "
                      "repairs, overtime, shifts closed by the system — with "
-                     "charts and an xlsx file."))))
-    return req.page(_("Reports"), head + body + daily + card(
-        table([_("Report"), _("Period"), _("Author"), _("Created"), ""],
-              run_rows), _("Generated reports"),
-        _("%d new for you") % inbox if inbox else "") + upload)
-
+                     "charts and an xlsx file.")))) \
+        if roles_mod.has_cap(acc, "reports.view") else ""
+    from . import reportpages
+    return req.page(_("Reports"), reportpages.archive_card(req)
+                    + head + body + daily + upload)
 
 def act_report_upload(req):
     if "sample" not in req.files:
@@ -1538,18 +1523,8 @@ def act_report_send(req):
 
 
 def report_file(req):
-    run = reports.get_run_for_download(req.conn, req.account,
-                                       req.int_param("id"))
-    path = os.path.join(req.h.server.app.storage_dir,
-                        os.path.basename(run["stored_name"]))
-    with open(path, "rb") as fh:
-        data = fh.read()
-    name = "report-%s-%s.xlsx" % (run["period_from"], run["period_to"])
-    return Response(data, 200, "application/vnd.openxmlformats-"
-                    "officedocument.spreadsheetml.sheet",
-                    {"Content-Disposition": 'attachment; filename="%s"'
-                     % name})
-
+    from . import reportpages
+    return reportpages.report_file(req)
 
 # ------------------------------------------------------------ statistics
 
@@ -3088,14 +3063,15 @@ def register(app):
     app.add(G, "/photos", hp + "photos.view", page_photos)
     app.add(G, r"/photos/file/(?P<id>\d+)", hp + "photos.view", photo_file)
     app.add(P, "/photos/upload", hp + "photos.upload", act_photo_upload)
-    app.add(G, "/reports", hp + "reports.view", page_reports)
+    app.add(G, "/reports", hp + "reports.archive", page_reports)
     app.add(P, "/reports/upload", hp + "reports.manage_templates",
             act_report_upload)
     app.add(P, "/reports/assign", hp + "reports.manage_templates",
             act_report_assign)
     app.add(P, "/reports/map", hp + "reports.manage_templates",
             act_report_map)
-    app.add(P, "/reports/generate", hp + "reports.view", act_report_generate)
+    app.add(P, "/reports/generate", hp + "reports.archive",
+            act_report_generate)
     app.add(P, "/reports/rename", hp + "reports.manage_templates",
             act_report_rename)
     app.add(P, "/reports/replace", hp + "reports.manage_templates",
@@ -3104,8 +3080,8 @@ def register(app):
             act_report_schedule)
     app.add(P, "/reports/delete", hp + "reports.manage_templates",
             act_report_delete)
-    app.add(P, "/reports/send", hp + "reports.view", act_report_send)
-    app.add(G, r"/reports/file/(?P<id>\d+)", hp + "reports.view",
+    app.add(P, "/reports/send", hp + "reports.archive", act_report_send)
+    app.add(G, r"/reports/file/(?P<id>\d+)", hp + "reports.archive",
             report_file)
     app.add(G, "/stats", hp + "stats.view", page_stats)
     app.add(G, "/stats/rooms", hp + "stats.view", page_stats_rooms)

@@ -146,7 +146,8 @@ def send_to(conn, account, request_id, target):
         acting["_caps"] = set(roles_mod._caps_of(account)) | {
             "tickets.create"}
         ticket_id = services.create_ticket(
-            conn, acting, title, g["text"], "urgent", g["room_id"])
+            conn, acting, title, g["text"], "urgent", g["room_id"],
+            announce=False)
     if to_maint and person is not None:
         conn.execute("UPDATE tickets SET assignee_id=? WHERE id=?",
                      (person["id"], ticket_id))
@@ -239,16 +240,20 @@ def is_overdue(g):
                 g["due_at"] < clock.iso())
 
 
-def alert_overdue(conn):
+def alert_overdue(conn, hotel_id=None):
     """Scheduler: one alert per late request to the managers of whoever
     has it (or the front office managers when nobody has it yet) and to
-    the person who wrote it."""
+    the person who wrote it.  `hotel_id` scopes it to one hotel (the
+    demo simulation alerts its own late requests inside its
+    no-mail-no-push thread, before the scheduler's round)."""
     sent = 0
     now = clock.iso()
+    where = " AND hotel_id=?" if hotel_id else ""
+    args = (now, hotel_id) if hotel_id else (now,)
     for g in conn.execute(
             "SELECT * FROM guest_requests WHERE status<>'done' AND "
             "deleted_at='' AND due_at IS NOT NULL AND due_at<? AND "
-            "alerted_at IS NULL", (now,)).fetchall():
+            "alerted_at IS NULL" + where, args).fetchall():
         conn.execute("UPDATE guest_requests SET alerted_at=? WHERE id=?",
                      (now, g["id"]))
         text = "Late guest request%s: %s" % (_room_label(conn, g),

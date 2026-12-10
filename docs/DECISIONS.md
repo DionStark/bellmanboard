@@ -803,3 +803,215 @@ the managers' list, and `/fix` now has the ordinary chevron back to the
 grid. Desktop is unchanged: Maintenance still lands on `/fix`, and a
 housekeeper still lands on `/hk` everywhere. Covered by
 `tests/test_room_tickets_home.py`.
+
+**The logo is the page after sign-in (owner, 10.12 07:55).** On every
+role, tapping BB goes to the main page that appears after that worker
+signs in on that device. Sign-in, an already-signed-in `/login` and
+every rendered logo go through `/`; only root chooses the landing page
+from the account and the device. A phone therefore never gets a
+desktop home from the panel logo. `tests/test_logo_home.py` walks all
+17 roles with phone and desktop user agents and opens every landing.
+
+## Owner decision 10.12 — real Web Push, asked once
+
+**Built (Miko, 10.12).** The app asks about notifications only once on
+a device: one card, Turn on / Not now, the system prompt inside the
+person's tap, and the asked flag is written whatever they choose.
+After that there is only the manual switch in Account/Profile for that
+device; the dead Allow notifications button is gone. On an iPhone in
+an ordinary Safari tab there is no dead control, only the existing Add
+to Home Screen tip; the installed app gets the ordinary card.
+
+The project stays standard-library only. A push therefore carries no
+payload: the server signs a VAPID token (hand-written P-256 ES256 with
+RFC 6979 deterministic nonces, pinned to published vectors), the push
+service wakes the service worker, and the worker reads the signed-in
+person's newest unread notification from BellmanBoard. No hotel text
+goes to Apple, Google or Mozilla and no AES-GCM had to be invented.
+The VAPID private key is generated once into the server database's
+`schema_meta` (or supplied by environment), never git. Devices live in
+`push_subscriptions`; `services.notify`, the one notification point,
+queues `push_outbox` in the same transaction and a background loop
+sends after the commit, deleting 404/410 devices and retrying 429/5xx.
+The open-app poller keeps its beep and vibration; poller and push use
+the same notification tag, so they replace rather than stack. Direct
+poller alerts that had no inbox line -- an urgent repair, a ticket
+handed to a technician, an urgent room, sent help and a room waiting
+for its checker -- now call that same `services.notify`, not a second
+event list.
+
+The first entry asks on a desktop too, not only on a phone: a hotel
+account's own desktop landing -- Rooms for most, Supplies for the
+storekeeper, the checklist for the night auditor -- carries the same
+hidden card, the same asked flag per account and the same push script,
+and the CSP lets that one page run it only for the account whose
+landing it is. The same page opened by anybody else, and every other
+panel page, still runs no script; a housekeeper and a technician land
+in their phone shells, which had the card already, and the platform
+has no hotel notifications. Where PushManager does not exist the card
+stays hidden, so there is no dead button.
+
+**The night auditor's checklist is his main page (owner, 10.12: "the
+night auditor's checklist is his main page, the one he sees when he
+signs in").** Signing in, the root and the BB logo land a Night
+Auditor on the checklist itself -- `/m/audit` on a phone,
+`/night-audit` on a desktop -- never on the grid or on Rooms, and as a
+home screen it has no arrow back. It is not a trap: the phone checklist
+leads to All sections (the grid with his rooms, repairs, guest
+requests and the rest), the panel keeps its side menu, and his account
+screen comes back to the checklist. The desktop page stopped being a
+table pointing at the phone: it is the same working checklist, with
+the same start, the same Done / Problem / Not needed per point and the
+same closing into the morning handover, history and the hotel's own
+points below it. And the checklist reads as a checklist before it is
+started (owner remark, 10.12): every point carries an empty, inactive
+box and a **Required** mark, with the rule said out loud -- the audit
+cannot be closed until each point is marked. The box ticks when the
+point is marked but is never a control itself, so a problem still
+needs its note and closing still refuses unmarked points. Everybody
+else who may perform the audit (the FOM when the hotel has no night
+auditor, the managers above her) keeps it as a section with the way
+back; no rights changed. Covered by `tests/test_night_audit_home.py`
+and the role matrix in `tests/test_logo_home.py`.
+
+## Owner decision 10.12 — the day's reports build themselves
+
+**Built (Miko, 10.12).** "This group has no report generator, neither
+on the phone nor on the desktop" (Rooms Division and Front Office
+Managers, the Executive Housekeeper, the supervisors, guest service,
+the Room Checker, the technicians, the Storekeeper, the Night
+Auditor); "reports must be gathered by themselves from the data that
+piled up during the day and sent up the hierarchy and to this group"
+(the GM, the Assistant GM and the Operations Manager); "he assigns
+them a report template and they fill themselves in".
+
+One mechanism, not two. Every minute the scheduler looks at each
+hotel: a closed night audit builds the business date it closed, and
+without an audit the day is built at the hotel's fallback time the
+next morning (06:00 unless the hotel sets another in Settings, beside
+the GM summary time). An audit closed after the fallback rebuilds the
+same day in the same runs and sends one "updated" digest; a plain
+rebuild that adds no role disturbs nobody. The last 31 days catch up
+a few cycles per tick, a normal day is built even when it is empty,
+and history backfills itself behind that: up to 90 past days, never
+before the hotel existed, only days that hold data, in small chunks,
+without a notification per day and without an unread pile -- one word
+to the GM contour when the archive is ready.
+
+Six department reports -- housekeeping, front office, maintenance,
+stock, inspections, night audit -- from the real data only. A state
+is the state at the end of the period (a ticket closed today does not
+change last week's report; the template metric that counted "open
+right now" and the incidents that counted by the UTC date were fixed
+the same way), an average is over measured rows and carries its n,
+the board is called the board (real check-ins are not recorded and
+are not invented), quantities of different units are never added
+together, below-par at the end of a past day is counted back through
+the movements, and a period older than the 7 days photos are kept
+has no photo count rather than a false zero. A template with assigned
+roles fills itself daily, plus its weekly run on a Sunday and its
+monthly run on the month's last day when a schedule is set; it is
+filled as the system, so a deactivated creator stops nothing, and
+the old scheduler's run for a period is adopted instead of
+duplicated. Manual Generate and Send live on, and anybody of a
+department's audience can make its report for a free period of up to
+366 days.
+
+The audience is computed, never a list in the code: the department's
+enabled participants, the reporting chains of its anchor and
+participants in the hotel's own constructor (a disabled step is
+skipped, the Rooms Division Manager is in every rooms chain of the
+default pyramid), the enabled GM contour and the GM's vacation
+deputy. Housekeepers and the platform receive no hotel reports; the
+GM's 23:30 daily summary stays the managers' contour and is not
+shown to the line roles. `reports.archive` is the new right every
+other hotel role holds; `reports.view` keeps its old meaning.
+
+What a reader sees is cut once, for the phone, the desktop and the
+downloaded file alike: no time anywhere without `timers.view` (the
+Housekeeping Supervisor's template loses its average-clean row in
+the xlsx too, and an old run whose rows cannot be identified never
+shows time silently), a technician's ticket lists are his own and
+the unassigned ones while the aggregates stay whole, detail lists
+need the department's own right with a person's own rows always
+theirs, and other people's lines go only to the computed manager
+level above the department. A standard report has no stored file:
+the xlsx is made on the fly from the cut snapshot.
+
+The phone grid gains a Reports tile with the number new for that
+person (the Night Auditor reaches it through All sections from his
+checklist home); /m/reports and the top of /reports are the same
+archive with a date and department filter and pagination -- kept for
+good, no 200-run ceiling -- and opening a report marks it read for
+that person only. One digest notification per person per cycle,
+through the one notification point, in the person's own language.
+Schema 21 rebuilds report_runs and report_deliveries (slots, system
+runs, one delivery per run and role) and adds report_days and
+report_reads. Covered by `tests/test_daily_reports.py`.
+
+## Owner decision 10.12 — the test hotel lives
+
+**Built (Miko, 10.12).** "Seed a test month for everybody, so the
+desktop and the phone show live data, people on shift, who is doing
+what. An imitation of a working day must run, and everybody must have
+reports. Invent them yourself and add them for every role reports are
+meant for. It is a test hotel, after all."
+
+One engine (`bellmanboard/demosim.py`) for the month and the day. A
+day is a deterministic plan stored on first touch -- the board the
+PMS would send, the crew in rotation, the staff shifts, the fixed
+department events -- plus the housekeeping, checking and guest
+-request flows, which advance from the database state itself. Living
+a day up to a moment applies, in time order, everything due by then
+and nothing after it, through the app's own service calls at each
+step's own moment on a thread-local clock (`clock.at`, so the
+scheduler never drags a request thread into the past). The queues
+still decide who cleans what; a clean takes the hotel's standard for
+the kind turned by the person's steady speed, checks send rooms back
+sometimes, DND doors are walked past and lifted at two, urgent rooms
+get a second pair of hands, tickets, planned maintenance and rooms
+out of order take their days, stock is used, ordered twice a week and
+counted, the night auditor rounds and closes the audit at 02:20 --
+and the reports job then builds the day by itself. Fixed events carry
+markers and the flows are state transitions, so a repeated tick, a
+restarted seed or a server that slept all land in the same place
+without a duplicate, and no completed thing is ever in the future.
+
+The guard has no demo flag to lean on, so it is the name: the id must
+be named AND the hotel must be called "Audit Test Hotel" letter for
+letter, the live day additionally wants its `demo_sim` row switched
+on, and a stray enabled row on a real hotel is a no-op in the
+scheduler. Accounts, passwords, roles and rooms are read, never
+changed; a role nobody holds is reported, not invented. Nothing
+leaves the app: the simulation runs under
+`services.suppress_external` -- the bell, never mail, Web Push,
+webhooks or a PMS write-back -- and alerts its own late requests
+inside that thread before the scheduler's round.
+
+Seeding (`tools/demo_hotel.py`, inventory and dry-run first, a long
+confirmation flag, a backup before it) rebuilds the test hotel's
+operational history clean the first time rather than stitching a
+month onto the November housekeeping-only history; catalogues,
+standards, settings and a person's own templates stay, an empty
+shelf is filled once. Again the same day it makes nothing new; later
+it adds only the days not yet lived. Photos are small drawn rooms
+that really render, and the 7-day rule takes the old ones. The
+month's reports are the product's own cycle in backfill mode, and
+the GM of the test hotel has twelve templates -- the executive brief
+for the GM contour, rooms division, front office, the front desk,
+guest service and its supervisor, housekeeping and people, the
+supervisor's shift and rooms written without time, checks and
+returns, maintenance, stock and orders, the night and its problems
+-- from real catalogue metrics only; the catalogue grew the
+departments it lacked (checked rooms, late requests, below par and
+out of order at the end of the period, planned maintenance, rounds,
+night problems), under the department reports' own end-of-period
+rules. In the test hotel's story the templates were made when the
+month began, or the backfill would rightly refuse their first days.
+
+The living day is a scheduler job (`demo_sim`, in the job journal),
+not a cron: it rides the push, and `tools/demo_hotel.py disable` is
+the whole off switch. In the day people are in rooms with running
+timers; at night there is an honest night shift and tomorrow's
+approved staffing, not staged bustle. Covered by
+`tests/test_demo_sim.py`.

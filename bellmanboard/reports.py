@@ -11,6 +11,12 @@
 5. Sending delivers it to the nearest superior enabled in the hotel
    (the pyramid); the GM has every report.  A copy is queued by e-mail
    to the superior accounts.
+
+Owner, 10.12: this module also holds what every report shares -- the
+automatic slots and upserts, delivery up the hotel's own pyramid,
+the archive with filters and pagination, per-person read marks and
+the one content cut per reader (visible_data).  The department
+builders and the daily cycle live in dailyreports.py.
 """
 import csv
 import io
@@ -155,7 +161,9 @@ def set_template_active(conn, account, template_id, active):
 
 
 def visible_templates(conn, account):
-    services.require_cap(account, "reports.view")
+    # the archive right, not the managers' reports.view: a template
+    # the GM assigned to the Housekeeping Supervisor is hers to open
+    services.require_cap(account, "reports.archive")
     if roles_mod.has_cap(account, "reports.manage_templates"):
         return conn.execute(
             "SELECT * FROM report_templates WHERE hotel_id=? AND "
@@ -217,52 +225,184 @@ def delete_template(conn, account, template_id):
 
 
 def run_scheduled(conn, storage_dir):
-    """Scheduler job: generate every due scheduled template for the
-    period that just ended, as its creator, and send it up the
-    pyramid.  Idempotent per slot (the slot key is stored on the
-    template before the run is made)."""
-    from datetime import timedelta
-    made = 0
-    for tpl in conn.execute(
-            "SELECT * FROM report_templates WHERE active=1 AND "
-            "deleted_at='' AND schedule!=''").fetchall():
-        today = clock.hotel_now(conn, tpl["hotel_id"]).date()
-        if tpl["schedule"] == "daily":
-            slot = today.isoformat()
-            period = (today - timedelta(days=1), today - timedelta(days=1))
-        elif tpl["schedule"] == "weekly":
-            monday = today - timedelta(days=today.weekday())
-            slot = "w" + monday.isoformat()
-            period = (monday - timedelta(days=7), monday - timedelta(days=1))
-        else:                                   # monthly
-            first = today.replace(day=1)
-            slot = "m" + first.isoformat()
-            last = first - timedelta(days=1)
-            period = (last.replace(day=1), last)
-        if tpl["schedule_slot"] == slot:
-            continue
-        conn.execute("UPDATE report_templates SET schedule_slot=? "
-                     "WHERE id=?", (slot, tpl["id"]))
-        conn.commit()
-        creator = conn.execute("SELECT * FROM accounts WHERE id=?",
-                               (tpl["created_by"],)).fetchone()
-        if creator is None or not creator["active"]:
-            continue
-        run_id = generate(conn, dict(creator), tpl["id"],
-                          period[0].isoformat(), period[1].isoformat(),
-                          storage_dir)
-        try:
-            send(conn, dict(creator), run_id)
-        except ValueError:
-            pass            # nobody above the author: the run still stays
-        made += 1
-    return made
+    """Kept as a thin wrapper: there is ONE automatic mechanism now
+    (dailyreports.run_due_reports -- the night audit or the morning
+    fallback builds the department reports and fills every assigned
+    or scheduled template).  The old path generated a scheduled
+    template at 00:00, before the audit, in its creator's name, and
+    the assigned roles never received it."""
+    from . import dailyreports
+    return dailyreports.run_due_reports(conn, storage_dir)
 
 
 def template_roles(conn, template_id):
     return [r["role"] for r in conn.execute(
         "SELECT role FROM report_template_roles WHERE template_id=?",
         (template_id,))]
+
+
+# ------------------------------------------------------------- audiences
+
+GM_CONTOUR = ("GM", "AGM", "OM")
+# Rows a reader without timers.view never sees, on the screen or in a
+# downloaded file (the Housekeeping Supervisor, the Room Checker, the
+# Night Auditor and the Storekeeper see no time anywhere).
+TIME_METRICS = {"avg_clean_minutes", "within_standard_pct",
+                "over_standard", "laundry_minutes",
+                "public_area_minutes", "help_minutes"}
+
+
+def _chains(conn, hotel_id, seeds):
+    enabled = services.hotel_enabled_roles(conn, hotel_id)
+    overrides = services.hotel_superiors(conn, hotel_id)
+    out = set()
+    for role in seeds:
+        if role:
+            out.update(roles_mod.superior_chain(role, enabled, overrides))
+    return out, set(enabled)
+
+
+def manager_roles(conn, hotel_id, participants, anchor=None):
+    """Who stands above a department in THIS hotel: the reporting
+    chains of its anchor and participants (the hotel's own constructor,
+    disabled steps skipped), the GM contour and the GM's vacation
+    deputy.  Never a hard-coded list of managers."""
+    out, enabled = _chains(conn, hotel_id,
+                           [anchor] + list(participants))
+    out.update(r for r in GM_CONTOUR if r in enabled)
+    deputy = services.vacation_deputy(conn, hotel_id)
+    if deputy:
+        out.add(deputy)
+    out.discard("HOUSEKEEPER")
+    return out
+
+
+def audience_roles(conn, hotel_id, participants, anchor=None):
+    """Who receives a report: the enabled participants themselves plus
+    everybody above them (manager_roles).  Housekeepers and platform
+    roles never receive hotel reports."""
+    enabled = set(services.hotel_enabled_roles(conn, hotel_id))
+    out = {r for r in participants if r in enabled}
+    out.update(manager_roles(conn, hotel_id, participants, anchor))
+    out = {r for r in out if r in enabled and r != "HOUSEKEEPER"
+           and roles_mod.scope(r) == "hotel"
+           and "reports.archive" in roles_mod.caps_for(r)}
+    order = list(roles_mod.ROLES)
+    return sorted(out, key=order.index)
+
+
+# ------------------------------------------------- runs, slots, delivery
+
+def upsert_run(conn, hotel_id, slot_key, *, kind, period_from, period_to,
+               data, title="", department="", author_role="",
+               trigger="manual", template_id=None, generated_by=None,
+               stored_name=""):
+    """Insert a run, or update the run that already holds this
+    automatic slot (same id, revision + 1) -- a rebuild never makes a
+    second copy of one day.  No commit: the caller owns the
+    transaction.  Returns (run_id, created)."""
+    now = clock.iso()
+    if slot_key:
+        row = conn.execute(
+            "SELECT id, stored_name FROM report_runs WHERE hotel_id=? AND "
+            "slot_key=?", (hotel_id, slot_key)).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE report_runs SET template_id=?, generated_by=?, "
+                "period_from=?, period_to=?, data=?, stored_name=?, "
+                "kind=?, department=?, author_role=?, trigger=?, "
+                "title=?, updated_at=?, revision=revision+1 WHERE id=?",
+                (template_id, generated_by, period_from, period_to,
+                 json.dumps(data), stored_name or row["stored_name"],
+                 kind, department, author_role, trigger, title, now,
+                 row["id"]))
+            return row["id"], False
+    cur = conn.execute(
+        "INSERT INTO report_runs(hotel_id, template_id, generated_by, "
+        "period_from, period_to, data, stored_name, created_at, kind, "
+        "department, author_role, trigger, slot_key, title, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (hotel_id, template_id, generated_by, period_from, period_to,
+         json.dumps(data), stored_name, now, kind, department,
+         author_role, trigger, slot_key or "", title, now))
+    return cur.lastrowid, True
+
+
+def deliver_run(conn, hotel_id, run_id, role_keys, sent_by=None):
+    """Make the run's deliveries exactly these roles: a role that lost
+    the report (disabled, reporting line changed, template
+    unassigned) is revoked, a new role is added.  Returns the roles
+    added by this call.  No commit."""
+    want = set(role_keys)
+    have = {r["to_role"] for r in conn.execute(
+        "SELECT to_role FROM report_deliveries WHERE run_id=?", (run_id,))}
+    for role in have - want:
+        conn.execute("DELETE FROM report_deliveries WHERE run_id=? AND "
+                     "to_role=?", (run_id, role))
+    added = sorted(want - have)
+    for role in added:
+        conn.execute(
+            "INSERT OR IGNORE INTO report_deliveries(hotel_id, run_id, "
+            "to_role, sent_by, sent_at) VALUES (?,?,?,?,?)",
+            (hotel_id, run_id, role, sent_by, clock.iso()))
+    return added
+
+
+# ------------------------------------------------------- template filling
+
+def template_snapshot(conn, hotel_id, tpl, period_from, period_to):
+    """A template's rows filled with the hotel's real numbers for the
+    period.  The core without a person: the manual Generate checks
+    rights and calls this, the automatic cycle calls it as the system,
+    so a deactivated creator stops nothing.  Every row keeps its
+    metric key, so a reader without timers can be cut exactly."""
+    values = stats.metric_values(conn, hotel_id, period_from, period_to)
+    data = []
+    for row in json.loads(tpl["layout"]):
+        if row.get("heading"):
+            data.append({"label": row["label"], "value": "",
+                         "metric": "", "heading": True})
+            continue
+        metric = row.get("metric") or ""
+        value = values.get(metric) if metric else None
+        data.append({"label": row["label"],
+                     "value": NO_DATA if value is None else value,
+                     "metric": metric, "heading": False})
+    return data
+
+
+def template_sheet(conn, hotel_id, title, period_from, period_to, data,
+                   made_by=""):
+    hotel = conn.execute("SELECT name FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
+    sheet = [[title],
+             ["%s — %s to %s" % (hotel["name"] if hotel else "",
+                                 period_from, period_to)],
+             []]
+    for row in data:
+        if row.get("heading") or row.get("value") == "":
+            sheet.append([row["label"]])
+        else:
+            sheet.append([row["label"], row["value"]])
+    if made_by:
+        sheet += [[], [made_by]]
+    return sheet
+
+
+def write_template_file(conn, hotel_id, tpl, period_from, period_to, data,
+                        storage_dir, stored_name="", made_by=""):
+    """The template's .xlsx.  A rebuild replaces the same file name
+    atomically, so a download never reads half a file and the archive
+    keeps one file per run."""
+    stored = stored_name or "report-%s.xlsx" % secrets.token_hex(12)
+    path = os.path.join(storage_dir, os.path.basename(stored))
+    tmp = path + ".tmp-%s" % secrets.token_hex(6)
+    with open(tmp, "wb") as fh:
+        fh.write(xlsxio.write_rows(
+            template_sheet(conn, hotel_id, tpl["name"], period_from,
+                           period_to, data, made_by), tpl["name"]))
+    os.replace(tmp, path)
+    return stored
 
 
 def generate(conn, account, template_id, period_from, period_to,
@@ -278,38 +418,22 @@ def generate(conn, account, template_id, period_from, period_to,
     period_to = services._date(period_to)
     if period_to < period_from:
         raise ValueError("the end is before the start")
-    values = stats.metric_values(conn, account["hotel_id"], period_from,
-                                 period_to)
-    hotel = conn.execute("SELECT name FROM hotels WHERE id=?",
-                         (account["hotel_id"],)).fetchone()
-    data = []
-    sheet = [[tpl["name"]],
-             ["%s — %s to %s" % (hotel["name"], period_from, period_to)],
-             []]
-    for row in json.loads(tpl["layout"]):
-        if row.get("heading"):
-            data.append({"label": row["label"], "value": ""})
-            sheet.append([row["label"]])
-            continue
-        value = values.get(row.get("metric")) if row.get("metric") \
-            else None
-        shown = NO_DATA if value is None else value
-        data.append({"label": row["label"], "value": shown})
-        sheet.append([row["label"], shown])
-    sheet += [[], ["Generated by %s (%s), %s UTC" % (
-        account["full_name"], roles_mod.title(account["role"]),
-        clock.iso()[:16].replace("T", " "))]]
-    stored = "report-%s.xlsx" % secrets.token_hex(12)
-    with open(os.path.join(storage_dir, stored), "wb") as fh:
-        fh.write(xlsxio.write_rows(sheet, tpl["name"]))
-    cur = conn.execute(
-        "INSERT INTO report_runs(hotel_id, template_id, generated_by, "
-        "period_from, period_to, data, stored_name, created_at) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (account["hotel_id"], tpl["id"], account["id"], period_from,
-         period_to, json.dumps(data), stored, clock.iso()))
+    data = template_snapshot(conn, account["hotel_id"], tpl, period_from,
+                             period_to)
+    stored = write_template_file(
+        conn, account["hotel_id"], tpl, period_from, period_to, data,
+        storage_dir,
+        made_by="Generated by %s (%s), %s UTC" % (
+            account["full_name"], roles_mod.title(account["role"]),
+            clock.iso()[:16].replace("T", " ")))
+    run_id, _created = upsert_run(
+        conn, account["hotel_id"], "", kind="template",
+        period_from=period_from, period_to=period_to, data=data,
+        title=tpl["name"], author_role=account["role"], trigger="manual",
+        template_id=tpl["id"], generated_by=account["id"],
+        stored_name=stored)
     conn.commit()
-    return cur.lastrowid
+    return run_id
 
 
 def recipients(conn, account):
@@ -324,6 +448,7 @@ def recipients(conn, account):
 
 
 def send(conn, account, run_id):
+    services.require_cap(account, "reports.archive")
     run = services._row(conn, "report_runs", run_id, account["hotel_id"])
     if run["generated_by"] != account["id"] and \
             not roles_mod.has_cap(account, "reports.manage_templates"):
@@ -332,11 +457,13 @@ def send(conn, account, run_id):
     if not targets:
         raise ValueError("there is nobody above you to send to")
     for role in targets:
-        conn.execute(
-            "INSERT INTO report_deliveries(hotel_id, run_id, to_role, "
-            "sent_by, sent_at) VALUES (?,?,?,?,?)",
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO report_deliveries(hotel_id, run_id, "
+            "to_role, sent_by, sent_at) VALUES (?,?,?,?,?)",
             (account["hotel_id"], run["id"], role, account["id"],
              clock.iso()))
+        if not cur.rowcount:
+            continue                    # already there: no second mail
         for person in conn.execute(
                 "SELECT email FROM accounts WHERE hotel_id=? AND role=? AND "
                 "active=1 AND email IS NOT NULL", (account["hotel_id"], role)):
@@ -351,39 +478,199 @@ def send(conn, account, run_id):
     return targets
 
 
-def runs_for(conn, account):
-    """Reports this account may open: its own, those delivered to its
-    role, and -- for the GM contour -- every report of the hotel."""
-    services.require_cap(account, "reports.view")
-    base = ("SELECT rr.*, t.name AS template_name, a.full_name AS author, "
-            "a.role AS author_role FROM report_runs rr JOIN report_templates "
-            "t ON t.id=rr.template_id JOIN accounts a ON a.id=rr.generated_by "
-            "WHERE rr.hotel_id=?")
-    if roles_mod.has_cap(account, "reports.manage_templates"):
-        return conn.execute(base + " ORDER BY rr.created_at DESC LIMIT 200",
-                            (account["hotel_id"],)).fetchall()
-    return conn.execute(
-        base + " AND (rr.generated_by=? OR rr.id IN (SELECT run_id FROM "
-        "report_deliveries WHERE hotel_id=? AND to_role=?)) "
-        "ORDER BY rr.created_at DESC LIMIT 200",
-        (account["hotel_id"], account["id"], account["hotel_id"],
-         account["role"])).fetchall()
+# ------------------------------------------------------------ the archive
+
+_RUN_COLS = ("rr.*, t.name AS template_name, a.full_name AS author, "
+             "(SELECT read_at FROM report_reads WHERE run_id=rr.id AND "
+             "account_id=?) AS my_read_at")
 
 
-def get_run_for_download(conn, account, run_id):
-    for run in runs_for(conn, account):
-        if run["id"] == int(run_id):
-            conn.execute(
-                "UPDATE report_deliveries SET read_at=? WHERE run_id=? AND "
-                "to_role=? AND read_at=''",
-                (clock.iso(), run["id"], account["role"]))
-            conn.commit()
-            return run
-    raise LookupError("not found")
+def _runs_where(conn, account, date=None, department=None, kind=None):
+    services.require_cap(account, "reports.archive")
+    services.require_hotel_account(account)
+    where = ["rr.hotel_id=?"]
+    args = [account["hotel_id"]]
+    if not roles_mod.has_cap(account, "reports.manage_templates"):
+        # its own runs and the ones delivered to its role; the GM
+        # contour (manage_templates) has every report of the hotel
+        where.append("(rr.generated_by=? OR rr.id IN (SELECT run_id FROM "
+                     "report_deliveries WHERE hotel_id=? AND to_role=?))")
+        args += [account["id"], account["hotel_id"], account["role"]]
+    if date:
+        where.append("rr.period_to=?")
+        args.append(services._date(date))
+    if department:
+        if department == "template":
+            where.append("rr.kind='template'")
+        else:
+            where.append("rr.department=?")
+            args.append(department)
+    if kind:
+        where.append("rr.kind=?")
+        args.append(kind)
+    return " AND ".join(where), args
+
+
+def runs_for(conn, account, date=None, department=None, kind=None,
+             limit=None, offset=0):
+    """The archive this account may open, newest period first, with
+    filters and pagination.  No fixed ceiling: the archive is kept for
+    good, so LIMIT 200 must never be its end."""
+    where, args = _runs_where(conn, account, date, department, kind)
+    sql = ("SELECT " + _RUN_COLS + " FROM report_runs rr "
+           "LEFT JOIN report_templates t ON t.id=rr.template_id "
+           "LEFT JOIN accounts a ON a.id=rr.generated_by WHERE " + where
+           + " ORDER BY rr.period_to DESC, rr.period_from DESC, "
+             "rr.id DESC")
+    args = [account["id"]] + args
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        args += [int(limit), int(offset)]
+    return conn.execute(sql, args).fetchall()
+
+
+def count_runs(conn, account, date=None, department=None, kind=None):
+    where, args = _runs_where(conn, account, date, department, kind)
+    return conn.execute("SELECT COUNT(*) FROM report_runs rr WHERE "
+                        + where, args).fetchone()[0]
+
+
+def visible_run(conn, account, run_id):
+    """One run by id, only when this account may open it.  Another
+    department's or another hotel's id is a plain not-found."""
+    where, args = _runs_where(conn, account)
+    row = conn.execute(
+        "SELECT " + _RUN_COLS + " FROM report_runs rr "
+        "LEFT JOIN report_templates t ON t.id=rr.template_id "
+        "LEFT JOIN accounts a ON a.id=rr.generated_by WHERE " + where
+        + " AND rr.id=?",
+        [account["id"]] + args + [int(run_id)]).fetchone()
+    if row is None:
+        raise LookupError("not found")
+    return row
+
+
+def mark_read(conn, account, run_id):
+    conn.execute(
+        "INSERT OR IGNORE INTO report_reads(run_id, account_id, read_at) "
+        "VALUES (?,?,?)", (int(run_id), account["id"], clock.iso()))
+    conn.commit()
 
 
 def inbox_count(conn, account):
+    """New for this person: delivered to the role, not read by this
+    account.  Backfilled history never lands as an unread pile."""
+    if not account.get("hotel_id") or \
+            not roles_mod.has_cap(account, "reports.archive"):
+        return 0
     return conn.execute(
-        "SELECT COUNT(*) AS n FROM report_deliveries WHERE hotel_id=? AND "
-        "to_role=? AND read_at=''",
-        (account["hotel_id"], account["role"])).fetchone()["n"]
+        "SELECT COUNT(*) AS n FROM report_deliveries d JOIN report_runs rr "
+        "ON rr.id=d.run_id WHERE d.hotel_id=? AND d.to_role=? AND "
+        "d.read_at='' AND rr.trigger<>'backfill' AND NOT EXISTS "
+        "(SELECT 1 FROM report_reads r WHERE r.run_id=rr.id AND "
+        "r.account_id=?)",
+        (account["hotel_id"], account["role"], account["id"])
+    ).fetchone()["n"]
+
+
+def get_run_for_download(conn, account, run_id):
+    run = visible_run(conn, account, run_id)
+    mark_read(conn, account, run["id"])
+    return run
+
+
+# ------------------------------------------------- content cut to the reader
+
+def _template_rows_for(conn, account, run, data):
+    if roles_mod.has_cap(account, "timers.view"):
+        return data
+    # runs made before the metric key was stored: restore it from the
+    # template's layout when the rows still line up; a row that cannot
+    # be identified is dropped rather than risk showing time silently
+    if any("metric" not in row for row in data) and run["template_id"]:
+        tpl = conn.execute("SELECT layout FROM report_templates WHERE "
+                           "id=?", (run["template_id"],)).fetchone()
+        layout = json.loads(tpl["layout"]) if tpl else []
+        if len(layout) == len(data):
+            for row, lay in zip(data, layout):
+                row.setdefault("metric", lay.get("metric") or "")
+                row.setdefault("heading", bool(lay.get("heading")))
+    out = []
+    for row in data:
+        if row.get("heading") or row.get("value") == "":
+            out.append(row)
+        elif "metric" not in row:
+            continue                    # unidentified: never guess
+        elif row["metric"] not in TIME_METRICS:
+            out.append(row)
+    return out
+
+
+def visible_data(conn, account, run):
+    """The run's snapshot as THIS reader may see it -- the one cut used
+    by the phone screen, the panel and the downloaded file alike.
+
+    scope 'dept' goes to every recipient; 'timers' only with
+    timers.view; a 'detail' list needs the department's own right,
+    and a person's own rows are always theirs.  Maintenance lists
+    without tickets.manage are his own and the unassigned ones (the
+    ticket list's own rule); the aggregates stay whole.  In the
+    people table a person always has his own line, the others only
+    for the computed manager level above the department."""
+    data = json.loads(run["data"] or "[]")
+    if run["kind"] != "standard" or not isinstance(data, dict):
+        return _template_rows_for(conn, account, run,
+                                  data if isinstance(data, list) else [])
+    from . import dailyreports
+    dept = dailyreports.DEPARTMENTS.get(run["department"], {})
+    timers = roles_mod.has_cap(account, "timers.view")
+    me = account["id"]
+
+    def scope_ok(scope):
+        return scope != "timers" or timers
+
+    data["kpis"] = [k for k in data.get("kpis", [])
+                    if scope_ok(k.get("scope", "dept"))]
+    detail_cap = dept.get("detail_cap", "")
+    lists = []
+    for lst in data.get("lists", []):
+        if not scope_ok(lst.get("scope", "dept")):
+            continue
+        rows = lst.get("rows", [])
+        if run["department"] == "maintenance" and \
+                lst.get("scope") == "detail" and \
+                not roles_mod.has_cap(account, "tickets.manage"):
+            rows = [r for r in rows
+                    if r.get("assignee_id") in (me, None)
+                    or r.get("owner_id") == me]
+        elif lst.get("scope") == "detail" and detail_cap and \
+                not roles_mod.has_cap(account, detail_cap):
+            rows = [r for r in rows if me in (r.get("owner_id"),
+                                             r.get("assignee_id"))]
+        if lst.get("scope") == "detail" and not rows and \
+                lst.get("total"):
+            continue            # a list cut to nothing is not shown empty
+        lst = dict(lst, rows=rows)
+        lists.append(lst)
+    data["lists"] = lists
+    people = data.get("people") or {}
+    if people.get("rows"):
+        cols = people.get("columns", [])
+        keep = [i for i, c in enumerate(cols)
+                if scope_ok(c.get("scope", "dept"))]
+        managers = manager_roles(conn, run["hotel_id"],
+                                 dept.get("participants", ()),
+                                 dept.get("anchor"))
+        rows = people["rows"] if account["role"] in managers or \
+            roles_mod.has_cap(account, "reports.manage_templates") else \
+            [r for r in people["rows"] if r.get("id") == me]
+        data["people"] = {
+            "columns": [cols[i] for i in keep],
+            "rows": [dict(r, cells=[r["cells"][i] for i in keep
+                                    if i < len(r["cells"])])
+                     for r in rows]}
+    return data
+
+
+def run_title(run):
+    return run["title"] or run["template_name"] or "Report"

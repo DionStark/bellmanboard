@@ -421,6 +421,8 @@ def _dispatch_urgent(conn, hotel_id, day, workers):
         services._log(conn, {"id": best["id"], "hotel_id": hotel_id}, day,
                       "urgent_dispatched", room["room_id"],
                       details=best["full_name"])
+        services.notify(conn, hotel_id, best["id"],
+                        _("URGENT: room %s") % room["number"], "/hk")
     conn.commit()
 
 
@@ -1508,6 +1510,9 @@ def send_help(conn, account, day_room_id, helper_id):
                  (hid, dr["id"], helper["id"], account["id"], _now()))
     services._log(conn, account, dr["date"], "help_sent", dr["room_id"],
                   details=helper["full_name"])
+    services.notify(conn, hid, helper["id"],
+                    _("Help needed: room %s") %
+                    services._room_number(conn, dr["room_id"]), "/hk")
     conn.commit()
 
 

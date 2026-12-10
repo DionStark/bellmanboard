@@ -43,7 +43,10 @@ class TvBoardTest(unittest.TestCase):
         self.assertIn("setInterval(refresh", js)
 
     def test_other_pages_still_run_no_script(self):
-        st, _t, hdrs, _d = self.c.request("GET", "/rooms")
+        # /rooms is this account's own landing and carries the
+        # asked-once push card (owner, 10.12); the rest of the panel
+        # still runs no script at all.
+        st, _t, hdrs, _d = self.c.request("GET", "/floorplan")
         self.assertIn("script-src 'none'", hdrs["Content-Security-Policy"])
 
 
