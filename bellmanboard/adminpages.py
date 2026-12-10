@@ -68,76 +68,7 @@ def act_login(req):
         auth.audit(req.conn, None, "login_failed", target=email[:120],
                    ip=req.ip)
         raise Redirect("/login?error=1")
-    app = req.h.server.app
-    if account["totp_enabled"]:
-        token = auth.create_challenge(req.conn, account["id"], "verify")
-        raise Redirect("/login/2fa", cookies=[
-            app.cookie(CHALLENGE_COOKIE, token, 600)])
-    if auth.requires_2fa_enrolment(account):
-        token = auth.create_challenge(req.conn, account["id"], "setup")
-        raise Redirect("/login/2fa", cookies=[
-            app.cookie(CHALLENGE_COOKIE, token, 600)])
-    _start_session(req, account)
-
-
-def _challenge(req):
-    token = req.h._cookie(CHALLENGE_COOKIE)
-    row = auth.get_challenge(req.conn, token)
-    if row is None:
-        raise Redirect("/login")
-    account = req.conn.execute("SELECT * FROM accounts WHERE id=?",
-                               (row["account_id"],)).fetchone()
-    if account is None or not account["active"]:
-        raise Redirect("/login")
-    return token, row, account
-
-
-def page_2fa(req):
-    token, row, account = _challenge(req)
-    error = _("The code is not correct.") if req.query.get("error") else None
-    if row["purpose"] == "setup":
-        secret = account["totp_secret"] or auth.new_totp_secret()
-        if not account["totp_secret"]:
-            req.conn.execute("UPDATE accounts SET totp_secret=? WHERE id=?",
-                             (secret, account["id"]))
-            req.conn.commit()
-        inner = ('<p>%s</p><a class="btn gold wide" href="%s">%s</a><p '
-                 'class="sub mt">%s</p><p class="mono" style="word-break:'
-                 'break-all;font-weight:600">%s</p>'
-                 % (esc(_("Your role requires two-factor sign-in. On this "
-                          "phone, tap the button: the authenticator (on "
-                          "iPhone: Passwords) adds BellmanBoard and shows a "
-                          "6-digit code.")),
-                    esc(auth.totp_uri(account, secret)),
-                    esc(_("Add to my authenticator")),
-                    esc(_("Or type this key into any authenticator app:")),
-                    esc(secret)))
-    else:
-        inner = '<p>%s</p>' % esc(_("Enter the 6-digit code from your "
-                                    "authenticator app."))
-    inner += ('<form method="post" action="/login/2fa">%s<button class="btn '
-              'gold wide" type="submit">%s</button></form>'
-              % (field(_("Code"), '<input name="code" inputmode="numeric" '
-                       'autocomplete="one-time-code" maxlength="6" required>'),
-                 esc(_("Continue"))))
-    return auth_card(_("Two-factor sign-in"), inner, error)
-
-
-def act_2fa(req):
-    token, row, account = _challenge(req)
-    if auth.is_locked(req.conn, account["email"], req.ip):
-        raise Redirect("/login?error=1")
-    if not auth.verify_totp(req.conn, account["id"], req.f("code")):
-        auth._record_failure(req.conn, "email:" + account["email"],
-                             auth.LOCK_EMAIL_AFTER)
-        req.conn.commit()
-        raise Redirect("/login/2fa?error=1")
-    if row["purpose"] == "setup":
-        req.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
-                         (account["id"],))
-        req.conn.commit()
-        auth.audit(req.conn, account, "2fa_enabled", ip=req.ip)
-    auth.drop_challenge(req.conn, token)
+    # owner, 09.12: no two-factor sign-in -- login and password only
     _start_session(req, account)
 
 
@@ -266,25 +197,6 @@ def sso_callback(req):
 
 def page_profile(req):
     acc = req.account
-    twofa = ""
-    if acc["totp_enabled"]:
-        twofa = '<p>%s</p>%s' % (pill(_("On"), "green"), post_button(
-            acc, "/profile/2fa-off", {}, _("Turn off"), "btn small danger"))
-    else:
-        secret = acc["totp_secret"] or auth.new_totp_secret()
-        if not acc["totp_secret"]:
-            req.conn.execute("UPDATE accounts SET totp_secret=? WHERE id=?",
-                             (secret, acc["id"]))
-            req.conn.commit()
-        twofa = ('<p class="sub">%s</p><p class="mono" style="word-break:'
-                 'break-all">%s</p><form method="post" action="/profile/2fa-on"'
-                 '>%s%s<button class="btn navy" type="submit">%s</button>'
-                 '</form>' % (esc(_("Add this key to an authenticator app, "
-                                    "then enter the code it shows.")),
-                              esc(secret), csrf_field(acc), field(
-                                  _("Code"), '<input name="code" maxlength="6"'
-                                  ' inputmode="numeric" required>'),
-                              esc(_("Turn on"))))
     body = (card('<div class="sub">%s · %s · %s</div>' % (
         esc(roles_mod.title(acc["role"])), esc(acc["email"]),
         esc(acc["hotel_name"] or _("Platform"))), acc["full_name"]) +
@@ -306,8 +218,7 @@ def page_profile(req):
                                            % options([("en", "English"),
                                                       ("fr", "Français")],
                                                      acc["lang"])),
-                    esc(_("Save"))), _("Interface language"))) +
-        card(twofa, _("Two-factor sign-in")))
+                    esc(_("Save"))), _("Interface language"))))
     return req.page(_("Profile"), body)
 
 
@@ -345,30 +256,6 @@ def act_lang(req):
         req.conn.commit()
     raise Redirect("/profile")
 
-
-def act_2fa_on(req):
-    if not auth.verify_totp(req.conn, req.account["id"], req.f("code")):
-        raise ValueError(_("The code is not correct."))
-    req.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
-                     (req.account["id"],))
-    req.conn.commit()
-    req.audit("2fa_enabled")
-    raise Redirect("/profile", ("ok", _("Two-factor sign-in is on.")))
-
-
-def act_2fa_off(req):
-    if os.environ.get("BB_REQUIRE_2FA") == "1" and \
-            req.account["role"] in auth.TWOFA_ROLES:
-        raise ValueError(_("Your role requires two-factor sign-in."))
-    req.conn.execute("UPDATE accounts SET totp_enabled=0, totp_secret='' "
-                     "WHERE id=?", (req.account["id"],))
-    auth.bump_security_version(req.conn, req.account["id"])
-    req.conn.commit()
-    req.audit("2fa_disabled")
-    raise Redirect("/login")
-
-
-# ----------------------------------------------------------------- staff
 
 def page_staff(req):
     acc, conn = req.account, req.conn
@@ -417,7 +304,6 @@ def page_staff(req):
                      esc(p["email"] or p["username"] or ""),
                      pill(_("active") if p["active"] else _("blocked"),
                           "green" if p["active"] else "gray"),
-                     pill("2FA", "green") if p["totp_enabled"] else "",
                      "".join(acts)])
     body = card(table([_("Name"), _("Role"), _("Sign-in"), _("Status"), "",
                        ""], rows), _("People"))
@@ -1517,7 +1403,6 @@ def page_operators(req):
     rows = [[esc(o["full_name"]), esc(o["email"]),
              pill(_("active") if o["active"] else _("blocked"),
                   "green" if o["active"] else "gray"),
-             pill("2FA", "green") if o["totp_enabled"] else "",
              post_button(acc, "/admin/operators/active", {
                  "id": o["id"], "active": "0" if o["active"] else "1"},
                  _("Deactivate") if o["active"] else _("Activate"))]
@@ -1958,8 +1843,6 @@ def register(app):
     app.add(G, "/", "AUTH", root, public=True)
     app.add(G, "/login", "AUTH", page_login, public=True)
     app.add(P, "/login", "AUTH", act_login, public=True)
-    app.add(G, "/login/2fa", "AUTH", page_2fa, public=True)
-    app.add(P, "/login/2fa", "AUTH", act_2fa, public=True)
     app.add(G, "/forgot", "AUTH", page_forgot, public=True)
     app.add(P, "/forgot", "AUTH", act_forgot, public=True)
     app.add(G, "/reset", "AUTH", page_reset, public=True)
@@ -1972,8 +1855,6 @@ def register(app):
     app.add(P, "/profile/first-password", "AUTH", act_password)
     app.add(P, "/profile/password", "AUTH", act_password)
     app.add(P, "/profile/lang", "AUTH", act_lang)
-    app.add(P, "/profile/2fa-on", "AUTH", act_2fa_on)
-    app.add(P, "/profile/2fa-off", "AUTH", act_2fa_off)
     app.add(G, "/staff", "HOTEL:staff.view", page_staff)
     app.add(P, "/staff/create", "HOTEL:staff.manage", act_staff_create)
     app.add(P, "/staff/role", "HOTEL:staff.manage", act_staff_role)

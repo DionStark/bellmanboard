@@ -17,7 +17,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now bellmanboard
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile   # set the domain
 sudo systemctl reload caddy
 ```
-Sign in as the Owner, turn on two-factor sign-in in Profile, connect the
+Sign in as the Owner, connect the
 first hotel in "Our hotels", and invite its General Manager.
 
 ## Backups

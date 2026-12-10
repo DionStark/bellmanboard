@@ -1,4 +1,4 @@
-"""Accounts, passwords, sessions, lockout and two-factor sign-in.
+"""Accounts, passwords, sessions and lockout.
 
 Rules:
 - One account = one person; the role is assigned to the person and only
@@ -14,18 +14,15 @@ Rules:
   kills the rights of already-open sessions immediately.
 - Lockout: 5 failed sign-ins for one e-mail, or 30 from one address,
   lock that key for 15 minutes.
-- Two-factor (TOTP, RFC 6238) for any account that enrols; mandatory
-  enrolment for Owner, Operator and General Manager when
-  BB_REQUIRE_2FA=1.
+- No two-factor sign-in (owner decision 09.12): login and password for
+  every role.  A chain that wants more signs its staff in through its
+  own company accounts (SSO, integrations.py).
 """
-import base64
 import hashlib
 import hmac
 import os
 import secrets
 import sqlite3
-import struct
-import time
 from datetime import timedelta
 
 from . import clock, roles as roles_mod
@@ -37,7 +34,6 @@ MIN_PASSWORD = 10
 LOCK_EMAIL_AFTER = 5
 LOCK_IP_AFTER = 30
 LOCK_MINUTES = 15
-TWOFA_ROLES = {"OWNER", "OPERATOR", "GM"}
 
 _COMMON = {
     "password12", "password123", "1234567890", "qwertyuiop",
@@ -429,70 +425,6 @@ def consume_password_reset(conn, token, new_password):
                  (_iso(_now()), row["token"]))
     conn.commit()
     return row["account_id"]
-
-
-# ----------------------------------------------------------------- TOTP
-
-def new_totp_secret():
-    return base64.b32encode(secrets.token_bytes(20)).decode("ascii")
-
-
-def _totp_at(secret, step):
-    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    digest = hmac.new(key, struct.pack(">Q", step), "sha1").digest()
-    offset = digest[-1] & 0x0F
-    code = (struct.unpack(">I", digest[offset:offset + 4])[0]
-            & 0x7FFFFFFF) % 1000000
-    return "%06d" % code
-
-
-def totp_now(secret, at=None):
-    return _totp_at(secret, int((at or time.time()) // 30))
-
-
-def verify_totp(conn, account_id, code, secret=None):
-    """Accept the current code or one step either side; a code is
-    accepted once (replay protection)."""
-    row = conn.execute("SELECT * FROM accounts WHERE id=?",
-                       (account_id,)).fetchone()
-    secret = secret or row["totp_secret"]
-    code = (code or "").strip().replace(" ", "")
-    if not secret or not code.isdigit() or len(code) != 6:
-        return False
-    step_now = int(time.time() // 30)
-    for step in (step_now - 1, step_now, step_now + 1):
-        if hmac.compare_digest(_totp_at(secret, step), code):
-            if step <= row["totp_last_step"]:
-                return False
-            conn.execute(
-                "UPDATE accounts SET totp_last_step=? WHERE id=?",
-                (step, account_id))
-            conn.commit()
-            return True
-    return False
-
-
-def totp_uri(account, secret):
-    from urllib.parse import quote
-    label = quote("BellmanBoard:%s" % (account["email"] or ""))
-    return ("otpauth://totp/%s?secret=%s&issuer=BellmanBoard"
-            % (label, secret))
-
-
-def reset_2fa(conn, account_id):
-    """Forget the account's authenticator: at the next sign-in a role that
-    needs two-factor gets the set-up screen with a new key.  Every open
-    session of the account ends."""
-    conn.execute("UPDATE accounts SET totp_enabled=0, totp_secret='', "
-                 "totp_last_step=0 WHERE id=?", (int(account_id),))
-    bump_security_version(conn, account_id)
-    conn.commit()
-
-
-def requires_2fa_enrolment(account):
-    return (os.environ.get("BB_REQUIRE_2FA") == "1"
-            and account["role"] in TWOFA_ROLES
-            and not account["totp_enabled"])
 
 
 def create_challenge(conn, account_id, purpose):

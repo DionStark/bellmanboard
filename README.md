@@ -40,7 +40,7 @@ python3 -m unittest discover -s tests
 | Module | What it does |
 |---|---|
 | `roles.py` | role catalogue and capability matrix (owner decisions) |
-| `auth.py` | accounts, PBKDF2 passwords, hashed sessions, lockout, 2FA, reset links, audit |
+| `auth.py` | accounts, PBKDF2 passwords, hashed sessions, lockout, reset links, audit |
 | `services.py` | core business rules; every call re-checks capability, hotel and record rules |
 | `stats.py`, `reports.py`, `xlsxio.py` | statistics, report templates (.xlsx), pyramid |
 | `pms.py` | PMS connector by configuration (HotelKey, Opera, Generic presets) |

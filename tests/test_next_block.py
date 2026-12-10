@@ -290,30 +290,22 @@ class PhoneScreensTest(unittest.TestCase):
         anna.login("anna")
         self.assertEqual(anna.request("GET", m.group(0))[0], 404)
 
-    def test_two_factor_reset_by_owner_and_command(self):
-        from bellmanboard import cli
-        self.conn.execute("UPDATE accounts SET totp_enabled=1, totp_secret="
-                          "'ABC' WHERE id=?", (self.ids["gm"],))
-        self.conn.commit()
-        self.assertEqual(cli.main(["reset-2fa", "--db", self.ids["_db"],
-                                   "--email", "gm@test.example"]), 0)
-        self.assertEqual(self.conn.execute(
-            "SELECT totp_enabled FROM accounts WHERE id=?",
-            (self.ids["gm"],)).fetchone()[0], 0)
-        self.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
-                          (self.ids["gm"],))
-        self.conn.commit()
-        own = self.client("owner@test.example")
-        own.request("GET", "/admin/hotels/%d" % self.ids["hotel"])
-        own.post("/admin/hotels/%d/reset-2fa" % self.ids["hotel"],
-                 {"account": self.ids["gm"]})
-        self.assertEqual(self.conn.execute(
-            "SELECT totp_enabled FROM accounts WHERE id=?",
-            (self.ids["gm"],)).fetchone()[0], 0)
-        # another hotel's account cannot be reset through this hotel
-        st = own.post("/admin/hotels/%d/reset-2fa" % self.ids["hotel"],
-                      {"account": self.ids["gm_b"]})[0]
-        self.assertEqual(st, 404)
+    def test_no_two_factor_for_anybody(self):
+        """Owner, 09.12: two-factor sign-in removed for every role, even
+        with the old server switch still set and an old key stored."""
+        os.environ["BB_REQUIRE_2FA"] = "1"
+        try:
+            self.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
+                              (self.ids["gm"],))
+            self.conn.commit()
+            for email in ("gm@test.example", "owner@test.example",
+                          "operator@test.example"):
+                st, loc = Client(self.port).login(email)
+                self.assertEqual((st, loc), (303, "/"), email)
+            self.assertEqual(Client(self.port).request(
+                "GET", "/login/2fa")[0], 404)
+        finally:
+            os.environ.pop("BB_REQUIRE_2FA", None)
 
     def test_remark_through_the_phone_form(self):
         c = self.client("ehk@test.example")

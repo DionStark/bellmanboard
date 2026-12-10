@@ -174,30 +174,6 @@ class IntegrationsOpsTest(unittest.TestCase):
                 http_get=lambda u: jwks)
 
     # -------------------------------------------------- sign-in flows
-    def test_two_factor_flow(self):
-        conn, ids = self.conn, self.ids
-        secret = auth.new_totp_secret()
-        conn.execute("UPDATE accounts SET totp_secret=?, totp_enabled=1 "
-                     "WHERE id=?", (secret, ids["ehk"]))
-        conn.commit()
-        c = Client(self.port)
-        st, loc = c.login("ehk@test.example")
-        self.assertEqual(loc, "/login/2fa")
-        st, body, h, _ = c.request("POST", "/login/2fa", {"code": "000000"})
-        self.assertEqual(h["Location"], "/login/2fa?error=1")
-        code = auth.totp_now(secret)
-        st, body, h, _ = c.request("POST", "/login/2fa", {"code": code})
-        self.assertEqual(h["Location"], "/")
-        st, *_ = c.request("GET", "/rooms")
-        self.assertEqual(st, 200)
-        c2 = Client(self.port)
-        c2.login("ehk@test.example")
-        st, body, h, _ = c2.request("POST", "/login/2fa", {"code": code})
-        self.assertEqual(h["Location"], "/login/2fa?error=1")  # no replay
-        conn.execute("UPDATE accounts SET totp_enabled=0 WHERE id=?",
-                     (ids["ehk"],))
-        conn.commit()
-
     def test_password_reset_single_use_and_no_enumeration(self):
         c = Client(self.port)
         st, body, h, _ = c.request("POST", "/forgot",

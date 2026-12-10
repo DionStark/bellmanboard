@@ -404,13 +404,11 @@ the server is off.
 - A housekeeper on public areas or laundry sees the remarks of that
   department in her app and closes them with a photo.
 
-## Two-factor sign-in by phone number (owner, 09.12)
+## No two-factor sign-in (owner, 09.12)
 
-- On the real sites two-factor sign-in goes to the person's phone number
-  (a one-time code by SMS), not to an authenticator app. Applies to the
-  roles that need two-factor (Owner, Operator, GM; more if the chain
-  asks).
-- Needs an SMS provider account (keys on the server, cost per message);
-  the code: 6 digits, valid 5 minutes, limited tries and resends.
-- The test site keeps the current scheme; the owner can reset any hotel
-  account's two-factor from the hotel card, the server has `reset-2fa`.
+Two-factor sign-in is removed from the product for every role (Owner,
+Operator, GM included) and on every site: login and password only. The
+SMS-code plan is cancelled. Old keys are forgotten by migration 14; the
+`BB_REQUIRE_2FA` switch no longer exists. A chain that demands stronger
+sign-in uses its own company accounts through SSO (already built), where
+its own two-factor applies. Lockout after failed passwords stays.

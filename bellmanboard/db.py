@@ -1195,14 +1195,22 @@ def _m13_remark_place(conn):
                      "DEFAULT ''")
 
 
-SCHEMA_VERSION = 13
+def _m14_no_two_factor(conn):
+    """Owner, 09.12: two-factor sign-in is removed; old keys forgotten."""
+    conn.execute("UPDATE accounts SET totp_enabled=0, totp_secret='', "
+                 "totp_last_step=0")
+    conn.execute("DELETE FROM login_challenges")
+
+
+SCHEMA_VERSION = 14
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
               (10, [_m10_ooo_history]),
               (11, [_m11_mail_delivery]),
               (12, [_m12_day_reports]),
-              (13, [_m13_remark_place])]
+              (13, [_m13_remark_place]),
+              (14, [_m14_no_two_factor])]
 
 
 def _columns(conn, table):

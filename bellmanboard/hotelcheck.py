@@ -181,13 +181,6 @@ def _people(c, hid):
     out.append(_r("people", "ok" if gms else "bad", "General Manager",
                   "%d active" % gms, "" if gms else
                   "Invite the hotel's GM in Our hotels."))
-    no2fa = [r["full_name"] for r in c.execute(
-        "SELECT full_name FROM accounts WHERE hotel_id=? AND active=1 AND "
-        "role IN (%s) AND totp_enabled=0" % ",".join("?" * len(
-            MANAGER_ROLES)), (hid,) + MANAGER_ROLES)]
-    out.append(_r("people", "warn" if no2fa else "ok", "Two-factor sign-in "
-                  "for managers", ", ".join(no2fa[:8]) or "on for everyone",
-                  "Ask them to turn it on in Profile." if no2fa else ""))
     limit = clock.iso(clock.now_utc() - timedelta(hours=STUCK_SHIFT_HOURS))
     stuck = [r["full_name"] for r in c.execute(
         "SELECT a.full_name FROM shifts s JOIN accounts a ON "

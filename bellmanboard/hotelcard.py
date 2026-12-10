@@ -357,47 +357,12 @@ def page_card(req):
         + '<div id="passport">%s</div>' % _passport_block(req, hid)
         + '<div id="notes">%s</div>' % _notes_block(req, hid)
         + '<div id="settings">%s</div>' % card(
-            hotel_settings_html(req, h, chains), _("Settings"))
-        + _twofa_block(req, hid))
+            hotel_settings_html(req, h, chains), _("Settings")))
     sub = " · ".join(x for x in (
         h["chain"] or _("Independent hotel"), prof["city"],
         _(dict(hotelinfo.STATUSES).get(prof["status"], "")),
         _("connected %s") % h["created_at"][:10]) if x)
     return req.page(h["name"], body, active="/admin/hotels", subtitle=sub)
-
-
-def _twofa_block(req, hid):
-    """Owner: reset the two-factor sign-in of a hotel account (the GM
-    lost the phone, or the authenticator is on somebody else's)."""
-    from .web import post_button
-    rows = req.conn.execute(
-        "SELECT id, full_name, role, email FROM accounts WHERE hotel_id=? "
-        "AND totp_enabled=1 ORDER BY role, full_name", (hid,)).fetchall()
-    trs = [[esc(r["full_name"]), esc(roles_mod.title(r["role"])),
-            esc(r["email"] or ""),
-            post_button(req.account, "/admin/hotels/%d/reset-2fa" % hid,
-                        {"account": r["id"]}, _("Reset two-factor"))]
-           for r in rows]
-    return '<div id="twofa">%s</div>' % card(
-        table([_("Name"), _("Role"), _("Sign-in"), ""], trs,
-              _("Nobody in this hotel has two-factor sign-in on.")),
-        _("Two-factor sign-in"),
-        _("After a reset the person signs in with the password and adds a "
-          "new key to an authenticator on their own phone."))
-
-
-def act_reset_2fa(req):
-    from . import auth
-    hid = _hid(req)
-    row = req.conn.execute("SELECT id, full_name FROM accounts WHERE id=? "
-                           "AND hotel_id=?", (int(req.f("account") or 0),
-                                              hid)).fetchone()
-    if row is None:
-        raise LookupError("not found")
-    auth.reset_2fa(req.conn, row["id"])
-    req.audit("2fa_reset", target=str(row["id"]))
-    raise Redirect("/admin/hotels/%d" % hid, (
-        "ok", _("Two-factor reset for %s.") % row["full_name"]))
 
 
 # --------------------------------------------------------------- actions
@@ -477,7 +442,6 @@ def register(app):
     app.add(P, r"/admin/hotels/(?P<id>\d+)/contact", cap, act_contact)
     app.add(P, r"/admin/hotels/(?P<id>\d+)/status", cap, act_status)
     app.add(P, r"/admin/hotels/(?P<id>\d+)/note", cap, act_note)
-    app.add(P, r"/admin/hotels/(?P<id>\d+)/reset-2fa", cap, act_reset_2fa)
     app.add(P, r"/admin/hotels/(?P<id>\d+)/contract", cap, act_contract_file)
     app.add(G, r"/admin/hotels/(?P<id>\d+)/contract\.pdf", cap,
             contract_file)
