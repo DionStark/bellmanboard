@@ -186,6 +186,26 @@ def cmd_restore(args):
     return 0
 
 
+def cmd_reset_2fa(args):
+    """Server command for a locked-out account (lost phone, an
+    authenticator nobody has): the next sign-in shows a new key."""
+    conn = db.connect(args.db)
+    try:
+        row = conn.execute("SELECT id, full_name, role FROM accounts WHERE "
+                           "email=? OR username=?", (args.email, args.email)
+                           ).fetchone()
+        if row is None:
+            print("no such account: %s" % args.email)
+            return 1
+        auth.reset_2fa(conn, row["id"])
+        auth.audit(conn, None, "2fa_reset_cli", target=args.email)
+        print("two-factor reset for %s (%s); the next sign-in shows a new "
+              "key" % (row["full_name"], row["role"]))
+        return 0
+    finally:
+        conn.close()
+
+
 def cmd_cleanup(args):
     from . import diskcare
     conn = db.connect(args.db)
@@ -246,6 +266,10 @@ def main(argv=None):
     p.add_argument("--storage", required=True)
     p.add_argument("--dir", default=None, help="backup folder")
     p.set_defaults(fn=cmd_cleanup)
+    p = sub.add_parser("reset-2fa", help="forget an account's authenticator")
+    p.add_argument("--db", required=True)
+    p.add_argument("--email", required=True, help="e-mail or login")
+    p.set_defaults(fn=cmd_reset_2fa)
     p = sub.add_parser("run-jobs")
     p.add_argument("--db", required=True)
     p.set_defaults(fn=cmd_run_jobs)

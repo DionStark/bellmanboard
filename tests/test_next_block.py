@@ -290,6 +290,31 @@ class PhoneScreensTest(unittest.TestCase):
         anna.login("anna")
         self.assertEqual(anna.request("GET", m.group(0))[0], 404)
 
+    def test_two_factor_reset_by_owner_and_command(self):
+        from bellmanboard import cli
+        self.conn.execute("UPDATE accounts SET totp_enabled=1, totp_secret="
+                          "'ABC' WHERE id=?", (self.ids["gm"],))
+        self.conn.commit()
+        self.assertEqual(cli.main(["reset-2fa", "--db", self.ids["_db"],
+                                   "--email", "gm@test.example"]), 0)
+        self.assertEqual(self.conn.execute(
+            "SELECT totp_enabled FROM accounts WHERE id=?",
+            (self.ids["gm"],)).fetchone()[0], 0)
+        self.conn.execute("UPDATE accounts SET totp_enabled=1 WHERE id=?",
+                          (self.ids["gm"],))
+        self.conn.commit()
+        own = self.client("owner@test.example")
+        own.request("GET", "/admin/hotels/%d" % self.ids["hotel"])
+        own.post("/admin/hotels/%d/reset-2fa" % self.ids["hotel"],
+                 {"account": self.ids["gm"]})
+        self.assertEqual(self.conn.execute(
+            "SELECT totp_enabled FROM accounts WHERE id=?",
+            (self.ids["gm"],)).fetchone()[0], 0)
+        # another hotel's account cannot be reset through this hotel
+        st = own.post("/admin/hotels/%d/reset-2fa" % self.ids["hotel"],
+                      {"account": self.ids["gm_b"]})[0]
+        self.assertEqual(st, 404)
+
     def test_remark_through_the_phone_form(self):
         c = self.client("ehk@test.example")
         c.request("GET", "/m/remark")

@@ -479,6 +479,16 @@ def totp_uri(account, secret):
             % (label, secret))
 
 
+def reset_2fa(conn, account_id):
+    """Forget the account's authenticator: at the next sign-in a role that
+    needs two-factor gets the set-up screen with a new key.  Every open
+    session of the account ends."""
+    conn.execute("UPDATE accounts SET totp_enabled=0, totp_secret='', "
+                 "totp_last_step=0 WHERE id=?", (int(account_id),))
+    bump_security_version(conn, account_id)
+    conn.commit()
+
+
 def requires_2fa_enrolment(account):
     return (os.environ.get("BB_REQUIRE_2FA") == "1"
             and account["role"] in TWOFA_ROLES

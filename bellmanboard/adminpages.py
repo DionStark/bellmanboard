@@ -101,11 +101,17 @@ def page_2fa(req):
             req.conn.execute("UPDATE accounts SET totp_secret=? WHERE id=?",
                              (secret, account["id"]))
             req.conn.commit()
-        inner = ('<p>%s</p><p class="mono" style="word-break:break-all">%s'
-                 '</p><p class="sub">%s</p>'
-                 % (esc(_("Your role requires two-factor sign-in. Add this "
-                          "key to an authenticator app:")), esc(secret),
-                    esc(auth.totp_uri(account, secret))))
+        inner = ('<p>%s</p><a class="btn gold wide" href="%s">%s</a><p '
+                 'class="sub mt">%s</p><p class="mono" style="word-break:'
+                 'break-all;font-weight:600">%s</p>'
+                 % (esc(_("Your role requires two-factor sign-in. On this "
+                          "phone, tap the button: the authenticator (on "
+                          "iPhone: Passwords) adds BellmanBoard and shows a "
+                          "6-digit code.")),
+                    esc(auth.totp_uri(account, secret)),
+                    esc(_("Add to my authenticator")),
+                    esc(_("Or type this key into any authenticator app:")),
+                    esc(secret)))
     else:
         inner = '<p>%s</p>' % esc(_("Enter the 6-digit code from your "
                                     "authenticator app."))
