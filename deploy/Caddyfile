@@ -12,3 +12,11 @@ app.example.com {
 		header_up X-Real-IP {remote_host}
 	}
 }
+
+www.bellmanboard.com {
+	redir https://bellmanboard.com{uri} permanent
+}
+
+app.bellmanboard.com {
+	redir https://bellmanboard.com{uri} permanent
+}
