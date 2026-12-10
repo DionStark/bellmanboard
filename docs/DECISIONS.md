@@ -532,11 +532,47 @@ its own two-factor applies. Lockout after failed passwords stays.
    1 h 35, break 30, useful 70 %"), hover = room / pause; period average,
    useful-time trend, team comparison; speed by room type vs standard,
    fastest/slowest room; longest pauses; returns and remarks. GM/AGM/OM.
+   **Built (Miko, 09.12 late):** name tabs (`pages._person_tabs`, each
+   housekeeper in her own colour) now sit on Reports → Housekeepers
+   and on the personal tab itself; the Housekeepers page keeps one
+   compact seven-column table (the fifteen-column one and its five
+   bar blocks are gone). The personal tab gained the day bar:
+   `insights.person_day_bars` cuts each shift into segments (cleaning
+   with the room number, help/laundry/areas blue, between rooms
+   yellow, pauses at the hotel's alert limit red, an interrupted
+   clean violet, breaks grey; an unclosed shift ends at the
+   statistics cap), rendered as one `.daybar` per day with the room
+   or pause on hover and the day in one line of text ("of 8 h:
+   cleaning …, between rooms …, break …, useful … %"), plus the
+   useful-time trend line over the bars. The Other card now also
+   carries the fastest and slowest room of the period and the
+   remarks assigned to her (open ones counted). Covered by
+   `tests/test_owner_0912b.py`.
 5. **Maintenance statistics** (team page + personal tab): closed / in
    progress / not taken; time to take and to close (urgent and OOO apart);
    shift bar (tickets, PM, rounds, idle) — needs Start/End Shift on /fix;
    repeat failures within 30 days, closed without a repair photo, remarks;
    OOO room-nights while the ticket was his; PM on time.
+   **Built (Miko, 09.12 late):** `/fix` gained Start/End Shift
+   (`services.start_fix_shift`/`end_fix_shift` — a `shifts` row with
+   activity 'repairs', the housekeepers' table; housekeeper
+   statistics filter by role and are untouched). Time to take is
+   exact now: migration 19 adds `tickets.taken_at`, stamped by
+   `claim_ticket` (before this, taking a ticket left only a day-log
+   line). `insights.tech_stats` gives the team page
+   `/stats/maintenance` (closed, in progress, not taken and repeat
+   failures on top; per technician: closed, in progress, time to
+   take, time to close, closed without a repair photo, remarks, PM
+   on time) and the personal tab `/stats/tech/<id>` (urgent and
+   out-of-order close times apart, out-of-order room-nights while
+   the ticket was his, remarks with the open count, repeat
+   failures), and `insights.tech_day_bars` cuts each repairs shift
+   into repairs / planned maintenance / idle minutes (ticket time
+   runs from taking to closing, inside the shift) with the rounds
+   counted — a round has no duration of its own, so it is a count in
+   the day's line, never invented minutes. The Operations page links
+   to the team page from Repairs. Covered by
+   `tests/test_owner_0912b.py`.
 6. **Statistics redesign**: 4–6 key numbers on top with colour and ▲▼ vs
    previous period; one compact ranking table instead of many identical
    bar blocks; no horizontal scroll on desktop either (6–7 columns, the
@@ -567,8 +603,25 @@ its own two-factor applies. Lockout after failed passwords stays.
    are real for everyone. In `insights.efficiency` a gap that ends at
    the same room it started after is flagged `interrupted` — shown as
    "clean interrupted", kept out of the pause totals. Covered by
-   `tests/test_owner_0912b.py`. (The redesign half of this item is
-   still to do.)
+   `tests/test_owner_0912b.py`. **Redesign built (Miko, 09.12
+   late):** `/stats` opens with six key figures (rooms cleaned,
+   average clean, within standard, rooms per hour, useful time,
+   returned rooms), each coloured by the colour system and carrying
+   a ▲/▼ delta against the previous equal-length period
+   (`pages._prev_period`/`_delta`); a "Needs attention" strip lists
+   what needs a look (sent-back rooms, late check-ins, low
+   within-standard share, missed spot checks, a growing repair
+   backlog); the many per-employee blocks became one **Rating**
+   table of seven columns (employee in their own colour, cleans,
+   cleaning time as "5 h 17 min", average clean, within standard,
+   rooms per hour, useful) with the colour legend under it — helping,
+   laundry and areas detail moved to the personal tab. The colour
+   system lives in `web._EXTRA_CSS` (`.c-good/.c-warn/.c-bad/
+   .c-info/.c-violet/.c-grey`, `.attn`, `.legend`) and is applied on
+   the team page (coloured KPIs; the by-day table is seven columns —
+   out-of-order and DND moved up into the charts) and on the
+   Operations page (readiness and quality KPIs). Covered by
+   `tests/test_owner_0912b.py`.
 7. **Report templates**: list "My templates" on top of Reports, each kept
    for good with "Generate" + period (today, yesterday, week, month,
    custom) → finished xlsx + e-mail; "no data" rows highlighted; last
@@ -629,3 +682,68 @@ are made, the prefix is "Building letter" with the A101 example, the
 preview is titled by building, and the planned-total form moved to
 the bottom of the Summary card, labelled as a check figure, not
 rooms. Covered by `tests/test_owner_0912b.py`.
+
+B. **Hierarchy constructor (remark: only the hard pyramid).** Found:
+`roles.SUPERIOR` was the only reporting map, the same for every
+hotel. **Built (Miko, 09.12 late):** the pyramid stays the default,
+and each hotel can redraw its own lines — a new `hotel_superiors`
+table holds per-hotel overrides (role → superior role, or "nobody
+above"), `roles.superior_chain` takes the hotel's overrides, and all
+four consumers (remarks managers, long-pause alerts, night audit,
+report delivery) read the hotel's map through
+`services.hotel_superiors`. `services.set_hotel_superiors` validates
+(other role of the same hotel, no circles; the Owner for any hotel,
+a hotel manager with `settings.manage` for his own only). The
+constructor itself is one fragment (`adminpages._hierarchy_body`):
+a "Reports to" select per role — default, another role, nobody —
+shown in the hotel's Settings, on the Owner's hotel card and in
+step 4 of the connect wizard. The General Manager stays the top and
+is not listed. Covered by `tests/test_owner_0912b.py`.
+
+C. **Housekeepers' doors (remark: no notes, no maintenance
+requests, no asking for help, no trainer).** Found, checked one by
+one: (1) **notes — missing**: a housekeeper's caps are only
+`hk.work`; `remarks.create` needs `remarks.send` and a photo.
+(2) **maintenance requests — present but hard to reach**:
+`/hk/problem` created a real ticket, but only from the room screen
+and only with a photo. (3) **asking for help — missing**: help
+existed only manager-side (`hk.send_help` from Plans); the
+housekeeper could only *be* the help. (4) **trainer — present**:
+`hk.set_training` (cap `training.manage`) with the Plans → Training
+page; the pair sees the day on their home screens; the trainee's
+cleans count at `TRAINER_SHARE`. **Built (Miko, 09.12 late):**
+`hk.report_note` — her note lands as a housekeeping-team remark
+(photo welcome, never required; her current room attached when she
+writes from it) and her managers are notified; new phone page
+`/hk/note` and a "Write a note" row in More Actions.
+`hk.report_problem` — words alone are a request now (only a fully
+empty report is refused; the old photo-required test was updated to
+the new rule), and More Actions links "Report a problem" so laundry
+and areas shifts reach it too. `hk.request_help` — an "Ask for help"
+button on her room screen; her managers are notified once per room
+and answer from Plans with the existing send-help. No clocks on any
+of her screens, as always. Covered by
+`tests/test_owner_0912b.py` and `tests/test_housekeeping.py`.
+
+D. **The Owner's journal is the service's (remark: why would the
+Owner read that a housekeeper signed in?).** Found: `/operator/audit`
+listed every `audit_log` row — sign-ins, password changes, staff
+events — filtered by person and hotel; the system's own story
+(job_runs states, the error log) lived only as current-state cards
+on the System page, and starts/updates were not recorded anywhere.
+**Built (Miko, 09.12 late):** the page is now the **Service
+journal**. `opsconsole.service_events` returns only service-level
+events in six kinds — Updates, Errors, Tests and checks, Backups,
+System, Platform — with period and important-only filters; the
+person and hotel filters are gone, and hotel staff activity no
+longer appears (the full `audit_log`, `audit_search` and the
+readable sentences stay untouched for the per-hotel support view,
+where that detail belongs). New sources, written by the system
+itself via `opsconsole.system_event`, kept rare on purpose: the
+service start with its version (`web.serve` — every deploy restarts
+the service, so an update shows as a start line), a background job
+failing and the same job healthy again (`scheduler._mark` records
+the turn, never every tick), and the daily backup, its restore
+check and the nightly clean-up landing well. Sentences stay human:
+"The service started — version 2.0.0", "A background job failed —
+mail — SMTP down". Covered by `tests/test_owner_0912b.py`.

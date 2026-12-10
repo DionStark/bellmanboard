@@ -667,8 +667,11 @@ def _finish(conn, act, dr):
 
 
 def report_problem(conn, account, text, photo, day_room_id=None):
-    """Maintenance button: one photo and a few words.  The front office
-    triages it (urgent, out of order, later)."""
+    """Maintenance button: a few words and, when she can, a photo.
+    The ticket lands with Maintenance at once; the front office
+    triages it (urgent, out of order, later).  Words alone are a
+    request too (owner remark, 09.12 late: a housekeeper in the
+    laundry has nothing to photograph)."""
     act = _actor(account)
     room_id = None
     number = ""
@@ -676,18 +679,90 @@ def report_problem(conn, account, text, photo, day_room_id=None):
         dr = _own_room(conn, act, day_room_id)
         room_id = dr["room_id"]
         number = services._room_number(conn, room_id)
-    if not photo:
-        raise ValueError(_("take one photo of the problem"))
     text = (text or "").strip()[:500]
+    if not text and not (photo and photo[0]):
+        raise ValueError(_("say what is wrong, or take a photo"))
     title = text[:80] or ("Problem in room %s" % number if number
                           else "Problem reported")
     tid = services.create_ticket(conn, act, title, text, "normal", room_id)
-    conn.execute(
-        "INSERT INTO ticket_photos(hotel_id, ticket_id, stored_name, "
-        "content_type, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)",
-        (act["hotel_id"], tid, photo[0], photo[1], act["id"], _now()))
+    if photo and photo[0]:
+        conn.execute(
+            "INSERT INTO ticket_photos(hotel_id, ticket_id, stored_name, "
+            "content_type, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?)",
+            (act["hotel_id"], tid, photo[0], photo[1], act["id"], _now()))
     conn.commit()
     return tid
+
+
+def report_note(conn, account, text, photo=None, day_room_id=None):
+    """Her own note to her supervisors (owner remark, 09.12 late):
+    anything that is not a defect -- a guest's words, a missing thing,
+    a word about a room.  Lands as a remark of the housekeeping team
+    (the managers' remark list, status open) and the nearest managers
+    are told.  A photo is welcome, never required."""
+    from . import remarks
+    act = _actor(account)
+    text = (text or "").strip()[:500]
+    if not text and not (photo and photo[0]):
+        raise ValueError(_("write a few words or take a photo"))
+    room_id = None
+    if day_room_id:
+        room_id = _own_room(conn, act, day_room_id)["room_id"]
+    cur = conn.execute(
+        "INSERT INTO remarks(hotel_id, created_by, created_at, text, "
+        "room_id, place, team) VALUES (?,?,?,?,?,'','housekeeping')",
+        (act["hotel_id"], act["id"], _now(), text or _("(photo)"),
+         room_id))
+    rid = cur.lastrowid
+    if photo and photo[0]:
+        conn.execute(
+            "INSERT INTO remark_photos(hotel_id, remark_id, phase, "
+            "stored_name, content_type, uploaded_by, uploaded_at) "
+            "VALUES (?,?,'remark',?,?,?,?)",
+            (act["hotel_id"], rid, photo[0], photo[1], act["id"], _now()))
+    services._log(conn, act, _today(conn, act["hotel_id"]), "note_sent",
+                  room_id, details=text[:200])
+    conn.commit()
+    number = services._room_number(conn, room_id) if room_id else ""
+    msg = _("Note from %s%s: %s") % (
+        act["full_name"],
+        (" · " + _("room %s") % number) if number else "", text)
+    for m in remarks._managers(conn, act["hotel_id"], "HOUSEKEEPER"):
+        services.notify(conn, act["hotel_id"], m["id"], msg,
+                        "/m/remarks/%d" % rid)
+    conn.commit()
+    return rid
+
+
+def request_help(conn, account, day_room_id):
+    """She asks for a second pair of hands on her room (owner remark,
+    09.12 late: help used to be something only a manager could start).
+    Her managers are told once per room; they answer from Plans with
+    the usual send-help.  Returns False when she already asked and
+    nobody has been sent yet."""
+    from . import remarks
+    act = _actor(account)
+    _require_shift(conn, act)
+    dr = _own_room(conn, act, day_room_id)
+    if dr["status"] not in ("pending", "in_progress"):
+        raise ValueError(_("this room is already cleaned"))
+    today = _today(conn, act["hotel_id"])
+    number = services._room_number(conn, dr["room_id"])
+    asked = conn.execute(
+        "SELECT 1 FROM day_log WHERE hotel_id=? AND date=? AND "
+        "actor_id=? AND action='help_requested' AND room_number=?",
+        (act["hotel_id"], today, act["id"], number)).fetchone()
+    sent = conn.execute("SELECT 1 FROM hk_help WHERE day_room_id=?",
+                        (dr["id"],)).fetchone()
+    if asked and not sent:
+        return False
+    services._log(conn, act, today, "help_requested", dr["room_id"])
+    conn.commit()
+    msg = _("%s asks for help with room %s") % (act["full_name"], number)
+    for m in remarks._managers(conn, act["hotel_id"], "HOUSEKEEPER"):
+        services.notify(conn, act["hotel_id"], m["id"], msg, "/plans")
+    conn.commit()
+    return True
 
 
 # ------------------------------------------------- laundry and areas

@@ -110,6 +110,88 @@ def efficiency(conn, hotel_id, date_from, date_to, person_id=None):
     return out
 
 
+def person_day_bars(conn, hotel_id, person_id, date_from, date_to):
+    """One entry per worked day for the personal tab (item 9): the
+    shift as segments -- cleaning (with the room number), help /
+    laundry / public areas, the time between rooms, long pauses
+    (at the hotel's alert limit), interrupted cleans and breaks --
+    plus the day's totals in minutes.  An unclosed shift ends where
+    the statistics cap it."""
+    rules = conn.execute("SELECT idle_close_hours, shift_hours, "
+                         "hours_minus_breaks FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
+    now = clock.iso()
+    alert = gap_alert_minutes(conn, hotel_id) or DEFAULT_GAP_ALERT
+    days = []
+    for s in conn.execute(
+            "SELECT * FROM shifts WHERE hotel_id=? AND account_id=? "
+            "AND date>=? AND date<=? ORDER BY date, started_at",
+            (hotel_id, person_id, date_from, date_to)):
+        start = s["started_at"]
+        end = s["ended_at"] or stats.shift_end(rules, s, now)
+        if not end or end <= start:
+            continue
+        breaks = conn.execute(
+            "SELECT started_at, COALESCE(ended_at, ?) AS ended_at FROM "
+            "shift_breaks WHERE shift_id=?", (end, s["id"])).fetchall()
+        segs = []
+
+        def gap_seg(a, b, after, before, interrupted=False):
+            g = _mins(a, b) - sum(_overlap(a, b, x["started_at"],
+                                           x["ended_at"]) for x in breaks)
+            if g >= 5:
+                segs.append({"kind": "interrupted" if interrupted else
+                             ("long" if g >= alert else "gap"),
+                             "from": a, "minutes": round(g),
+                             "after": after, "before": before})
+
+        if s["activity"] in ("laundry", "areas"):
+            segs.append({"kind": "other", "from": start,
+                         "minutes": round(_mins(start, end)),
+                         "after": None, "before": None})
+        else:
+            sess = conn.execute(
+                "SELECT cs.started_at, COALESCE(cs.finished_at, ?) AS "
+                "fin, cs.helping, r.number FROM cleaning_sessions cs "
+                "JOIN day_rooms dr ON dr.id=cs.day_room_id JOIN rooms r "
+                "ON r.id=dr.room_id WHERE cs.cleaner_id=? AND "
+                "cs.started_at>=? AND cs.started_at<=? ORDER BY "
+                "cs.started_at", (end, person_id, start, end)).fetchall()
+            prev_end, prev_room = start, None
+            for c in sess:
+                gap_seg(prev_end, c["started_at"], prev_room, c["number"],
+                        bool(prev_room) and prev_room == c["number"])
+                segs.append({"kind": "help" if c["helping"] else "clean",
+                             "from": c["started_at"],
+                             "minutes": round(_mins(c["started_at"],
+                                                    c["fin"])),
+                             "after": None, "before": c["number"]})
+                if c["fin"] > prev_end:
+                    prev_end, prev_room = c["fin"], c["number"]
+            gap_seg(prev_end, end, prev_room, None)
+        for b in breaks:
+            segs.append({"kind": "break", "from": b["started_at"],
+                         "minutes": round(_mins(b["started_at"],
+                                                b["ended_at"])),
+                         "after": None, "before": None})
+        segs = [x for x in segs if x["minutes"] > 0]
+        segs.sort(key=lambda x: x["from"])
+        worked = round(_mins(start, end))
+        clean = sum(x["minutes"] for x in segs if x["kind"] == "clean")
+        other = sum(x["minutes"] for x in segs
+                    if x["kind"] in ("help", "other"))
+        between = sum(x["minutes"] for x in segs
+                      if x["kind"] in ("gap", "long"))
+        brk = sum(x["minutes"] for x in segs if x["kind"] == "break")
+        days.append({
+            "date": s["date"], "worked": worked, "segments": segs,
+            "clean": clean, "other": other, "between": between,
+            "breaks": brk,
+            "useful": min(100, round(100.0 * (clean + other) / worked))
+            if worked >= 30 else None})
+    return days
+
+
 def gap_alert_minutes(conn, hotel_id):
     r = conn.execute("SELECT gap_alert_minutes FROM hotels WHERE id=?",
                      (hotel_id,)).fetchone()
@@ -156,7 +238,9 @@ def alert_long_pauses(conn):
                 conn, s["hotel_id"], since),
             (", after room %s" % last["number"]) if last else "")
         enabled = services.hotel_enabled_roles(conn, s["hotel_id"])
-        for sup in roles_mod.superior_chain("HOUSEKEEPER", enabled):
+        for sup in roles_mod.superior_chain(
+                "HOUSEKEEPER", enabled,
+                services.hotel_superiors(conn, s["hotel_id"])):
             people = conn.execute(
                 "SELECT id FROM accounts WHERE hotel_id=? AND role=? AND "
                 "active=1", (s["hotel_id"], sup)).fetchall()
@@ -289,6 +373,215 @@ def repairs(conn, hotel_id, d_from, d_to):
             "lost": round(nights * float(rate)), "top_rooms":
             [(r["number"], r["n"]) for r in top], "pm": pm_n,
             "pm_ok_pct": round(100.0 * pm_ok / pm_n) if pm_n else 0}
+
+
+def tech_stats(conn, hotel_id, d_from, d_to, person_id=None):
+    """Maintenance statistics (item 10): per technician and for the
+    team -- closed / in progress / not taken, time to take and time
+    to close (urgent and out-of-order apart), closed without a repair
+    photo, remarks, out-of-order room-nights while the ticket was
+    his, planned maintenance on time, repeat failures within 30
+    days.  The period is by the ticket's creation, in hotel days."""
+    start = services._local_hm_to_utc(conn, hotel_id, d_from, "00:00")
+    end = services._local_hm_to_utc(
+        conn, hotel_id,
+        (date.fromisoformat(d_to) + timedelta(days=1)).isoformat(),
+        "00:00")
+    lookback = services._local_hm_to_utc(
+        conn, hotel_id,
+        (date.fromisoformat(d_from) - timedelta(days=30)).isoformat(),
+        "00:00")
+    people = {}
+
+    def person(pid, name, color):
+        return people.setdefault(pid, {
+            "id": pid, "name": name, "color": color, "closed": 0,
+            "close_hours": 0.0, "taken": 0, "take_minutes": 0.0,
+            "urgent_taken": 0, "urgent_take_minutes": 0.0,
+            "urgent_closed": 0, "urgent_close_hours": 0.0,
+            "ooo_closed": 0, "ooo_close_hours": 0.0, "in_progress": 0,
+            "assigned_open": 0, "no_photo": 0, "remarks": 0,
+            "remarks_open": 0, "ooo_nights": 0, "pm": 0, "pm_ok": 0,
+            "repeats": 0})
+
+    for a in conn.execute(
+            "SELECT id, full_name, color FROM accounts WHERE hotel_id=? "
+            "AND role='MAINTENANCE'" + (" AND id=?" if person_id else ""),
+            (hotel_id, person_id) if person_id else (hotel_id,)):
+        person(a["id"], a["full_name"], a["color"])
+    tickets = conn.execute(
+        "SELECT t.* FROM tickets t WHERE t.hotel_id=? AND "
+        "t.deleted_at='' AND t.created_at>=? AND t.created_at<?",
+        (hotel_id, lookback, end)).fetchall()
+    by_room = {}
+    for t in tickets:
+        if t["room_id"]:
+            by_room.setdefault(t["room_id"], []).append(t)
+    repeat_ids = set()
+    for room_tickets in by_room.values():
+        room_tickets.sort(key=lambda t: t["created_at"])
+        for i, t in enumerate(room_tickets):
+            for prev in room_tickets[:i]:
+                if _mins(prev["created_at"], t["created_at"]) <= 30 * 1440:
+                    repeat_ids.add(t["id"])
+                    break
+    done_photos = {r[0] for r in conn.execute(
+        "SELECT DISTINCT ticket_id FROM ticket_photos WHERE hotel_id=? "
+        "AND phase='done'", (hotel_id,))}
+    team = {"opened": 0, "closed": 0, "open_now": 0, "not_taken": 0,
+            "repeats": 0}
+    today_local = clock.hotel_today(conn, hotel_id)
+
+    def local_day(ts):
+        d = clock.to_local(conn, hotel_id, ts)
+        return d.date() if d else None
+
+    for t in tickets:
+        in_period = start <= t["created_at"] < end
+        owner = t["closed_by"] or t["assignee_id"]
+        p = None
+        if owner and (not person_id or owner == person_id):
+            a = conn.execute("SELECT full_name, color FROM accounts "
+                             "WHERE id=?", (owner,)).fetchone()
+            if a:
+                p = person(owner, a["full_name"], a["color"])
+        urgent = t["urgency"] == "urgent" or t["triage"] == "urgent"
+        if in_period:
+            team["opened"] += 1
+            if t["id"] in repeat_ids:
+                team["repeats"] += 1
+                if p:
+                    p["repeats"] += 1
+        if t["status"] == "in_progress" and p and \
+                t["assignee_id"] == owner:
+            p["in_progress"] += 1
+        if t["status"] == "open" and t["assignee_id"] and p and \
+                t["assignee_id"] == owner:
+            p["assigned_open"] += 1
+        if t["taken_at"] and t["assignee_id"] and \
+                start <= t["taken_at"] < end and \
+                (not person_id or t["assignee_id"] == person_id):
+            a = conn.execute("SELECT full_name, color FROM accounts "
+                             "WHERE id=?", (t["assignee_id"],)).fetchone()
+            if a:
+                q = person(t["assignee_id"], a["full_name"], a["color"])
+                q["taken"] += 1
+                q["take_minutes"] += _mins(t["created_at"], t["taken_at"])
+                if urgent:
+                    q["urgent_taken"] += 1
+                    q["urgent_take_minutes"] += _mins(
+                        t["created_at"], t["taken_at"])
+        if t["closed_at"] and start <= t["closed_at"] < end and p:
+            hours = _mins(t["created_at"], t["closed_at"]) / 60.0
+            p["closed"] += 1
+            p["close_hours"] += hours
+            team["closed"] += 1
+            if urgent:
+                p["urgent_closed"] += 1
+                p["urgent_close_hours"] += hours
+            if t["triage"] == "ooo":
+                p["ooo_closed"] += 1
+                p["ooo_close_hours"] += hours
+            if t["id"] not in done_photos:
+                p["no_photo"] += 1
+            if t["source"] == "pm":
+                p["pm"] += 1
+                p["pm_ok"] += 1 if hours <= 72 else 0
+        if t["triage"] == "ooo" and p:
+            d1 = local_day(t["created_at"])
+            d2 = local_day(t["closed_at"]) if t["closed_at"] \
+                else today_local
+            if d1 and d2:
+                lo = max(d1, date.fromisoformat(d_from))
+                hi = min(d2, date.fromisoformat(d_to))
+                if hi >= lo:
+                    p["ooo_nights"] += (hi - lo).days + 1
+    for t in conn.execute(
+            "SELECT * FROM tickets WHERE hotel_id=? AND deleted_at='' "
+            "AND status<>'closed'", (hotel_id,)):
+        team["open_now"] += 1
+        if not t["assignee_id"]:
+            team["not_taken"] += 1
+    for r in conn.execute(
+            "SELECT assignee_id, status, COUNT(*) AS n FROM remarks "
+            "WHERE hotel_id=? AND team='maintenance' AND assignee_id "
+            "IS NOT NULL AND substr(created_at, 1, 10)>=? AND "
+            "substr(created_at, 1, 10)<=? GROUP BY assignee_id, status",
+            (hotel_id, d_from, d_to)):
+        if person_id and r["assignee_id"] != person_id:
+            continue
+        a = conn.execute("SELECT full_name, color FROM accounts WHERE "
+                         "id=?", (r["assignee_id"],)).fetchone()
+        if a:
+            p = person(r["assignee_id"], a["full_name"], a["color"])
+            p["remarks"] += r["n"]
+            if r["status"] == "open":
+                p["remarks_open"] += r["n"]
+    out = []
+    for p in people.values():
+        p["take_avg"] = round(p["take_minutes"] / p["taken"]) \
+            if p["taken"] else None
+        p["close_avg"] = round(p["close_hours"] / p["closed"], 1) \
+            if p["closed"] else None
+        p["urgent_take_avg"] = round(
+            p["urgent_take_minutes"] / p["urgent_taken"]) \
+            if p["urgent_taken"] else None
+        p["urgent_close_avg"] = round(
+            p["urgent_close_hours"] / p["urgent_closed"], 1) \
+            if p["urgent_closed"] else None
+        p["ooo_close_avg"] = round(
+            p["ooo_close_hours"] / p["ooo_closed"], 1) \
+            if p["ooo_closed"] else None
+        p["pm_ok_pct"] = round(100.0 * p["pm_ok"] / p["pm"]) \
+            if p["pm"] else None
+        out.append(p)
+    return {"people": sorted(out, key=lambda p: p["name"] or ""),
+            "team": team}
+
+
+def tech_day_bars(conn, hotel_id, person_id, d_from, d_to):
+    """One entry per repairs shift (item 10): how the shift's minutes
+    split into tickets, planned maintenance, rounds (a count -- a
+    round has no duration of its own) and idle time.  Ticket minutes
+    run from taking the ticket to closing it, inside the shift."""
+    rules = conn.execute("SELECT idle_close_hours, shift_hours, "
+                         "hours_minus_breaks FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
+    now = clock.iso()
+    days = []
+    for s in conn.execute(
+            "SELECT * FROM shifts WHERE hotel_id=? AND account_id=? "
+            "AND activity='repairs' AND date>=? AND date<=? ORDER BY "
+            "date, started_at", (hotel_id, person_id, d_from, d_to)):
+        start = s["started_at"]
+        end = s["ended_at"] or stats.shift_end(rules, s, now)
+        if not end or end <= start:
+            continue
+        tix = pm = 0.0
+        for t in conn.execute(
+                "SELECT source, created_at, taken_at, started_at, "
+                "closed_at FROM tickets WHERE hotel_id=? AND "
+                "deleted_at='' AND (assignee_id=? OR closed_by=?)",
+                (hotel_id, person_id, person_id)):
+            a = t["taken_at"] or t["started_at"] or t["created_at"]
+            b = t["closed_at"] or end
+            lo, hi = max(a, start), min(b, end)
+            if hi > lo:
+                if t["source"] == "pm":
+                    pm += _mins(lo, hi)
+                else:
+                    tix += _mins(lo, hi)
+        rounds = conn.execute(
+            "SELECT COUNT(*) FROM round_runs WHERE hotel_id=? AND "
+            "performed_by=? AND performed_at>=? AND performed_at<=?",
+            (hotel_id, person_id, start, end)).fetchone()[0]
+        worked = _mins(start, end)
+        busy = min(worked, tix + pm)
+        days.append({"date": s["date"], "worked": round(worked),
+                     "tickets": round(tix), "pm": round(pm),
+                     "rounds": rounds,
+                     "idle": round(max(0.0, worked - busy))})
+    return days
 
 
 def people_money(conn, hotel_id, d_from, d_to):

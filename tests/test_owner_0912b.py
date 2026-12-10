@@ -463,6 +463,244 @@ class Owner0912bTest(unittest.TestCase):
         self.assertIn("A101", body)
         self.assertIn("A203", body)
 
+    # --------------------- item 10: maintenance statistics
+    def test_maintenance_stats_and_fix_shift(self):
+        from datetime import datetime, timedelta, timezone
+        from bellmanboard import insights, services
+        gm, ivanov = self.a("gm"), self.a("ivanov")
+        hid = self.ids["hotel"]
+        room = self.conn.execute(
+            "SELECT id FROM rooms WHERE hotel_id=? AND number='101'",
+            (hid,)).fetchone()[0]
+        base = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        clock.set_now(base)
+        services.start_fix_shift(self.conn, ivanov)
+        t1 = services.create_ticket(self.conn, gm, "Leak", "", "normal",
+                                    room)
+        clock.set_now(base + timedelta(minutes=30))
+        services.claim_ticket(self.conn, ivanov, t1)
+        services.work_ticket(self.conn, ivanov, t1, "in_progress")
+        clock.set_now(base + timedelta(hours=2))
+        services.work_ticket(self.conn, ivanov, t1, "closed")
+        services.end_fix_shift(self.conn, ivanov)
+        taken = self.conn.execute("SELECT taken_at FROM tickets WHERE "
+                                  "id=?", (t1,)).fetchone()[0]
+        self.assertTrue(taken)
+        data = insights.tech_stats(self.conn, hid, "2026-12-01",
+                                   "2026-12-08")
+        iv = [p for p in data["people"] if p["id"] == ivanov["id"]][0]
+        self.assertEqual(iv["closed"], 1)
+        self.assertEqual(iv["take_avg"], 30)
+        self.assertEqual(iv["close_avg"], 2.0)
+        self.assertEqual(iv["no_photo"], 1)
+        self.assertEqual(data["team"]["opened"], 1)
+        bars = insights.tech_day_bars(self.conn, hid, ivanov["id"],
+                                      "2026-12-01", "2026-12-08")
+        self.assertEqual(len(bars), 1)
+        self.assertGreaterEqual(bars[0]["tickets"], 90)
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/stats/maintenance")
+        self.assertEqual(st, 200)
+        self.assertIn("Maintenance statistics", body)
+        st, body, _h, _d = c.request("GET", "/stats/tech/%d"
+                                     % ivanov["id"])
+        self.assertEqual(st, 200)
+        self.assertIn("The shift, day by day", body)
+        self.assertIn("Closed without a photo", body)
+
+    # --------------------- item 9: the personal tab
+    def test_person_tab_day_bar_tabs_and_extremes(self):
+        from datetime import datetime, timedelta, timezone
+        from bellmanboard import hk, insights
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "rooms")
+        room, _m = hk.current(self.conn, maria)
+        hk.start_room(self.conn, maria, room["id"])
+        base = datetime(2026, 12, 8, 18, 0, tzinfo=timezone.utc)
+        clock.set_now(base + timedelta(minutes=35))
+        if hk.photos_needed(room["kind"]) == (0, 0):
+            hk.stop_room(self.conn, maria, room["id"])
+        else:
+            hk.add_photos(self.conn, maria, room["id"],
+                          [("p%d.jpg" % i, "image/jpeg") for i in range(6)])
+        clock.set_now(base + timedelta(minutes=65))
+        hk.end_shift(self.conn, maria)
+        bars = insights.person_day_bars(self.conn, self.ids["hotel"],
+                                        maria["id"], "2026-12-01",
+                                        "2026-12-08")
+        self.assertEqual(len(bars), 1)
+        self.assertGreaterEqual(bars[0]["clean"], 30)
+        self.assertEqual(bars[0]["segments"][0]["kind"], "clean")
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/stats/person/%d"
+                                     % maria["id"])
+        self.assertEqual(st, 200)
+        self.assertIn("The shift, day by day", body)
+        self.assertIn("daybar", body)
+        self.assertIn("cleaning", body)
+        self.assertIn("Fastest room", body)
+        self.assertIn("ptabs", body)
+        st, body, _h, _d = c.request("GET", "/stats/housekeepers")
+        self.assertEqual(st, 200)
+        self.assertIn("ptabs", body)
+        self.assertIn("/stats/person/%d" % maria["id"], body)
+
+    # --------------------- item 8: statistics redesign
+    def test_stats_page_rating_deltas_and_colours(self):
+        from bellmanboard import pages
+        self.assertIn("▲", pages._delta(5, 3))
+        self.assertIn("c-bad", pages._delta(5, 3, good_up=False))
+        self.assertIn("—", pages._delta(None, 3))
+        self.assertEqual(pages._prev_period("2026-12-08", "2026-12-08"),
+                         ("2026-12-07", "2026-12-07"))
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        st, body, _h, _d = c.request(
+            "GET", "/stats?from=2026-12-01&to=2026-12-08")
+        self.assertEqual(st, 200)
+        self.assertIn("Rating", body)
+        self.assertIn("Each employee keeps their own colour", body)
+        self.assertIn("Rooms per hour", body)
+        self.assertNotIn("Rooms cleaned per employee", body)
+        st, body, _h, _d = c.request(
+            "GET", "/stats/team?from=2026-12-01&to=2026-12-08")
+        self.assertEqual(st, 200)
+        self.assertIn("Team efficiency", body)
+        st, body, _h, _d = c.request(
+            "GET", "/stats/ops?from=2026-12-01&to=2026-12-08")
+        self.assertEqual(st, 200)
+
+    # --------------------- remark D: the Owner's journal is the service's
+    def test_service_journal_keeps_hotel_staff_out(self):
+        from bellmanboard import auth, opsconsole, scheduler
+        owner, maria = self.a("owner"), self.a("maria")
+        # hotel staff noise: a sign-in and a password change
+        auth.audit(self.conn, maria, "login")
+        auth.audit(self.conn, maria, "password_changed")
+        # service events: a start, the daily backup, a job failing
+        # and recovering, a hotel connected by the Owner
+        opsconsole.system_event(self.conn, "system_started",
+                                "version 2.0.0")
+        scheduler._mark(self.conn, "backup", "ok", "daily.bbk")
+        scheduler._mark(self.conn, "mail", "error", "SMTP down")
+        scheduler._mark(self.conn, "mail", "error", "SMTP down")
+        scheduler._mark(self.conn, "mail", "ok", 3)
+        auth.audit(self.conn, owner, "hotel_created", detail="New Hotel")
+        rows = opsconsole.service_events(self.conn)
+        actions = [r["action"] for r in rows]
+        self.assertEqual(actions.count("job_failed"), 1)   # not per tick
+        for want in ("system_started", "backup_done", "job_recovered",
+                     "hotel_created"):
+            self.assertIn(want, actions)
+        for noise in ("login", "password_changed"):
+            self.assertNotIn(noise, actions)
+        self.assertEqual(
+            [r["action"] for r in opsconsole.service_events(
+                self.conn, kind="error")], ["job_failed"])
+        line = opsconsole.service_line(
+            self.conn, [r for r in rows
+                        if r["action"] == "system_started"][0])
+        self.assertIn("The service started", line["sentence"])
+        self.assertEqual(line["kind"], "update")
+        # the page itself: service kinds, no people filter, no logins
+        c = Client(self.port)
+        self.assertEqual(c.login("owner@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/operator/audit")
+        self.assertEqual(st, 200)
+        self.assertIn("Service journal", body)
+        self.assertIn("The service started", body)
+        self.assertNotIn("signed in", body)
+        self.assertNotIn('name="who"', body)
+
+    # --------------------- remark B: who reports to whom, per hotel
+    def test_hierarchy_override_per_hotel(self):
+        from bellmanboard import roles, services
+        hid = self.ids["hotel"]
+        enabled = services.hotel_enabled_roles(self.conn, hid)
+        # default line: housekeeper -> HKS -> EHK -> RDM ...
+        chain = roles.superior_chain("HOUSEKEEPER", enabled)
+        self.assertEqual(chain[0], "HKS")
+        # this hotel runs flat: housekeepers report to the FOM
+        services.set_hotel_superiors(self.conn, self.a("owner"), hid,
+                                     {"HOUSEKEEPER": "FOM"})
+        chain = roles.superior_chain(
+            "HOUSEKEEPER", enabled, services.hotel_superiors(
+                self.conn, hid))
+        self.assertEqual(chain[0], "FOM")
+        # the other hotel keeps the default
+        self.assertEqual(services.hotel_superiors(
+            self.conn, self.ids["hotel_b"]), {})
+        # "nobody above" cuts the line; a circle is refused
+        services.set_hotel_superiors(self.conn, self.a("owner"), hid,
+                                     {"FOM": "none"})
+        self.assertNotIn("RDM", roles.superior_chain(
+            "FOM", enabled, services.hotel_superiors(self.conn, hid)))
+        with self.assertRaises(ValueError):
+            services.set_hotel_superiors(
+                self.conn, self.a("owner"), hid,
+                {"EHK": "HOUSEKEEPER", "HOUSEKEEPER": "EHK"})
+        # a hotel manager edits only his own hotel
+        with self.assertRaises(PermissionError):
+            services.set_hotel_superiors(
+                self.conn, self.a("gm"), self.ids["hotel_b"],
+                {"HOUSEKEEPER": "FOM"})
+        services.set_hotel_superiors(self.conn, self.a("gm"), hid,
+                                     {"HKS": "FOM"})
+        # and the Settings page carries the constructor
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/settings")
+        self.assertEqual(st, 200)
+        self.assertIn("Who reports to whom", body)
+        self.assertIn('name="sup_HOUSEKEEPER"', body)
+
+    # --------------------- remark C: what a housekeeper can do
+    def test_housekeeper_note_help_and_words_only_problem(self):
+        from bellmanboard import hk, services
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "rooms")
+        room, _m = hk.current(self.conn, maria)
+        # (1) her own note lands as a housekeeping remark and a
+        # manager is told
+        rid = hk.report_note(self.conn, maria, "Guest asked for a crib",
+                             None, room["id"])
+        r = self.conn.execute("SELECT * FROM remarks WHERE id=?",
+                              (rid,)).fetchone()
+        self.assertEqual((r["team"], r["room_id"], r["status"]),
+                         ("housekeeping", room["room_id"], "open"))
+        notes = self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE text LIKE "
+            "'Note from%'").fetchone()[0]
+        self.assertGreaterEqual(notes, 1)
+        # (2) a maintenance request in words alone (no photo)
+        tid = hk.report_problem(self.conn, maria, "Shower leaks", None,
+                                room["id"])
+        self.assertEqual(self.conn.execute(
+            "SELECT title FROM tickets WHERE id=?",
+            (tid,)).fetchone()[0], "Shower leaks")
+        # (3) she can ask for help -- once; the manager answers from
+        # Plans with the usual send-help
+        self.assertTrue(hk.request_help(self.conn, maria, room["id"]))
+        self.assertFalse(hk.request_help(self.conn, maria, room["id"]))
+        asked = self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE text LIKE "
+            "'%asks for help%'").fetchone()[0]
+        self.assertGreaterEqual(asked, 1)
+        # her phone carries all three doors, and no clock anywhere
+        c = Client(self.port)
+        self.assertEqual(c.login("maria")[0], 303)
+        st, body, _h, _d = c.request("GET", "/hk/note")
+        self.assertEqual(st, 200)
+        self.assertIn("Write a note", body)
+        st, body, _h, _d = c.request("GET", "/hk/more")
+        self.assertEqual(st, 200)
+        self.assertIn("Report a problem", body)
+        self.assertIn("Write a note", body)
+        st, body, _h, _d = c.request("GET", "/hk")
+        self.assertIn("Ask for help", body)
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],

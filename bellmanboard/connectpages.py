@@ -118,6 +118,7 @@ def page_connect(req):
                 ("✓ " if r in enabled else "+ ") + roles_mod.title(r),
                 "btn small navy" if r in enabled else "btn small")
             for r in roles_mod.hotel_roles())
+        from .adminpages import _hierarchy_body
         body = head + card(
             '<div class="sub">%s: %s</div><div class="mt">%s</div>'
             % (esc(_("Roles in this hotel")),
@@ -127,6 +128,7 @@ def page_connect(req):
             _("The General Manager role is always on. Switch on the "
               "roles this hotel works with; accounts can only be "
               "created for roles that are on.")) \
+            + _hierarchy_body(req, hid, "/admin/connect") \
             + _next("5", hid, _("Continue to the General Manager"))
     elif step == "5":
         gms = conn.execute(
@@ -240,6 +242,8 @@ def register(app):
     app.add(G, "/admin/connect", cap, page_connect)
     app.add(P, "/admin/connect/create", cap, act_connect_create)
     app.add(P, "/admin/connect/role", cap, act_connect_role)
+    from .adminpages import act_hierarchy
+    app.add(P, "/admin/connect/hierarchy", cap, act_hierarchy)
     app.add(P, "/admin/connect/gm", cap, act_connect_gm)
     # the room stock builder inside step 2 (same actions as /admin/rooms)
     from .adminpages import act_room_add, act_room_build, act_room_delete, \

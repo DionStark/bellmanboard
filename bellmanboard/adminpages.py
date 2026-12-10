@@ -463,6 +463,7 @@ def page_settings(req):
                                'required>'), esc(_("Set vacation"))),
             _("Vacation")))
     if roles_mod.has_cap(acc, "settings.manage"):
+        blocks.append(_hierarchy_body(req, acc["hotel_id"], "/settings"))
         # The PMS connection is owner-only since 09.12 (evening): its
         # form lives on the hotel card, not in the hotel's Settings.
         blocks.append(_integrations_block(req, hotel))
@@ -1064,6 +1065,66 @@ def act_rooms_planned(req):
     raise Redirect(_stock_back(base, hid), ("ok", _("Saved.")))
 
 
+def _hierarchy_body(req, hid, base):
+    """Who reports to whom in this hotel (owner remark, 09.12 late):
+    one select per role -- the built-in line, another role of this
+    hotel, or nobody.  The General Manager is the top and is not
+    listed.  Used by the hotel's Settings, the Owner's hotel card and
+    step 4 of the connect wizard; the form posts to base + /hierarchy.
+    """
+    acc, conn = req.account, req.conn
+    enabled = services.hotel_enabled_roles(conn, hid)
+    overrides = services.hotel_superiors(conn, hid)
+    rows = []
+    for role in roles_mod.hotel_roles():
+        if role == "GM" or role not in enabled:
+            continue
+        default = roles_mod.SUPERIOR.get(role)
+        choices = [("", _("Default: %s") % (
+            roles_mod.title(default) if default else _("nobody"))),
+            ("none", _("Nobody — the top for this role"))]
+        choices += [(r, roles_mod.title(r)) for r in enabled
+                    if r != role]
+        current = overrides.get(role)
+        current = "none" if current == "" and role in overrides \
+            else (current or "")
+        rows.append([esc(roles_mod.title(role)),
+                     '<select name="sup_%s">%s</select>'
+                     % (role, options(choices, current))])
+    form = ('<form method="post" action="%s/hierarchy">%s'
+            '<input type="hidden" name="hotel" value="%d">%s'
+            '<button class="btn navy" type="submit">%s</button></form>'
+            % (base, csrf_field(acc), hid,
+               table([_("Role"), _("Reports to")], rows,
+                     _("Only the General Manager is switched on.")),
+               esc(_("Save the reporting lines"))))
+    return card(form, _("Who reports to whom"),
+                _("Reports, alerts and remarks climb these lines. A "
+                  "step whose role is switched off is skipped, as "
+                  "before. The General Manager is the top of the "
+                  "hotel."))
+
+
+def act_hierarchy(req):
+    if req.path == "/settings/hierarchy":
+        hid, back = req.account["hotel_id"], "/settings"
+    else:
+        try:
+            hid = int(req.f("hotel"))
+        except (TypeError, ValueError):
+            raise LookupError("hotel")
+        back = ("/admin/connect?step=4&hotel=%d" % hid
+                if req.path.startswith("/admin/connect")
+                else "/admin/hotels/%d" % hid)
+    mapping = {role: req.form["sup_" + role]
+               for role in roles_mod.hotel_roles()
+               if "sup_" + role in req.form}
+    services.set_hotel_superiors(req.conn, req.account, hid, mapping)
+    req.audit("hierarchy_set", target=hid,
+              detail=", ".join("%s>%s" % kv for kv in mapping.items()))
+    raise Redirect(back, ("ok", _("Saved.")))
+
+
 # --------------------------------------------------------- platform: owner
 
 def hotel_settings_html(req, h, chains):
@@ -1186,7 +1247,8 @@ def hotel_settings_html(req, h, chains):
                  'required>'),
            field(_("to"), '<input type="date" name="to" required>'),
            esc(_("Set GM vacation")),
-           _pms_block(req, h["id"], "/admin/hotels/%d" % h["id"])))
+           _pms_block(req, h["id"], "/admin/hotels/%d" % h["id"]))
+        + _hierarchy_body(req, h["id"], "/admin/hotels"))
 
 
 def create_hotel_card(req):
@@ -1704,6 +1766,11 @@ def page_operator_hotel(req):
 
 
 def page_operator_audit(req):
+    """The Owner's journal is the SERVICE journal (owner remark,
+    09.12 late): updates, errors, tests, backups, system state and
+    platform events.  Hotel staff activity -- a housekeeper signing
+    in, a password change -- is not here; it stays in the hotel's own
+    records and the per-hotel support view."""
     conn = req.conn
     q = req.query
     period = q.get("period") or ""
@@ -1714,27 +1781,16 @@ def page_operator_audit(req):
     elif period in ("7", "30"):
         from datetime import timedelta
         since = clock.iso(clock.now_utc() - timedelta(days=int(period)))
-    rows = opsconsole.audit_search(
-        conn, hotel_id=q.get("hotel") or None,
-        actor_id=q.get("who") or None, kind=q.get("kind") or None,
+    rows = opsconsole.service_events(
+        conn, kind=q.get("kind") or None,
         important=q.get("important") == "1", since=since)
-    people = conn.execute(
-        "SELECT DISTINCT a.id, a.full_name, a.email FROM audit_log al "
-        "JOIN accounts a ON a.id=al.actor_id ORDER BY a.full_name").fetchall()
-    hotels = conn.execute("SELECT id, name FROM hotels ORDER BY name").fetchall()
     form = ('<form method="get" action="/operator/audit" style="display:flex;'
-            'gap:10px;align-items:end;flex-wrap:wrap">%s%s%s%s<label>'
+            'gap:10px;align-items:end;flex-wrap:wrap">%s%s<label>'
             '<input type="checkbox" name="important" value="1"%s> %s'
             '</label><button class="btn navy" type="submit">%s</button></form>'
-            % (field(_("Person"), '<select name="who">%s</select>' % options(
-                [(str(p["id"]), "%s <%s>" % (p["full_name"], p["email"] or ""))
-                 for p in people], q.get("who", ""), _("Everyone"))),
-               field(_("Hotel"), '<select name="hotel">%s</select>' % options(
-                   [(str(h["id"]), h["name"]) for h in hotels],
-                   q.get("hotel", ""), _("All hotels"))),
-               field(_("Kind"), '<select name="kind">%s</select>' % options(
+            % (field(_("Kind"), '<select name="kind">%s</select>' % options(
                    [(k, _(v)) for k, v in
-                    opsconsole.AUDIT_KIND_LABELS.items()],
+                    opsconsole.SERVICE_KIND_LABELS.items()],
                    q.get("kind", ""), _("All kinds"))),
                field(_("Period"), '<select name="period">%s</select>'
                      % options([("today", _("Today")),
@@ -1745,14 +1801,12 @@ def page_operator_audit(req):
                esc(_("Important only")), esc(_("Filter"))))
     lines, day = [], None
     for r in rows:
-        line = opsconsole.audit_line(conn, r)
+        line = opsconsole.service_line(conn, r)
         if line["day"] != day:
             day = line["day"]
             lines.append('<h3 class="mt">%s</h3>' % esc(day))
         more = ""
         bits = []
-        if line["ip"]:
-            bits.append("IP %s" % line["ip"])
         if line["target"]:
             bits.append("%s: %s" % (_("Target"), line["target"]))
         if line["detail"]:
@@ -1769,11 +1823,14 @@ def page_operator_audit(req):
             % (line["colour"], esc(line["icon"]), esc(line["hm"]),
                esc(line["sentence"]), more))
     body = card(form) + card("".join(lines) or '<div class="empty-note">'
-                             '%s</div>' % esc(_("Nothing in the log for "
-                                                "this filter.")),
-                             _("Audit log"),
-                             _("Times are the hotel's local time."))
-    return req.page(_("Audit log"), body)
+                             '%s</div>' % esc(_("Nothing in the journal "
+                                                "for this filter.")),
+                             _("Service journal"),
+                             _("The service itself: updates, errors, "
+                               "tests, backups and the platform. What "
+                               "hotel staff do inside a hotel is the "
+                               "hotel's own record, not this journal."))
+    return req.page(_("Service journal"), body)
 
 
 # ------------------------------------------------------------------- API
@@ -1955,6 +2012,9 @@ def register(app):
             page_settings)
     app.add(P, "/settings/hotel", "HOTEL:settings.manage",
             act_settings_hotel)
+    app.add(P, "/settings/hierarchy", "HOTEL:settings.manage",
+            act_hierarchy)
+    app.add(P, "/admin/hotels/hierarchy", "hotels.manage", act_hierarchy)
     app.add(P, "/settings/standard", "HOTEL:standards.manage",
             act_standard_add)
     app.add(P, "/settings/standard-edit", "HOTEL:standards.manage",

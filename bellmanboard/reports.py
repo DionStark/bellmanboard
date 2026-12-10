@@ -316,7 +316,9 @@ def recipients(conn, account):
     """Nearest enabled superior of the author's role; the GM when no
     step is enabled in between."""
     enabled = services.hotel_enabled_roles(conn, account["hotel_id"])
-    chain = roles_mod.superior_chain(account["role"], enabled)
+    chain = roles_mod.superior_chain(
+        account["role"], enabled,
+        services.hotel_superiors(conn, account["hotel_id"]))
     return chain[:1] if chain else (["GM"] if account["role"] != "GM"
                                     else [])
 

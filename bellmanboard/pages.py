@@ -1744,52 +1744,115 @@ def _period_form(action, d_from, d_to, req=None):
                cal, fields))
 
 
+def _useful_avg(eff):
+    vals = [p["useful_pct"] for p in eff.values()
+            if p.get("useful_pct") is not None]
+    return round(sum(vals) / len(vals)) if vals else None
+
+
 def page_stats(req):
+    """Statistics, redesigned (owner, item 8): six key figures with
+    colour and a delta against the previous period, a Needs attention
+    strip, then one compact rating table -- the detail lives in the
+    personal tabs.  Colours: green good, yellow attention, red action,
+    blue in progress, violet checks, grey inactive."""
     _remember_view(req, "/stats")
     acc, conn = req.account, req.conn
+    hid = acc["hotel_id"]
     d_from, d_to = _period(req)
-    v = stats.metric_values(conn, acc["hotel_id"], d_from, d_to)
-    people = stats.per_person(conn, acc["hotel_id"], d_from, d_to)
-    team = stats.team_productivity(conn, acc["hotel_id"], d_from, d_to)
+    from . import insights
+    v = stats.metric_values(conn, hid, d_from, d_to)
+    pf, pt = _prev_period(d_from, d_to)
+    pv = stats.metric_values(conn, hid, pf, pt)
+    people = stats.per_person(conn, hid, d_from, d_to)
+    team = stats.team_productivity(conn, hid, d_from, d_to)
+    pteam = stats.team_productivity(conn, hid, pf, pt)
+    eff = insights.efficiency(conn, hid, d_from, d_to)
+    peff = insights.efficiency(conn, hid, pf, pt)
+    rph, prph = _rph(team), _rph(pteam)
+    useful, puseful = _useful_avg(eff), _useful_avg(peff)
+    avg, pavg = v["avg_clean_minutes"], pv["avg_clean_minutes"]
+    within, pwithin = v["within_standard_pct"], pv["within_standard_pct"]
     kpis = [
-        (_("Rooms cleaned"), v["cleans_total"], _("in the period")),
+        (_("Rooms cleaned"), esc(v["cleans_total"]),
+         _delta(v["cleans_total"], pv["cleans_total"])),
         (_("Average clean"),
-         "%s min" % v["avg_clean_minutes"]
-         if v["avg_clean_minutes"] is not None else _("no data"),
-         _("per cleaning session")),
+         esc(("%s min" % _num(avg)) if avg is not None else _("no data")),
+         _delta(avg, pavg, good_up=False, unit=" min")),
         (_("Within standard"),
-         "%s%%" % v["within_standard_pct"]
-         if v["within_standard_pct"] is not None else _("no data"),
-         _("over standard: %s") % v["over_standard"]),
-        (_("Repair tickets"), v["tickets_closed"],
-         _("closed · %s opened") % v["tickets_opened"]),
-        (_("Laundry"), "%s h" % round(v["laundry_minutes"] / 60.0, 1),
-         _("%s loads") % v["laundry_loads"]),
-        (_("Public areas"), "%s h" % round(v["public_area_minutes"] / 60.0,
-                                           1), _("cleaning time")),
-        (_("Spot checks"), v["spot_checks_done"],
-         _("missed: %s") % v["spot_checks_missed"]),
-        (_("Returned rooms"), v["rooms_returned"], _("failed inspections")),
+         ('<span class="%s">%s</span>' % (
+             _pct_class(within),
+             esc(("%s%%" % _num(within)) if within is not None
+                 else _("no data")))),
+         _delta(within, pwithin, unit="%")),
+        (_("Rooms per hour"),
+         esc(("%s" % rph) if rph is not None else _("no data")),
+         _delta(rph, prph)),
+        (_("Useful time"),
+         ('<span class="%s">%s</span>' % (
+             _pct_class(useful, good=70, warn=50),
+             esc(("%s%%" % useful) if useful is not None
+                 else _("no data")))),
+         _delta(useful, puseful, unit="%")),
+        (_("Returned rooms"),
+         ('<span class="%s">%s</span>' % (
+             "c-bad" if v["rooms_returned"] else "c-good",
+             esc(v["rooms_returned"]))),
+         _delta(v["rooms_returned"], pv["rooms_returned"],
+                good_up=False)),
     ]
-    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
-                       '<div class="k-value">%s</div><div class="k-note">%s'
-                       '</div></div>' % (esc(a), esc(b), esc(c))
-                       for a, b, c in kpis)
+    t_days, t_tot = stats.team_scores(conn, hid, d_from, d_to)
+    attn = []
+    if v["rooms_returned"]:
+        attn.append('<span class="c-bad">%s</span>' % esc(
+            _("%d rooms were sent back by checks") % v["rooms_returned"]))
+    if t_tot["late"]:
+        attn.append('<span class="c-bad">%s</span>' % esc(
+            _("%d rooms were late for check-in") % t_tot["late"]))
+    if within is not None and within < 80:
+        attn.append(esc(_("only %s%% of cleans within standard")
+                        % _num(within)))
+    if v["spot_checks_missed"]:
+        attn.append('<span class="c-violet">%s</span>' % esc(
+            _("%d spot checks missed") % v["spot_checks_missed"]))
+    if v["tickets_opened"] > v["tickets_closed"]:
+        attn.append(esc(_("repairs: %d opened, %d closed — the backlog "
+                          "grows") % (v["tickets_opened"],
+                                      v["tickets_closed"])))
+    attn_html = ('<div class="attn"><b>%s</b> %s</div>' % (
+        esc(_("Needs attention:")), " · ".join(attn)) if attn else "")
     person_link = roles_mod.has_cap(acc, "stats.person")
     rows = []
-    for p in people:
+    for p in sorted(people, key=lambda p: -(p["cleans"] or 0)):
         name = esc(p["name"])
         if person_link:
             name = '<a href="/stats/person/%d?from=%s&to=%s">%s</a>' % (
                 p["id"], esc(d_from), esc(d_to), name)
-        rows.append(['<span class="pill" style="background:%s;color:#fff">'
-                     '&nbsp;</span> %s' % (esc(p["color"]), name),
-                     esc(p["cleans"]), esc(p["hours"]), _n(p["avg"]),
-                     _n(p["within_pct"], "%"), esc(p["helping"]),
-                     esc(p["laundry_minutes"]), esc(p["area_minutes"])])
-    t_days, t_tot = stats.team_scores(conn, acc["hotel_id"], d_from, d_to)
-    body = (_period_form("/stats", d_from, d_to, req) +
-            '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+        prph = round(p["cleans"] / (p["minutes"] / 60.0), 1) \
+            if p["minutes"] else None
+        pu = eff.get(p["id"], {}).get("useful_pct")
+        rows.append(['<span class="swatch" style="background:%s"></span>'
+                     '%s' % (esc(p["color"]), name),
+                     esc(p["cleans"]), esc(_hm(p["minutes"])),
+                     _n(p["avg"], " min"),
+                     ('<span class="%s">%s</span>'
+                      % (_pct_class(p["within_pct"]),
+                         _n(p["within_pct"], "%"))),
+                     _n(prph), _n(pu, "%")])
+    legend = ('<div class="legend">'
+              '<span><i style="background:var(--green)"></i>%s</span>'
+              '<span><i style="background:var(--amber)"></i>%s</span>'
+              '<span><i style="background:var(--red)"></i>%s</span>'
+              '<span><i style="background:var(--blue)"></i>%s</span>'
+              '<span><i style="background:var(--violet)"></i>%s</span>'
+              '<span><i style="background:var(--gray)"></i>%s</span>'
+              '<span>%s</span></div>'
+              % (esc(_("good")), esc(_("attention")),
+                 esc(_("action needed")), esc(_("in progress")),
+                 esc(_("checks and remarks")), esc(_("breaks, inactive")),
+                 esc(_("Each employee keeps their own colour."))))
+    body = (_period_form("/stats", d_from, d_to, req) + attn_html +
+            '<div class="grid grid-4 mt">%s</div>' % _kpis_html(kpis) +
             _team_chart(t_days, t_tot, "/stats/team?from=%s&to=%s"
                         % (d_from, d_to)) +
             '<div class="grid grid-2">%s%s</div>' % (
@@ -1801,14 +1864,14 @@ def page_stats(req):
                     (_("Check-out"), v["cleans_checkout"], "#d97316"),
                     (_("Stayover"), v["cleans_stayover"], "#64449b"),
                     (_("Arrival"), v["cleans_arrival"], "#2f5aa8")]),
-                    _("Cleans by type"))) +
-            card(bar_chart([(p["name"], p["cleans"], p["color"])
-                            for p in people], _("rooms")),
-                 _("Rooms cleaned per employee")) +
-            card(table([_("Employee"), _("Cleans"), _("Hours"),
-                        _("Avg, min"), _("Within standard"), _("Helping"),
-                        _("Laundry, min"), _("Areas, min")], rows),
-                 _("By employee")))
+                    _("Cleans by type"),
+                    _("what the team cleaned, by room type"))) +
+            card(table([_("Employee"), _("Cleans"), _("Cleaning time"),
+                        _("Avg clean"), _("Within standard"),
+                        _("Rooms per hour"), _("Useful")], rows) + legend,
+                 _("Rating"),
+                 _("one line per employee; the full day-by-day picture "
+                   "is in the personal tab")))
     return req.page(_("Statistics"), body,
                     subtitle="%s — %s" % (d_from, d_to),
                     head_actions=('<a class="btn primary" href="/stats/team?'
@@ -1887,28 +1950,35 @@ def page_stats_team(req):
     names = {k: _(label) for k, label, _h in stats.SCORE_PARTS}
     worked = round(tot["worked"] / 60.0, 1)
     kpis = [
-        (_("Team efficiency"), "%s%%" % score if score is not None else "—",
-         delta),
-        (_("Rooms cleaned"), "%s / %s" % (tot["cleaned"], tot["rooms"]),
-         _("ready for sale: %s · sent back: %s") % (tot["ready"],
-                                                    tot["returned"])),
-        (_("Repairs"), "%s / %s" % (tot["tickets_closed"],
-                                    tot["tickets_opened"]),
-         _("closed the same day / opened")),
-        (_("Out of order"), tot["ooo_room_days"], _("room-days")),
-        (_("DND left"), tot["dnd_left"],
-         _("of %s stayovers") % tot["stayovers"]),
-        (_("Late for check-in"), tot["late"],
-         _("of %s departures and arrivals") % tot["due"]),
-        (_("Hours worked"), "%s h" % worked,
-         _("overtime: %s h") % round(tot["overtime"] / 60.0, 1)),
-        (_("Cleaning time"), "%s h" % round(tot["minutes"] / 60.0, 1),
-         _("standard: %s h") % round(tot["standard"] / 60.0, 1)),
+        (_("Team efficiency"),
+         ('<span class="%s">%s</span>' % (
+             _pct_class(score),
+             esc("%s%%" % score if score is not None else "—"))),
+         esc(delta)),
+        (_("Rooms cleaned"),
+         esc("%s / %s" % (tot["cleaned"], tot["rooms"])),
+         esc(_("ready for sale: %s · sent back: %s")
+             % (tot["ready"], tot["returned"]))),
+        (_("Repairs"), esc("%s / %s" % (tot["tickets_closed"],
+                                        tot["tickets_opened"])),
+         esc(_("closed the same day / opened"))),
+        (_("Out of order"),
+         ('<span class="%s">%s</span>' % (
+             "c-bad" if tot["ooo_room_days"] else "c-good",
+             esc(tot["ooo_room_days"]))), esc(_("room-days"))),
+        (_("DND left"), esc(tot["dnd_left"]),
+         esc(_("of %s stayovers") % tot["stayovers"])),
+        (_("Late for check-in"),
+         ('<span class="%s">%s</span>' % (
+             "c-bad" if tot["late"] else "c-good", esc(tot["late"]))),
+         esc(_("of %s departures and arrivals") % tot["due"])),
+        (_("Hours worked"), esc("%s h" % worked),
+         esc(_("overtime: %s h") % round(tot["overtime"] / 60.0, 1))),
+        (_("Cleaning time"),
+         esc("%s h" % round(tot["minutes"] / 60.0, 1)),
+         esc(_("standard: %s h") % round(tot["standard"] / 60.0, 1))),
     ]
-    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
-                       '<div class="k-value">%s</div><div class="k-note">%s'
-                       '</div></div>' % (esc(a), esc(b), esc(c))
-                       for a, b, c in kpis)
+    kpi_html = _kpis_html(kpis)
     navy, gold, green, purple, red, orange, teal, brown = colours
 
     def line(key):
@@ -1965,8 +2035,7 @@ def page_stats_team(req):
              "%s / %s / %s" % (d["cleaned"], d["ready"], d["rooms"]),
              esc(d["returned"]),
              "%s / %s" % (d["tickets_closed"], d["tickets_opened"]),
-             esc(d["ooo"]), esc(d["dnd_left"]), esc(d["hours"]),
-             esc(d["overtime"])] for d in reversed(days)]
+             esc(d["hours"]), esc(d["overtime"])] for d in reversed(days)]
     body = (_period_form("/stats/team", d_from, d_to, req) +
             '<div class="grid grid-4 mt">%s</div>' % kpi_html +
             _team_chart(days, tot) +
@@ -1983,8 +2052,9 @@ def page_stats_team(req):
                      _("How it is counted"))) +
             card(table([_("Day"), _("Score"),
                         _("Cleaned / ready / to clean"), _("Sent back"),
-                        _("Repairs"), _("Out of order"), _("DND left"),
-                        _("Hours"), _("Overtime, h")], rows), _("By day")))
+                        _("Repairs"), _("Hours"), _("Overtime, h")], rows),
+                 _("By day"),
+                 _("out of order and DND are in the charts above")))
     return req.page(_("Team efficiency"), body,
                     subtitle="%s — %s" % (d_from, d_to),
                     head_actions='<a class="btn" href="/stats?from=%s&to=%s">'
@@ -2112,6 +2182,54 @@ def _kpis(items):
                    for a, b, c in items)
 
 
+def _kpis_html(items):
+    """KPI cards whose value and note are already-built HTML (a
+    coloured value, a delta arrow); the label is plain text."""
+    return "".join('<div class="card kpi"><div class="k-label">%s</div>'
+                   '<div class="k-value">%s</div><div class="k-note">%s'
+                   '</div></div>' % (esc(a), b, c) for a, b, c in items)
+
+
+def _prev_period(d_from, d_to):
+    """The equal-length period right before this one."""
+    span = (date_cls.fromisoformat(d_to) -
+            date_cls.fromisoformat(d_from)).days + 1
+    p_to = date_cls.fromisoformat(d_from) - timedelta(days=1)
+    return (p_to - timedelta(days=span - 1)).isoformat(), p_to.isoformat()
+
+
+def _num(x):
+    return ("%d" % x) if float(x) == int(x) else ("%.1f" % x)
+
+
+def _delta(cur, prev, good_up=True, unit=""):
+    """▲/▼ against the previous period, coloured by whether the move
+    is good; a grey dash when there is nothing to compare."""
+    if cur is None or prev is None:
+        return '<span class="delta c-grey">—</span>'
+    d = cur - prev
+    if not d:
+        return '<span class="delta c-grey">— 0%s</span>' % unit
+    good = (d > 0) == good_up
+    return '<span class="delta %s">%s %s%s</span>' % (
+        "c-good" if good else "c-bad", "▲" if d > 0 else "▼",
+        _num(abs(d)), unit)
+
+
+def _pct_class(pct, good=90, warn=75):
+    if pct is None:
+        return "c-grey"
+    return "c-good" if pct >= good else ("c-warn" if pct >= warn
+                                          else "c-bad")
+
+
+def _rph(days):
+    """Rooms per cleaning hour over a team_productivity day list."""
+    cleans = sum(d["cleans"] for d in days)
+    hours = sum(d.get("minutes", 0) for d in days) / 60.0
+    return round(cleans / hours, 1) if hours else None
+
+
 def _n(value, suffix=""):
     """A statistic that may have no data behind it: an em dash instead
     of a fake 0 (statistics return None when nothing was timed)."""
@@ -2129,9 +2247,24 @@ def _hm(minutes):
     return "%d h %02d min" % (h, m) if m else "%d h" % h
 
 
+def _person_tabs(rows, current_id, d_from, d_to):
+    """Name tabs (item 9): every housekeeper of the period, each in
+    her own colour, the open one filled."""
+    out = []
+    for r in rows:
+        cls = "btn small navy" if r["id"] == current_id else "btn small"
+        out.append('<a class="%s" href="/stats/person/%d?from=%s&to=%s">'
+                   '<span class="swatch" style="background:%s"></span>%s'
+                   '</a>' % (cls, r["id"], esc(d_from), esc(d_to),
+                             esc(r["color"] or "#2f5aa8"),
+                             esc(r["name"])))
+    return '<div class="ptabs">%s</div>' % "".join(out)
+
+
 def page_stats_housekeepers(req):
-    """Every housekeeper side by side: rooms, speed against the
-    standard, quality (rooms sent back), hours, overtime, help."""
+    """Every housekeeper side by side (item 9): name tabs on top, one
+    compact table -- the day-by-day detail lives in the personal
+    tabs."""
     _remember_view(req, "/stats/housekeepers")
     acc, conn = req.account, req.conn
     d_from, d_to = _period(req)
@@ -2143,22 +2276,16 @@ def page_stats_housekeepers(req):
     link = lambda r: '<a href="/stats/person/%d?from=%s&to=%s">%s</a>' % (
         r["id"], esc(d_from), esc(d_to), esc(r["name"]))
     table_rows = [[
-        '<span class="pill" style="background:%s;color:#fff">&nbsp;</span> '
-        '%s' % (esc(r["color"] or "#2f5aa8"), link(r)),
+        '<span class="swatch" style="background:%s"></span>%s'
+        % (esc(r["color"] or "#2f5aa8"), link(r)),
         str(r["cleans"]), "%s / %s" % (_n(r["avg"]),
                                        _n(r["avg_standard"])),
-        ('<b style="color:%s">%s%%</b>' % (
-            "#177a45" if r["efficiency"] and r["efficiency"] <= 100
-            else "#a8322a", r["efficiency"])) if r["efficiency"] else "—",
-        _n(r["within_pct"], "%"), "%s (%s%%)" % (r["returned"],
-                                                 r["returned_pct"]),
-        str(r["rooms_per_hour"] or "—"), str(r["hours"]),
-        str(r["overtime_hours"]), str(r["help_sessions"]),
-        "%s / %s" % (r["dnd"], r["guests_in"]), str(r["auto_closed"]),
+        ('<span class="%s">%s</span>' % (
+            _pct_class(r["within_pct"]), _n(r["within_pct"], "%"))),
+        "%s (%s%%)" % (r["returned"], r["returned_pct"]),
+        str(r["rooms_per_hour"] or "—"),
         ("%s%%" % eff[r["id"]]["useful_pct"]) if eff.get(r["id"]) and
-        eff[r["id"]]["useful_pct"] else "—",
-        str(eff[r["id"]]["between"]) if eff.get(r["id"]) else "—",
-        str(eff[r["id"]]["breaks"]) if eff.get(r["id"]) else "—"]
+        eff[r["id"]]["useful_pct"] is not None else "—"]
         for r in rows]
     pauses = sorted(((g, e["name"]) for e in eff.values()
                      for g in e["gaps"]), key=lambda x: -x[0]["minutes"])
@@ -2172,9 +2299,8 @@ def page_stats_housekeepers(req):
                    else esc("%s → %s" % (g["after"] or _("shift start"),
                                          g["before"]))]
                   for g, n in pauses[:20]]
-    useful = [(e["name"], e["useful_pct"], e["color"]) for e in eff.values()
-              if e["useful_pct"]]
     body = (_period_form("/stats/housekeepers", d_from, d_to, req) +
+            _person_tabs(rows, None, d_from, d_to) +
             '<div class="grid grid-4 mt">%s</div>' % _kpis([
                 (_("Housekeepers working"), len(work), _("in the period")),
                 (_("Rooms per person"), avg.get("cleans", 0),
@@ -2185,40 +2311,17 @@ def page_stats_housekeepers(req):
                 (_("Sent back by checks"), "%s%%" % avg.get("returned_pct",
                                                               0),
                  _("team average"))]) +
-            '<div class="grid grid-2">%s%s</div>' % (
-                card(bar_chart([(r["name"], r["cleans"], r["color"])
-                                for r in work], _("rooms")),
-                     _("Rooms cleaned")),
-                card(bar_chart([(r["name"], r["efficiency"], r["color"])
-                                for r in work if r["efficiency"]], "%"),
-                     _("Time against standard"),
-                     _("actual minutes ÷ standard minutes; lower is "
-                       "faster"))) +
-            '<div class="grid grid-2">%s%s</div>' % (
-                card(bar_chart([(r["name"], r["returned_pct"], "#a8322a")
-                                for r in work], "%"),
-                     _("Rooms sent back by checks"), _("share of her rooms")),
-                card(bar_chart([(r["name"], r["rooms_per_hour"], r["color"])
-                                for r in work if r["rooms_per_hour"]],
-                               _("per hour")),
-                     _("Rooms per hour worked"))) +
             card(table([_("Housekeeper"), _("Rooms"),
-                        _("Avg / standard, min"), _("Time vs standard"),
-                        _("Within standard"), _("Sent back"),
-                        _("Rooms / hour"), _("Hours"), _("Overtime, h"),
-                        _("Helped others"), _("DND / guests in"),
-                        _("Shifts closed by the system"), _("Useful time"),
-                        _("Between rooms, min"), _("Breaks, min")],
-                       table_rows, _("Nothing found.")), _("All housekeepers"))
-            + '<div class="grid grid-2">%s%s</div>' % (
-                card(bar_chart(useful, "%"), _("Useful time of the shift"),
-                     _("cleaning, helping, laundry and public areas ÷ hours "
-                       "worked (breaks not counted)")),
-                card(table([_("Housekeeper"), _("Day"), _("Minutes"),
-                            _("From → to"), _("Rooms")], pause_rows,
-                           _("No pauses of %d minutes or more.")
-                           % insights.GAP_MIN), _("Longest pauses between "
-                                                  "rooms")))
+                        _("Avg / standard, min"), _("Within standard"),
+                        _("Sent back"), _("Rooms / hour"), _("Useful time")],
+                       table_rows, _("Nothing found.")),
+                 _("All housekeepers"),
+                 _("the day-by-day picture is in the personal tabs"))
+            + card(table([_("Housekeeper"), _("Day"), _("Minutes"),
+                          _("From → to"), _("Rooms")], pause_rows,
+                         _("No pauses of %d minutes or more.")
+                         % insights.GAP_MIN), _("Longest pauses between "
+                                                "rooms"))
             + (card('<form method="post" action="/stats/gap-alert" class="'
                     'inline">%s<input type="number" name="minutes" min="0" '
                     'max="240" value="%d" style="width:90px"> <button class='
@@ -2237,12 +2340,55 @@ def page_stats_housekeepers(req):
                     '%s</a>' % (esc(d_from), esc(d_to), esc(_("Team"))))
 
 
+_SEG_STYLE = {"clean": "var(--green)", "help": "var(--blue)",
+              "other": "var(--blue)", "gap": "var(--amber)",
+              "long": "var(--red)", "interrupted": "var(--violet)",
+              "break": "var(--gray)"}
+
+
+def _day_bar(day):
+    """One worked day as a coloured bar (item 9): the segments in
+    order, the room or the pause on hover, and the day in one line of
+    text under it."""
+    parts = []
+    for s in day["segments"]:
+        w = 100.0 * s["minutes"] / day["worked"] if day["worked"] else 0
+        if s["kind"] == "clean":
+            label = _("room %s") % s["before"]
+        elif s["kind"] == "help":
+            label = _("help · room %s") % s["before"]
+        elif s["kind"] == "other":
+            label = _("laundry and public areas")
+        elif s["kind"] == "break":
+            label = _("break")
+        elif s["kind"] == "interrupted":
+            label = _("clean interrupted") + " · " + _("room %s") \
+                % s["before"]
+        else:
+            label = _("between rooms") + " · %s → %s" % (
+                s["after"] or _("shift start"),
+                s["before"] or _("shift end"))
+        parts.append('<div style="width:%.1f%%;background:%s" '
+                     'title="%s · %s"></div>'
+                     % (w, _SEG_STYLE[s["kind"]], esc(label),
+                        esc(_hm(s["minutes"]))))
+    text = _("of %s: cleaning %s, between rooms %s, break %s, useful %s") \
+        % (_hm(day["worked"]), _hm(day["clean"]), _hm(day["between"]),
+           _hm(day["breaks"]),
+           ("%s%%" % day["useful"]) if day["useful"] is not None else "—")
+    if day["other"]:
+        text += ", " + _("other work %s") % _hm(day["other"])
+    return ('<div class="mt"><div class="sub"><b>%s</b></div>'
+            '<div class="daybar">%s</div><div class="sub">%s</div></div>'
+            % (esc(day["date"]), "".join(parts), esc(text)))
+
+
 def _housekeeper_page(req, person, d_from, d_to):
     acc, conn = req.account, req.conn
     rows = stats.housekeeper_stats(conn, acc["hotel_id"], d_from, d_to,
                                    person["id"])
-    team = stats.team_average(stats.housekeeper_stats(
-        conn, acc["hotel_id"], d_from, d_to))
+    all_rows = stats.housekeeper_stats(conn, acc["hotel_id"], d_from, d_to)
+    team = stats.team_average(all_rows)
     p = rows[0]
 
     def vs(key, unit=""):
@@ -2292,7 +2438,27 @@ def _housekeeper_page(req, person, d_from, d_to):
     day_rows = [[esc(d["date"]), str(d["hours"]), str(d["cleans"]),
                  "%s / %s" % (_n(d["avg"]), _n(d["avg_standard"])),
                  str(d["returned"])] for d in days]
+    mine = [c for c in stats.room_cleans(conn, acc["hotel_id"], d_from,
+                                         d_to)
+            if c["assignee_id"] == person["id"] and c["timed"]
+            and c["minutes"] > 0]
+    fast = min(mine, key=lambda c: c["minutes"]) if mine else None
+    slow = max(mine, key=lambda c: c["minutes"]) if mine else None
+    rem = conn.execute(
+        "SELECT COUNT(*) AS n, SUM(CASE WHEN status='open' THEN 1 ELSE "
+        "0 END) AS open_n FROM remarks WHERE hotel_id=? AND "
+        "assignee_id=? AND substr(created_at, 1, 10)>=? AND "
+        "substr(created_at, 1, 10)<=?",
+        (acc["hotel_id"], person["id"], d_from, d_to)).fetchone()
     other = card(table([_("What"), _("Count")], [
+        [esc(_("Fastest room")),
+         esc("%s · %s (%s)" % (fast["number"], _hm(fast["minutes"]),
+                               fast["date"][5:])) if fast else "—"],
+        [esc(_("Slowest room")),
+         esc("%s · %s (%s)" % (slow["number"], _hm(slow["minutes"]),
+                               slow["date"][5:])) if slow else "—"],
+        [esc(_("Remarks to fix")),
+         esc("%d (%d open)" % (rem["n"], rem["open_n"] or 0))],
         [esc(_("Do Not Disturb marked")), str(p["dnd"])],
         [esc(_("Guests still in marked")), str(p["guests_in"])],
         [esc(_("Laundry, min")), str(p["laundry_minutes"])],
@@ -2312,8 +2478,21 @@ def _housekeeper_page(req, person, d_from, d_to):
             else esc("%s → %s" % (g["after"] or _("shift start"),
                                   g["before"]))]
             for g in e["gaps"][:20]]), _("Longest pauses between rooms"))
+    bars = insights.person_day_bars(conn, acc["hotel_id"], person["id"],
+                                    d_from, d_to)
+    trend = [(d["date"][5:], d["useful"]) for d in bars
+             if d["useful"] is not None]
+    bars_card = card(
+        (('<div class="chart-wrap">%s</div>' % line_chart(
+            trend, _("Useful time, %"))) if len(trend) >= 2 else "")
+        + "".join(_day_bar(d) for d in bars),
+        _("The shift, day by day"),
+        _("green cleaning · blue help, laundry and areas · yellow "
+          "between rooms · red long pauses · violet an interrupted "
+          "clean · grey breaks")) if bars else ""
     body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to,
                          req) +
+            _person_tabs(all_rows, person["id"], d_from, d_to) +
             '<div class="grid grid-4 mt">%s</div>' % kpi +
             '<div class="grid grid-2">%s%s</div>' % (
                 card('<div class="chart-wrap">%s</div>' % line_chart(
@@ -2322,7 +2501,8 @@ def _housekeeper_page(req, person, d_from, d_to):
                 card('<div class="chart-wrap">%s</div>' % line_chart(
                     [(d["date"][5:], d["avg"]) for d in days
                      if d["avg"] is not None],
-                    _("Minutes per room")), _("Minutes per room by day"))) +
+                    _("Minutes per room")), _("Minutes per room by day")))
+            + bars_card +
             '<div class="grid grid-2">%s%s</div>' % (
                 card(donut([(_(_KIND_NAMES.get(k, k)), v[0], c)
                             for (k, v), c in zip(kinds, (

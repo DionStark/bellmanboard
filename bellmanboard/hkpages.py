@@ -302,7 +302,12 @@ def _work_buttons(acc, primary, room_id=None, door_kind=None):
     elif door_kind == "guests":
         door = _post(acc, "/hk/room/guests-in", _("Guests still in"), "btn",
                      {"id": room_id}, "door")
-    return primary + door + '<div class="two">%s</div>' % "".join(small)
+    help_btn = ""
+    if room_id:
+        help_btn = _post(acc, "/hk/help", _("Ask for help"), "btn",
+                         {"id": room_id}, "swap")
+    return primary + door + help_btn + '<div class="two">%s</div>' \
+        % "".join(small)
 
 
 # ---------------------------------------------------------------- main
@@ -789,7 +794,7 @@ def page_problem(req):
             'column;gap:14px">%s<input type="hidden" name="room" value="%s">'
             '<h1 style="font-size:22px">%s</h1><label class="btn navy file">'
             '%s%s<input type="file" name="photo" accept="image/*" capture='
-            '"environment" required aria-label="%s"></label><label for="what">'
+            '"environment" aria-label="%s"></label><label for="what">'
             '%s <span class="muted" style="font-weight:400">(%s)</span>'
             '</label><input type="text" id="what" name="text" maxlength="500"'
             ' placeholder="%s"><button class="btn gold" type="submit">%s'
@@ -848,7 +853,58 @@ def act_problem(req):
     photo = req.save_upload("photo")
     hk.report_problem(req.conn, req.account, req.f("text"),
                       photo if photo[0] else None, req.f("room") or None)
-    raise Redirect("/hk", ("ok", _("Sent to the front office. Thank you!")))
+    raise Redirect("/hk", ("ok", _("Sent to Maintenance. Thank you!")))
+
+
+def page_note(req):
+    acc = req.account
+    room = None
+    try:
+        rid = int(req.query.get("room") or 0)
+    except ValueError:
+        rid = 0
+    if rid:
+        dr = services._row(req.conn, "day_rooms", rid, acc["hotel_id"])
+        if dr["assignee_id"] == acc["id"]:
+            room = hk._room(req.conn, rid)
+    status = (("%s %s" % (_("Room"), room["number"])) if room else "")
+    body = ('<form method="post" action="/hk/note" enctype="multipart/'
+            'form-data" data-photos="1" data-step="%s" data-label="%s" '
+            'class="card pad" style="display:flex;flex-direction:'
+            'column;gap:14px">%s<input type="hidden" name="room" value="%s">'
+            '<h1 style="font-size:22px">%s</h1><label for="what">%s</label>'
+            '<input type="text" id="what" name="text" maxlength="500" '
+            'placeholder="%s"><label class="btn navy file">%s%s<input '
+            'type="file" name="photo" accept="image/*" capture='
+            '"environment" aria-label="%s"></label><button class="btn gold" '
+            'type="submit">%s</button></form><p class="muted small" '
+            'style="margin:0 4px">%s</p>'
+            % (esc(_("Note")), esc(status), csrf_field(acc),
+               room["id"] if room else "", esc(_("Write a note")),
+               esc(_("What should your supervisor know?")),
+               esc(_("The guest asked for more towels")),
+               ic("cam"), esc(_("Take a photo (if it helps)")),
+               esc(_("Take a photo (if it helps)")), esc(_("Send")),
+               esc(_("Your supervisors see the note. For something "
+                     "broken, use Maintenance instead."))))
+    return _page(req, body, _("Note"),
+                 _top(req, status, back="/hk", title=_("Note")),
+                 '<a class="btn" href="/hk">%s</a>' % esc(_("Cancel")))
+
+
+def act_note(req):
+    photo = req.save_upload("photo")
+    hk.report_note(req.conn, req.account, req.f("text"),
+                   photo if photo[0] else None, req.f("room") or None)
+    raise Redirect("/hk", ("ok", _("Note sent. Thank you!")))
+
+
+def act_help(req):
+    asked = hk.request_help(req.conn, req.account, req.f("id"))
+    raise Redirect("/hk", ("ok", _("Your supervisor knows — keep "
+                                   "cleaning, help is on the way."))
+                   if asked else
+                   ("ok", _("You already asked. Your supervisor knows.")))
 
 
 # -------------------------------------------------- laundry and areas
@@ -982,6 +1038,10 @@ def page_more(req):
                                       {"activity": key}))
     work.append(_row_link("/hk/found", "found", _("Found an item"),
                           _("Lost & Found")))
+    work.append(_row_link("/hk/problem", "wrench", _("Report a problem"),
+                          _("Maintenance")))
+    work.append(_row_link("/hk/note", "list", _("Write a note"),
+                          _("For your supervisor")))
     work.append(_row_link("/m/stock/request", "wash", _("Running low"),
                           _("Ask for supplies")))
     groups.append(work)
@@ -1662,6 +1722,9 @@ def _register(app):
     app.add(P, "/timesheets/edit", "HOTEL:timesheets.edit", act_timesheet_edit)
     app.add(G, "/hk/problem", CAP, page_problem)
     app.add(P, "/hk/problem", CAP, act_problem)
+    app.add(G, "/hk/note", CAP, page_note)
+    app.add(P, "/hk/note", CAP, act_note)
+    app.add(P, "/hk/help", CAP, act_help)
     app.add(P, "/hk/laundry/toggle", CAP, act_laundry_toggle)
     app.add(P, "/hk/area/start", CAP, act_area_start)
     app.add(P, "/hk/area/done", CAP, act_area_done)

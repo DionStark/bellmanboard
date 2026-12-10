@@ -330,6 +330,7 @@ def team_productivity(conn, hotel_id, date_from, date_to):
         d = by_day[day]
         hours = d["minutes"] / 60.0
         out.append({"date": day, "cleans": d["cleans"],
+                    "minutes": d["minutes"],
                     "rooms_per_hour": round(d["cleans"] / hours, 2)
                     if hours else 0})
     return out

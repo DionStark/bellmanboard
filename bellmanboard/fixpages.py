@@ -86,10 +86,31 @@ def page_list(req):
             '"muted">%d</span></div><div class="card list">%s</div>'
             % (esc(_("Repairs")), len(rows), items or
                '<div class="pad muted">%s</div>' % esc(_("No open repairs."))))
+    shift = services.open_fix_shift(conn, acc)
+    foot = ""
+    if roles_mod.has_cap(acc, "tickets.work"):
+        foot = _post(acc, "/fix/shift/end", _("End Shift"), "btn",
+                     icon="power") if shift else \
+            _post(acc, "/fix/shift/start", _("Start Shift"), "btn gold",
+                  icon="play")
+    foot += '<a class="btn" href="/fix">%s</a>' % esc(_("Refresh"))
+    status = (_("On shift · Repairs") if shift
+              else acc.get("hotel_name"))
     return _page(req, body, _("Repairs"),
-                 _top(req, _("Repairs"), status=acc.get("hotel_name")),
-                 '<a class="btn" href="/fix">%s</a>' % esc(_("Refresh")),
-                 sig=_sig(rows), poll="/fix/state", tips=True)
+                 _top(req, _("Repairs"), status=status),
+                 foot, sig=_sig(rows), poll="/fix/state", tips=True)
+
+
+def act_shift_start(req):
+    _require(req.account)
+    services.start_fix_shift(req.conn, req.account)
+    raise Redirect("/fix", ("ok", _("Shift started.")))
+
+
+def act_shift_end(req):
+    _require(req.account)
+    services.end_fix_shift(req.conn, req.account)
+    raise Redirect("/fix", ("ok", _("Shift ended.")))
 
 
 def page_ticket(req):
@@ -181,3 +202,5 @@ def register(app):
     app.add(P, "/fix/take", CAP, act_take)
     app.add(P, "/fix/start", CAP, act_start)
     app.add(P, "/fix/done", CAP, act_done)
+    app.add(P, "/fix/shift/start", CAP, act_shift_start)
+    app.add(P, "/fix/shift/end", CAP, act_shift_end)

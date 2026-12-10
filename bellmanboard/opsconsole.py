@@ -472,6 +472,12 @@ _AUDIT_SENTENCES = {
     "webhook_created": "created a webhook: {detail}",
     "rooms_built": "built {detail} at {hotel}",
     "api_call": "called the API: {target}",
+    "system_started": "the service started — {detail}",
+    "job_failed": "a background job failed — {detail}",
+    "job_recovered": "a background job is healthy again — {detail}",
+    "backup_done": "the daily backup finished — {detail}",
+    "backup_check_done": "the backup restore check passed — {detail}",
+    "cleanup_done": "the nightly clean-up finished — {detail}",
     "backup": "made a backup",
     "cleanup": "ran the clean-up",
     "day_report_sent": "sent the daily summary of {hotel}",
@@ -540,6 +546,122 @@ def audit_line(conn, row):
         "hm": local.strftime("%H:%M") if local else row["at"][11:16],
         "day": local.date().isoformat() if local else row["at"][:10],
         "sentence": "%s%s %s" % (name, role, audit_sentence(row)),
+        "action": row["action"], "target": row["target"],
+        "detail": row["detail"], "ip": row["ip"],
+        "hotel_name": row["hotel_name"] or "",
+    }
+
+
+# ------------------------------------------------------ service journal
+#
+# The Owner's journal is the SERVICE's journal (owner remark, 09.12
+# late): updates, errors, tests, backups, the state of the system and
+# platform-level events.  What hotel staff do inside a hotel -- a
+# housekeeper signing in, a password change -- is the hotel's own
+# business and never lands here; the full audit_log keeps it for the
+# per-hotel support view.
+
+SERVICE_KIND_LABELS = {
+    "update": "Updates", "error": "Errors", "test": "Tests and checks",
+    "backup": "Backups", "system": "System", "platform": "Platform",
+}
+
+SERVICE_KIND_STYLE = {
+    "update": ("↑", "blue"), "error": ("✕", "red"),
+    "test": ("✓", "violet"), "backup": ("▣", "green"),
+    "system": ("⚙", "gold"), "platform": ("◆", "gray"),
+}
+
+_SERVICE_ACTIONS = {
+    "update": {"system_started"},
+    "error": {"job_failed"},
+    "test": {"backup_check_done", "hotel_check"},
+    "backup": {"backup_done", "backup"},
+    "system": {"job_recovered", "cleanup_done", "cleanup"},
+    "platform": {"hotel_created", "hotel_deleted", "operator_created",
+                 "operator_active", "chain_saved", "chain_deleted",
+                 "support_bundle", "error_resolved"},
+}
+
+_SERVICE_IMPORTANT = {"job_failed", "hotel_deleted", "system_started"}
+
+
+def service_kind(action):
+    for kind, actions in _SERVICE_ACTIONS.items():
+        if action in actions:
+            return kind
+    return None
+
+
+def service_important(action):
+    return action in _SERVICE_IMPORTANT
+
+
+def system_event(conn, action, detail=""):
+    """One line of the service journal, written by the system itself
+    (no actor).  Callers keep these rare and meaningful: a start, a
+    job failing or recovering, the daily backup and its check."""
+    conn.execute(
+        "INSERT INTO audit_log(at, actor_id, actor_role, hotel_id, "
+        "action, target, detail, ip) VALUES (?,?,?,?,?,?,?,?)",
+        (clock.iso(), None, "", None, action[:80], "",
+         str(detail)[:1000], ""))
+    conn.commit()
+
+
+def service_events(conn, *, kind=None, important=False, since=None,
+                   limit=200):
+    actions = [a for k, acts in _SERVICE_ACTIONS.items()
+               if not kind or k == kind for a in acts]
+    if not actions:
+        return []
+    sql = ("SELECT al.*, a.full_name, h.name AS hotel_name FROM "
+           "audit_log al LEFT JOIN accounts a ON a.id=al.actor_id "
+           "LEFT JOIN hotels h ON h.id=al.hotel_id WHERE al.action IN "
+           "(%s)" % ",".join("?" * len(actions)))
+    args = list(actions)
+    if since:
+        sql += " AND al.at>=?"
+        args.append(since)
+    rows = conn.execute(sql + " ORDER BY al.id DESC LIMIT ?",
+                        args + [int(limit) * 2]).fetchall()
+    if important:
+        rows = [r for r in rows if service_important(r["action"])]
+    return rows[:int(limit)]
+
+
+def service_line(conn, row):
+    """One service-journal row ready for the page.  System rows read
+    as a sentence of their own ("The daily backup finished — ...");
+    platform rows keep their actor ("Olga Owner (Owner) connected
+    the hotel ...")."""
+    row = dict(row)
+    if not row.get("hotel_name") and str(row.get("target") or "").isdigit():
+        found = conn.execute("SELECT name FROM hotels WHERE id=?",
+                             (int(row["target"]),)).fetchone()
+        if found:
+            row["hotel_name"] = found[0]
+    kind = service_kind(row["action"]) or "platform"
+    icon, colour = SERVICE_KIND_STYLE[kind]
+    local = clock.to_local(conn, row["hotel_id"], row["at"])
+    sentence = audit_sentence(row)
+    if row["full_name"]:
+        from . import roles as roles_mod
+        role = ""
+        if row["actor_role"]:
+            try:
+                role = " (%s)" % roles_mod.title(row["actor_role"])
+            except KeyError:
+                role = ""
+        sentence = "%s%s %s" % (row["full_name"], role, sentence)
+    else:
+        sentence = sentence[:1].upper() + sentence[1:]
+    return {
+        "kind": kind, "icon": icon, "colour": colour,
+        "important": service_important(row["action"]),
+        "hm": local.strftime("%H:%M") if local else row["at"][11:16],
+        "day": local.date().isoformat() if local else row["at"][:10],
+        "sentence": sentence,
         "action": row["action"], "target": row["target"],
         "detail": row["detail"], "ip": row["ip"],
         "hotel_name": row["hotel_name"] or "",

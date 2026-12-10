@@ -188,7 +188,9 @@ def close(conn, account, note=""):
     services._log(conn, account, audit["business_date"],
                   "night_audit_closed", details=lines[0][:300])
     enabled = services.hotel_enabled_roles(conn, account["hotel_id"])
-    for sup in roles_mod.superior_chain("NIGHT_AUDITOR", enabled):
+    for sup in roles_mod.superior_chain(
+            "NIGHT_AUDITOR", enabled,
+            services.hotel_superiors(conn, account["hotel_id"])):
         people = conn.execute(
             "SELECT id FROM accounts WHERE hotel_id=? AND role=? AND "
             "active=1 AND id<>?", (account["hotel_id"], sup,

@@ -32,6 +32,9 @@ from . import guestreq, insights, reports, staffing
 
 
 def _mark(conn, job, status, detail=""):
+    prev = conn.execute("SELECT last_status FROM job_runs WHERE job=?",
+                        (job,)).fetchone()
+    prev = prev["last_status"] if prev else ""
     now = clock.iso()
     conn.execute(
         "INSERT INTO job_runs(job, last_started_at, last_finished_at, "
@@ -40,6 +43,16 @@ def _mark(conn, job, status, detail=""):
         "last_status=excluded.last_status, last_detail=excluded.last_detail",
         (job, now, now, status, str(detail)[:300]))
     conn.commit()
+    # The Owner's service journal hears about the turns, not every
+    # tick: a job failing, the same job healthy again, and the daily
+    # backup / restore check / clean-up landing well.
+    if status == "error" and prev != "error":
+        opsconsole.system_event(conn, "job_failed",
+                                "%s — %s" % (job, str(detail)[:300]))
+    elif status == "ok" and prev == "error":
+        opsconsole.system_event(conn, "job_recovered", job)
+    elif status == "ok" and job in ("backup", "backup_check", "cleanup"):
+        opsconsole.system_event(conn, job + "_done", str(detail)[:300])
 
 
 def _last(conn, job):

@@ -269,6 +269,16 @@ CREATE TABLE IF NOT EXISTS hotel_roles (
     PRIMARY KEY (hotel_id, role)
 );
 
+-- Who reports to whom in THIS hotel (owner remark, 09.12 late): rows
+-- override roles.SUPERIOR for one hotel only; superior_role '' means
+-- "nobody above in this hotel".  No row = the built-in default.
+CREATE TABLE IF NOT EXISTS hotel_superiors (
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    role TEXT NOT NULL,
+    superior_role TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (hotel_id, role)
+);
+
 -- One account = one person.  Housekeepers usually have no
 -- e-mail and sign in with `username` instead; `phone` is a contact
 -- number only.
@@ -489,6 +499,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     created_by INTEGER NOT NULL REFERENCES accounts(id),
     assignee_id INTEGER REFERENCES accounts(id),
     created_at TEXT NOT NULL,
+    taken_at TEXT,
     started_at TEXT,
     closed_at TEXT,
     closed_by INTEGER REFERENCES accounts(id),
@@ -1324,7 +1335,12 @@ def _m18_template_life(conn):
                          % (col, decl))
 
 
-SCHEMA_VERSION = 18
+def _m19_ticket_taken(conn):
+    if "taken_at" not in _columns(conn, "tickets"):
+        conn.execute("ALTER TABLE tickets ADD COLUMN taken_at TEXT")
+
+
+SCHEMA_VERSION = 19
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1336,7 +1352,7 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (15, [_m15_guest_requests]),
               (16, [_m16_stock]),
               (17, [_m17_insights]),
-              (18, [_m18_template_life])]
+              (18, [_m18_template_life]), (19, [_m19_ticket_taken])]
 
 
 def _columns(conn, table):

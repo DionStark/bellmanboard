@@ -39,6 +39,22 @@ _ICONS = None
 _EXTRA_CSS = """
 .pill.gold{background:var(--amber-bg);color:var(--amber)}
 
+/* The statistics colour system (owner, item 8): green is good, yellow
+   asks for attention, red needs action, blue is in progress, violet
+   is checks and remarks, grey is breaks and inactive -- the colour
+   sits on the value itself, and every employee keeps their own
+   colour in the charts. */
+.c-good{color:var(--green)}.c-warn{color:var(--amber)}.c-bad{color:var(--red)}
+.c-info{color:var(--blue)}.c-violet{color:var(--violet)}.c-grey{color:var(--gray)}
+.delta{font-size:12px;font-weight:700;white-space:nowrap}
+.attn{border:1px solid #e6cf9c;background:var(--amber-bg);border-radius:10px;padding:10px 14px;margin-top:14px;font-size:14px}
+.attn b{color:#7a5406}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.daybar{display:flex;height:18px;border-radius:6px;overflow:hidden;background:var(--gray-bg);margin:4px 0 2px}
+.daybar>div{min-width:2px;height:100%}
+.ptabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+
 /* Room tiles in their status colour everywhere (board, floor plan, TV) */
 .room.st-ready{background:var(--green-bg);border-color:#a9d6bb}
 .room.st-toclean{background:var(--amber-bg);border-color:#e6cf9c}
@@ -270,7 +286,7 @@ NAV = [
      "Platform"),
     ("/operator/hotels", "Hotels", "platform.view_hotels", "owner-hotels",
      "Platform"),
-    ("/operator/audit", "Audit log", "platform.tech", "gm-reports",
+    ("/operator/audit", "Service journal", "platform.tech", "gm-reports",
      "Platform"),
     ("/operator/hotel-checks", "Hotel checks", "platform.tech",
      "owner-system", "Platform"),
@@ -1338,6 +1354,16 @@ def serve(db_path, storage_dir, secret, host="127.0.0.1", port=8080,
         from . import scheduler
         scheduler.start(db_path, app.backup_dir,
                         storage_dir=app.storage_dir)
+        # A (re)start is the visible half of every update: the deploy
+        # restarts the service, so the Owner's service journal gets
+        # one line per start, with the version that came up.
+        from . import __version__, db as _db, opsconsole
+        _conn = _db.connect(db_path)
+        try:
+            opsconsole.system_event(_conn, "system_started",
+                                    "version %s" % __version__)
+        finally:
+            _conn.close()
     server.serve_forever()
 
 

@@ -299,17 +299,23 @@ def assignable_roles(by_role):
     return hotel_roles()
 
 
-def superior_chain(role, enabled_roles):
+def superior_chain(role, enabled_roles, overrides=None):
     """Superiors of `role`, nearest first, skipping roles the hotel
-    has not enabled."""
+    has not enabled.  `overrides` is the hotel's own reporting map
+    (services.hotel_superiors): role -> superior role, '' for "nobody
+    above"; roles it does not name keep the built-in SUPERIOR line."""
+    above = dict(SUPERIOR)
+    if overrides:
+        for r, sup in overrides.items():
+            above[r] = sup or None
     chain = []
-    cur = SUPERIOR.get(role)
+    cur = above.get(role)
     seen = set()
     while cur and cur not in seen:
         seen.add(cur)
         if cur in enabled_roles:
             chain.append(cur)
-        cur = SUPERIOR.get(cur)
+        cur = above.get(cur)
     return chain
 
 

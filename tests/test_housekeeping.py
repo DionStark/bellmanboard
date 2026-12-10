@@ -300,8 +300,10 @@ class PlanningTest(unittest.TestCase):
     def test_problem_report_creates_ticket_with_photo(self):
         hk.start_shift(self.conn, self.maria, "rooms")
         room, _m = hk.current(self.conn, self.maria)
+        # owner remark 09.12 late: words alone are a request too --
+        # only an empty report (no words, no photo) is refused
         with self.assertRaises(ValueError):
-            hk.report_problem(self.conn, self.maria, "Tap", None, room["id"])
+            hk.report_problem(self.conn, self.maria, "", None, room["id"])
         tid = hk.report_problem(self.conn, self.maria, "Leaking tap",
                                 ("x.jpg", "image/jpeg"), room["id"])
         t = self.conn.execute("SELECT * FROM tickets WHERE id=?",
@@ -311,6 +313,11 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM ticket_photos WHERE ticket_id=?",
             (tid,)).fetchone()[0], 1)
+        tid2 = hk.report_problem(self.conn, self.maria, "Tap drips",
+                                 None, room["id"])
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM ticket_photos WHERE ticket_id=?",
+            (tid2,)).fetchone()[0], 0)
 
     def test_dnd_on_the_door_moves_her_on(self):
         hk.start_shift(self.conn, self.maria, "rooms")

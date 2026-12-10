@@ -205,6 +205,69 @@ def hotel_enabled_roles(conn, hotel_id):
         (hotel_id,))]
 
 
+def hotel_superiors(conn, hotel_id):
+    """This hotel's own reporting lines: {role: superior role} with ''
+    for "nobody above".  Roles without a row keep the built-in
+    roles.SUPERIOR line (owner remark, 09.12 late: the pyramid is a
+    default, the hotel's structure is its own configuration)."""
+    return {r["role"]: r["superior_role"] for r in conn.execute(
+        "SELECT role, superior_role FROM hotel_superiors WHERE "
+        "hotel_id=?", (hotel_id,))}
+
+
+def set_hotel_superiors(conn, account, hotel_id, mapping):
+    """Save reporting lines for one hotel.  `mapping`: role -> '' (back
+    to the built-in default), 'none' (nobody above in this hotel) or a
+    superior role.  The Owner (hotels.manage) sets any hotel; a hotel
+    manager (settings.manage) only his own.  Lines may not run in a
+    circle and may only point at roles the hotel has enabled."""
+    if roles_mod.has_cap(account, "hotels.manage"):
+        pass
+    elif roles_mod.has_cap(account, "settings.manage") and \
+            account["hotel_id"] == hotel_id:
+        pass
+    else:
+        raise PermissionError("not your hotel")
+    if conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                    (hotel_id,)).fetchone() is None:
+        raise LookupError("not found")
+    enabled = set(hotel_enabled_roles(conn, hotel_id))
+    merged = dict(roles_mod.SUPERIOR)
+    merged.update(hotel_superiors(conn, hotel_id))
+    for role, sup in (mapping or {}).items():
+        if role not in roles_mod.ROLES or \
+                roles_mod.scope(role) != "hotel" or role == "GM":
+            raise ValueError("not a hotel role")
+        if sup == "":
+            merged.pop(role, None)
+            merged[role] = roles_mod.SUPERIOR.get(role)
+            conn.execute("DELETE FROM hotel_superiors WHERE hotel_id=? "
+                         "AND role=?", (hotel_id, role))
+            continue
+        if sup == "none":
+            merged[role] = None
+            conn.execute("INSERT OR REPLACE INTO hotel_superiors"
+                         "(hotel_id, role, superior_role) VALUES "
+                         "(?,?,'')", (hotel_id, role))
+            continue
+        if sup == role or sup not in enabled:
+            raise ValueError("the superior must be another role of "
+                             "this hotel")
+        merged[role] = sup
+        conn.execute("INSERT OR REPLACE INTO hotel_superiors"
+                     "(hotel_id, role, superior_role) VALUES (?,?,?)",
+                     (hotel_id, role, sup))
+    for role in merged:
+        seen, cur = set(), merged.get(role)
+        while cur:
+            if cur in seen:
+                conn.rollback()
+                raise ValueError("the reporting lines run in a circle")
+            seen.add(cur)
+            cur = merged.get(cur)
+    conn.commit()
+
+
 def list_hotels(conn, account):
     if not (roles_mod.has_cap(account, "hotels.manage")
             or roles_mod.has_cap(account, "platform.view_hotels")):
@@ -1315,12 +1378,50 @@ def claim_ticket(conn, account, ticket_id):
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])
     if ticket["deleted_at"] or ticket["status"] == "closed":
         raise LookupError("not found")
-    cur = conn.execute("UPDATE tickets SET assignee_id=? WHERE id=? AND "
-                       "assignee_id IS NULL", (account["id"], ticket["id"]))
+    cur = conn.execute("UPDATE tickets SET assignee_id=?, taken_at=? "
+                       "WHERE id=? AND assignee_id IS NULL",
+                       (account["id"], _iso(), ticket["id"]))
     if not cur.rowcount:
         raise ValueError("somebody has already taken this ticket")
     _log(conn, account, today(conn, account), "ticket_taken",
          ticket["room_id"], details=ticket["title"])
+    conn.commit()
+
+
+def open_fix_shift(conn, account):
+    return conn.execute(
+        "SELECT * FROM shifts WHERE hotel_id=? AND account_id=? AND "
+        "activity='repairs' AND ended_at IS NULL ORDER BY id DESC",
+        (account["hotel_id"], account["id"])).fetchone()
+
+
+def start_fix_shift(conn, account):
+    """Start Shift on /fix (item 10): a repairs shift row, the same
+    shifts table the housekeepers use, activity 'repairs'."""
+    require_cap(account, "tickets.work")
+    require_hotel_account(account)
+    if open_fix_shift(conn, account):
+        raise ValueError(_("your shift has already started"))
+    conn.execute(
+        "INSERT INTO shifts(hotel_id, account_id, date, started_at, "
+        "activity, source, recorded_by) VALUES (?,?,?,?,'repairs',"
+        "'app',?)", (account["hotel_id"], account["id"],
+                     today(conn, account), _iso(), account["id"]))
+    _log(conn, account, today(conn, account), "shift_start", None,
+         details="repairs")
+    conn.commit()
+
+
+def end_fix_shift(conn, account):
+    require_cap(account, "tickets.work")
+    require_hotel_account(account)
+    shift = open_fix_shift(conn, account)
+    if shift is None:
+        raise ValueError(_("your shift is not running"))
+    conn.execute("UPDATE shifts SET ended_at=? WHERE id=?",
+                 (_iso(), shift["id"]))
+    _log(conn, account, today(conn, account), "shift_end", None,
+         details="repairs")
     conn.commit()
 
 

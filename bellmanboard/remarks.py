@@ -148,7 +148,8 @@ def recipients(conn, account):
 def _managers(conn, hotel_id, role, exclude=()):
     """Active people of the nearest enabled superior role."""
     enabled = services.hotel_enabled_roles(conn, hotel_id)
-    for sup in roles_mod.superior_chain(role, enabled):
+    for sup in roles_mod.superior_chain(
+            role, enabled, services.hotel_superiors(conn, hotel_id)):
         rows = [r for r in conn.execute(
             "SELECT * FROM accounts WHERE hotel_id=? AND role=? AND "
             "active=1", (hotel_id, sup)) if r["id"] not in exclude]

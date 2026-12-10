@@ -1559,3 +1559,188 @@ FR_EXTRA.update({
         "de bâtiments — dans un bâtiment, des étages — à un étage, "
         "des chambres.",
 })
+
+# 09.12 evening, item 10: maintenance statistics and the /fix shift
+FR_EXTRA.update({
+    "your shift has already started": "votre journée a déjà commencé",
+    "your shift is not running": "votre journée n'est pas en cours",
+    "On shift · Repairs": "En journée · Réparations",
+    "Shift started.": "Journée commencée.",
+    "Shift ended.": "Journée terminée.",
+    "Maintenance statistics": "Statistiques de maintenance",
+    "Technicians": "Techniciens",
+    "the shift bars and the detail are in the personal tabs":
+        "les barres de journée et le détail sont dans les onglets "
+        "personnels",
+    "Time to take": "Temps de prise",
+    "Time to close": "Temps de clôture",
+    "Closed without a photo": "Fermé sans photo",
+    "Not taken": "Non pris",
+    "waiting for a technician": "en attente d'un technicien",
+    "Repeat failures": "Pannes répétées",
+    "same room again within 30 days":
+        "la même chambre à nouveau sous 30 jours",
+    "from the report to taking the ticket":
+        "du signalement à la prise du ticket",
+    "urgent: %s · out of order: %s": "urgent : %s · hors service : %s",
+    "of the repair": "de la réparation",
+    "%d still open": "%d encore ouvertes",
+    "Out-of-order room-nights": "Nuits-chambres hors service",
+    "while the ticket was his": "pendant que le ticket était à lui",
+    "PM on time": "Maintenance planifiée à temps",
+    "closed within 3 days": "fermée sous 3 jours",
+    "All technicians": "Tous les techniciens",
+    "blue repairs · violet planned maintenance · grey idle; rounds "
+    "are counted, they have no time of their own":
+        "bleu réparations · violet maintenance planifiée · gris "
+        "inactif ; les rondes sont comptées, elles n'ont pas de "
+        "temps propre",
+    "of %s: repairs %s, planned maintenance %s, rounds %d, idle %s":
+        "sur %s : réparations %s, maintenance planifiée %s, rondes "
+        "%d, inactif %s",
+    "repairs": "réparations",
+    "planned maintenance": "maintenance planifiée",
+    "idle": "inactif",
+    "No technicians.": "Aucun technicien.",
+})
+
+# 09.12 evening, item 9: the personal tab and the day bar
+FR_EXTRA.update({
+    "The shift, day by day": "La journée, jour par jour",
+    "green cleaning · blue help, laundry and areas · yellow between "
+    "rooms · red long pauses · violet an interrupted clean · grey "
+    "breaks":
+        "vert ménage · bleu aide, buanderie et zones · jaune entre "
+        "les chambres · rouge longues pauses · violet un ménage "
+        "interrompu · gris pauses",
+    "help · room %s": "aide · chambre %s",
+    "laundry and public areas": "buanderie et zones communes",
+    "between rooms": "entre les chambres",
+    "shift end": "fin de journée",
+    "of %s: cleaning %s, between rooms %s, break %s, useful %s":
+        "sur %s : ménage %s, entre les chambres %s, pause %s, "
+        "utile %s",
+    "other work %s": "autre travail %s",
+    "Fastest room": "Chambre la plus rapide",
+    "Slowest room": "Chambre la plus lente",
+    "Remarks to fix": "Remarques à corriger",
+    "%d (%d open)": "%d (%d ouvertes)",
+    "the day-by-day picture is in the personal tabs":
+        "le détail jour par jour est dans les onglets personnels",
+    "Useful time, %": "Temps utile, %",
+})
+
+# 09.12 evening, item 8: statistics redesign and the colour system
+FR_EXTRA.update({
+    "Needs attention:": "À surveiller :",
+    "%d rooms were sent back by checks":
+        "%d chambres renvoyées par les contrôles",
+    "%d rooms were late for check-in":
+        "%d chambres en retard pour l'arrivée",
+    "only %s%% of cleans within standard":
+        "seulement %s %% des ménages dans le standard",
+    "%d spot checks missed": "%d contrôles ponctuels manqués",
+    "repairs: %d opened, %d closed — the backlog grows":
+        "réparations : %d ouvertes, %d fermées — le retard grandit",
+    "Rating": "Classement",
+    "one line per employee; the full day-by-day picture is in the "
+    "personal tab":
+        "une ligne par employé ; le détail jour par jour est dans "
+        "l'onglet personnel",
+    "Avg clean": "Ménage moyen",
+    "Useful": "Utile",
+    "good": "bien",
+    "attention": "attention",
+    "action needed": "action requise",
+    "in progress": "en cours",
+    "checks and remarks": "contrôles et remarques",
+    "breaks, inactive": "pauses, inactif",
+    "Each employee keeps their own colour.":
+        "Chaque employé garde sa propre couleur.",
+    "what the team cleaned, by room type":
+        "ce que l'équipe a nettoyé, par type de chambre",
+    "out of order and DND are in the charts above":
+        "les hors service et les Ne pas déranger sont dans les "
+        "graphiques ci-dessus",
+    "share of rooms ready by check-in, by day":
+        "part des chambres prêtes pour l'arrivée, par jour",
+})
+
+# 09.12 late evening, remark D: the service journal
+FR_EXTRA.update({
+    "Service journal": "Journal du service",
+    "Updates": "Mises à jour",
+    "Errors": "Erreurs",
+    "Tests and checks": "Tests et vérifications",
+    "Backups": "Sauvegardes",
+    "System": "Système",
+    "Platform": "Plateforme",
+    "the service started — {detail}": "le service a démarré — {detail}",
+    "a background job failed — {detail}":
+        "une tâche de fond a échoué — {detail}",
+    "a background job is healthy again — {detail}":
+        "une tâche de fond va de nouveau bien — {detail}",
+    "the daily backup finished — {detail}":
+        "la sauvegarde quotidienne est terminée — {detail}",
+    "the backup restore check passed — {detail}":
+        "la vérification de restauration a réussi — {detail}",
+    "the nightly clean-up finished — {detail}":
+        "le nettoyage nocturne est terminé — {detail}",
+    "Nothing in the journal for this filter.":
+        "Rien dans le journal pour ce filtre.",
+    "The service itself: updates, errors, tests, backups and the "
+    "platform. What hotel staff do inside a hotel is the hotel's own "
+    "record, not this journal.":
+        "Le service lui-même : mises à jour, erreurs, tests, "
+        "sauvegardes et plateforme. Ce que le personnel d'un hôtel "
+        "fait dans son hôtel relève de l'hôtel, pas de ce journal.",
+})
+
+# 09.12 late evening, remark C: a housekeeper's own doors
+FR_EXTRA.update({
+    "say what is wrong, or take a photo":
+        "dites ce qui ne va pas, ou prenez une photo",
+    "Note from %s%s: %s": "Note de %s%s : %s",
+    "(photo)": "(photo)",
+    "write a few words or take a photo":
+        "écrivez quelques mots ou prenez une photo",
+    "%s asks for help with room %s": "%s demande de l'aide pour la chambre %s",
+    "Sent to Maintenance. Thank you!": "Envoyé à la maintenance. Merci !",
+    "Write a note": "Écrire une note",
+    "What should your supervisor know?":
+        "Que doit savoir votre superviseur ?",
+    "The guest asked for more towels":
+        "Le client a demandé plus de serviettes",
+    "Take a photo (if it helps)": "Prenez une photo (si cela aide)",
+    "Your supervisors see the note. For something broken, use "
+    "Maintenance instead.":
+        "Vos superviseurs voient la note. Pour quelque chose de "
+        "cassé, utilisez Maintenance.",
+    "Note sent. Thank you!": "Note envoyée. Merci !",
+    "Your supervisor knows — keep cleaning, help is on the way.":
+        "Votre superviseur est au courant — continuez le ménage, "
+        "l'aide arrive.",
+    "You already asked. Your supervisor knows.":
+        "Vous avez déjà demandé. Votre superviseur est au courant.",
+    "Ask for help": "Demander de l'aide",
+    "Report a problem": "Signaler un problème",
+    "For your supervisor": "Pour votre superviseur",
+})
+
+# 09.12 late evening, remark B: who reports to whom, per hotel
+FR_EXTRA.update({
+    "Who reports to whom": "Qui relève de qui",
+    "Reports to": "Relève de",
+    "Default: %s": "Par défaut : %s",
+    "nobody": "personne",
+    "Nobody — the top for this role": "Personne — le sommet pour ce rôle",
+    "Save the reporting lines": "Enregistrer les lignes hiérarchiques",
+    "Reports, alerts and remarks climb these lines. A step whose role "
+    "is switched off is skipped, as before. The General Manager is "
+    "the top of the hotel.":
+        "Les rapports, alertes et remarques remontent ces lignes. Un "
+        "échelon dont le rôle est désactivé est sauté, comme avant. "
+        "Le directeur général est le sommet de l'hôtel.",
+    "Only the General Manager is switched on.":
+        "Seul le directeur général est activé.",
+})
