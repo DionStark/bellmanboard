@@ -205,6 +205,13 @@ def page_home(req):
             tiles.append(_tile("/m/rooms", "grid", _("Rooms"),
                                counts.get("ready", 0), _("ready · %d to clean")
                                % counts.get("toclean", 0)))
+        if _can(acc, "photos.view"):
+            n = conn.execute(
+                "SELECT COUNT(*) FROM clean_photos p JOIN day_rooms d ON "
+                "d.id=p.day_room_id WHERE p.hotel_id=? AND d.date=?",
+                (acc["hotel_id"], day)).fetchone()[0]
+            tiles.append(_tile("/m/photos", "cam", _("Photos"), n,
+                               _("today, by room and housekeeper")))
         if _can(acc, "inspections.perform"):
             n = _awaiting(conn, acc)
             tiles.append(_tile("/inspect", "check", _("Room checks"), n,
@@ -407,6 +414,12 @@ def page_room(req):
                               else off_label, "btn", {
                                   "id": dr["id"], "flag": flag,
                                   "value": 0 if r[flag] else 1}))
+    photos = room_photos(conn, acc, dr["id"])
+    if _can(acc, "photos.view"):
+        body += ('<div class="card pad"><div style="font-weight:600;margin-'
+                 'bottom:10px">%s</div>%s</div>' % (esc(_("Photos")), _photo_grid(
+                     conn, acc, photos) or '<div class="muted">%s</div>'
+                     % esc(_("No photos of this room today yet."))))
     links = []
     if _can(acc, "remarks.send"):
         links.append(_row("/m/remark?room=%d" % r["room_id"],
@@ -423,11 +436,128 @@ def page_room(req):
                    back="/m/rooms", foot="".join(acts))
 
 
+_PHASE = {"before": "Before", "after": "After", "inspection": "Check"}
+
+
+def room_photos(conn, acc, day_room_id):
+    """[(phase, id, who, at, attempt)] -- every photo of this room on this
+    day, the cleaning before / after and the manager's check, first
+    attempt and redo alike.  Only for roles that may see photos."""
+    if not _can(acc, "photos.view"):
+        return []
+    return conn.execute(
+        "SELECT p.phase, p.id, a.full_name AS who, p.uploaded_at AS at, "
+        "p.attempt FROM clean_photos p JOIN accounts a ON a.id=p.uploaded_by "
+        "WHERE p.day_room_id=? AND p.hotel_id=? ORDER BY p.attempt, CASE "
+        "p.phase WHEN 'before' THEN 0 WHEN 'after' THEN 1 ELSE 2 END, p.id",
+        (day_room_id, acc["hotel_id"])).fetchall()
+
+
+def _photo_grid(conn, acc, photos, cls="gal"):
+    out = []
+    for ph in photos:
+        cap = "%s · %s · %s%s" % (_(_PHASE.get(ph["phase"], ph["phase"])),
+                                  ph["who"], _hm(conn, acc, ph["at"]),
+                                  (" · " + _("redo %d") % ph["attempt"])
+                                  if ph["attempt"] else "")
+        out.append('<figure style="margin:0"><a href="/photos/file/%d" '
+                   'target="_blank" rel="noopener"><img src="/photos/file/'
+                   '%d" alt="%s" loading="lazy"></a><figcaption class="muted '
+                   'small" style="margin-top:4px">%s</figcaption></figure>'
+                   % (ph["id"], ph["id"], esc(cap), esc(cap)))
+    return '<div class="%s">%s</div>' % (cls, "".join(out)) if out else ""
+
+
 def act_room_flag(req):
     services.set_room_flag(req.conn, req.account, req.f("id"), req.f("flag"),
                            req.f("value") == "1")
     raise Redirect("/m/rooms/%d" % int(req.f("id")),
                    ("ok", _("Saved.")))
+
+
+def page_photos(req):
+    """Today's photos (or another day) on the phone, newest first, with
+    a filter by room and by housekeeper."""
+    acc, conn = req.account, req.conn
+    day = services._date(req.query.get("d") or services.today(conn, acc))
+    room = (req.query.get("room") or "").strip()[:20]
+    person = req.query.get("who") or ""
+    rows, total = services.photo_feed(
+        conn, acc, day, day, "", room, int(person) if person.isdigit()
+        else None, True, 120, 0)
+    people = conn.execute(
+        "SELECT DISTINCT a.id, a.full_name FROM clean_photos p JOIN accounts "
+        "a ON a.id=p.uploaded_by JOIN day_rooms d ON d.id=p.day_room_id "
+        "WHERE p.hotel_id=? AND d.date=? ORDER BY a.full_name",
+        (acc["hotel_id"], day)).fetchall()
+    form = ('<form method="get" action="/m/photos" class="card pad" style="'
+            'display:flex;flex-direction:column;gap:10px"><input type="date" '
+            'name="d" value="%s" aria-label="%s" style="min-height:48px;border:'
+            '1.5px solid #dbe1ec;border-radius:10px;padding:8px 12px;font:'
+            'inherit"><div class="two"><input type="text" name="room" value='
+            '"%s" placeholder="%s" aria-label="%s"><select name="who" '
+            'aria-label="%s">%s</select></div><button class="btn" type="submit"'
+            '>%s</button></form>'
+            % (esc(day), esc(_("Date")), esc(room), esc(_("Room")),
+               esc(_("Room")), esc(_("Who")), options(
+                   [(str(p["id"]), p["full_name"]) for p in people], person,
+                   blank=_("Everybody")), esc(_("Show"))))
+    labels = {"before": _("Before"), "after": _("After"),
+              "inspection": _("Check"), "repair": _("Repair"),
+              "found": _("Lost & found")}
+    items = []
+    for r in rows:
+        src = "" if r["source"] == "clean" else "?src=%s" % r["source"]
+        cap = "%s%s · %s · %s" % (
+            ("%s %s · " % (_("Room"), r["room"])) if r["room"] else "",
+            labels.get(r["kind"], r["kind"]), r["who"],
+            _hm(conn, acc, r["at"]))
+        items.append('<figure style="margin:0"><a href="/photos/file/%d%s" '
+                     'target="_blank" rel="noopener"><img src="/photos/file/'
+                     '%d%s" alt="%s" loading="lazy"></a><figcaption class='
+                     '"muted small" style="margin-top:4px">%s</figcaption>'
+                     '</figure>' % (r["id"], src, r["id"], src, esc(cap),
+                                    esc(cap)))
+    body = form + ('<div class="muted small" style="margin:0 4px">%s</div>'
+                   % esc(_("%d photos") % total)) + (
+        '<div class="card pad"><div class="gal">%s</div></div>'
+        % "".join(items) if items else
+        '<div class="card">%s</div>' % _empty(_("No photos for this day.")))
+    return _screen(req, body, _("Photos"))
+
+
+def panel_room(req):
+    """A room of the board in the panel: state, who, flags and every
+    photo of the day (owner, 09.12: tap a room, see its photos)."""
+    acc, conn = req.account, req.conn
+    services.require_cap(acc, "rooms.view")
+    dr = services._row(conn, "day_rooms", req.int_param("id"),
+                       acc["hotel_id"])
+    r = [x for x in services.day_board(conn, acc, dr["date"])
+         if x["id"] == dr["id"]][0]
+    _key, label, colour = display_state(r)
+    info = table([_("What"), _("Value")], [
+        [esc(_("Status")), pill(label, colour)],
+        [esc(_("Type")), esc(_(display_kind(r["kind"])))],
+        [esc(_("Day")), esc(r["date"])],
+        [esc(_("Housekeeper")), esc(r["assignee_name"] or _("Unassigned"))],
+        [esc(_("Checked by")), esc(r["checker_name"] or "—")],
+        [esc(_("Marks")), esc(", ".join(t for t, on in (
+            (_("Urgent"), r["urgent"]), (_("Guests in"), r["occupied"]),
+            (_("DND"), r["dnd"]), (_("Sent back %d times") %
+                                   r["returned_count"], r["returned_count"]))
+            if on) or "—")]])
+    photos = room_photos(conn, acc, dr["id"])
+    gal = _photo_grid(conn, acc, photos, "photo-grid grid grid-4") \
+        if photos else '<div class="empty-note">%s</div>' % esc(
+            _("No photos of this room on this day."))
+    body = card(info, _("Room")) + (card(gal, _("Photos"), _(
+        "Before and after cleaning, and the manager's check.")) if _can(
+            acc, "photos.view") else "")
+    return req.page("%s %s" % (_("Room"), r["number"]), body,
+                    active="/rooms", subtitle=r["date"],
+                    head_actions='<a class="btn" href="/rooms?date=%s">%s</a>'
+                    % (esc(r["date"]), esc(_("Back to the board"))))
 
 
 # --------------------------------------------------------- photo remarks
@@ -1136,6 +1266,8 @@ def register(app):
     app.add(P, "/me/lang", "AUTH", act_me_lang)
     app.add(G, "/m/state", "AUTH", page_state)
     app.add(G, "/m/rooms", "HOTEL:rooms.view", page_rooms)
+    app.add(G, "/m/photos", "HOTEL:photos.view", page_photos)
+    app.add(G, r"/rooms/(?P<id>\d+)", "HOTEL:rooms.view", panel_room)
     app.add(G, r"/m/rooms/(?P<id>\d+)", "HOTEL:rooms.view", page_room)
     app.add(P, "/m/rooms/flag", "HOTEL:rooms.view", act_room_flag)
     app.add(G, "/m/remark", "HOTEL:remarks.send", page_remark_new)

@@ -65,6 +65,8 @@ form.inline{display:inline}
 a.nav-item,a.btn,.mobile-nav a{text-decoration:none}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .room{font:inherit;color:inherit;text-align:center}
+a.room{text-decoration:none;display:block}
+a.room:hover{outline:2px solid var(--navy-2,#2f5aa8)}
 .room .rt{font-size:11px;color:var(--muted);margin-top:2px}
 .room .rx{display:flex;gap:4px;justify-content:center;margin-top:4px;flex-wrap:wrap}
 .table-wrap{overflow-x:auto}
@@ -281,8 +283,10 @@ NAV_GROUPS = [
                             "/night-audit", "/remarks",
                             "/day-log", "/announcements",
                             "/guest-requests"]),
-    ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/room-inspections",
-                            "/photos", "/hk-setup", "/lost-found"]),
+    ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/hk-setup",
+                            "/lost-found"]),
+    # owner, 09.12: housekeepers' photos must be easy to find
+    ("Photos", "fom-evidence", ["/photos", "/room-inspections"]),
     ("Repairs", "fom-maintenance", ["/tickets", "/maintenance-plan",
                                     "/incidents", "/rounds"]),
     ("Stock", "owner-defs", ["/supplies", "/room-stock"]),

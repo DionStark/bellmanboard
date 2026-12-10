@@ -307,6 +307,28 @@ class PhoneScreensTest(unittest.TestCase):
         finally:
             os.environ.pop("BB_REQUIRE_2FA", None)
 
+    def test_room_photos_easy_to_find(self):
+        """Owner 09.12: tap a room, see its photos; a Photos screen."""
+        maria = acct(self.conn, self.ids["maria"])
+        hk.start_shift(self.conn, maria, "rooms")
+        room, _mode = hk.current(self.conn, maria)
+        hk.start_room(self.conn, maria, room["id"])
+        c = Client(self.port)
+        c.login("maria")
+        c.request("GET", "/hk")
+        c.upload("/hk/room/photos", {"id": room["id"]},
+                 {"photos": ("a.jpg", JPEG)})
+        pid = self.conn.execute("SELECT id FROM clean_photos").fetchone()[0]
+        gm = Client(self.port)
+        gm.login("gm@test.example")
+        for path in ("/rooms/%d" % room["id"], "/m/rooms/%d" % room["id"],
+                     "/m/photos"):
+            st, body, _h, _d = gm.request("GET", path)
+            self.assertEqual(st, 200, path)
+            self.assertIn("/photos/file/%d" % pid, body, path)
+        st, body, _h, _d = gm.request("GET", "/rooms")
+        self.assertIn('href="/rooms/%d"' % room["id"], body)
+
     def test_remark_through_the_phone_form(self):
         c = self.client("ehk@test.example")
         c.request("GET", "/m/remark")

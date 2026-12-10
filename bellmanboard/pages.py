@@ -106,11 +106,11 @@ def page_rooms(req):
         if r["occupied"]:
             flags.append("OCC")
         grid.append(
-            '<div class="room st-%s"><div class="rn">%s %s</div><div '
-            'class="rs"><span class="dot"></span>%s</div><div class="rb">%s'
-            '</div>%s</div>'
-            % (state, esc(r["number"]), esc(" ".join(flags)), esc(label),
-               esc(bottom), timer))
+            '<a class="room st-%s" href="/rooms/%d"><div class="rn">%s %s'
+            '</div><div class="rs"><span class="dot"></span>%s</div><div '
+            'class="rb">%s</div>%s</a>'
+            % (state, r["id"], esc(r["number"]), esc(" ".join(flags)),
+               esc(label), esc(bottom), timer))
     count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
     board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
