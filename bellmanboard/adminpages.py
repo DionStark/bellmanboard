@@ -888,14 +888,18 @@ def _stock_body(req, hid, base):
         else:
             head += ' · %s' % pill(_("complete"), "green")
     head += "</div>"
+    planned_form = ""
     if owner:
-        head += ('<form method="post" action="' + base + '/planned" '
-                 'class="mt" style="display:flex;gap:10px;align-items:end">'
-                 '%s%s<button class="btn" type="submit">%s</button></form>'
-                 % (hidden, field(_("Total rooms in the hotel"),
-                                  '<input type="number" name="total" min="0" '
-                                  'max="20000" value="%d">' % planned),
-                    esc(_("Save"))))
+        planned_form = ('<form method="post" action="' + base + '/planned" '
+                        'class="mt" style="display:flex;gap:10px;align-'
+                        'items:end">%s%s<button class="btn" type="submit">'
+                        '%s</button></form>'
+                        % (hidden, field(
+                            _("Planned total (a figure to check the stock "
+                              "against — not rooms by itself)"),
+                            '<input type="number" name="total" min="0" '
+                            'max="20000" value="%d">' % planned),
+                           esc(_("Save"))))
     stab = table([_("Building"), _("Floor"), _("Rooms"), _("Numbers"),
                   _("Out of order")],
                  [[esc(r["building"] or "—"), esc(r["floor"] or "—"),
@@ -936,6 +940,9 @@ def _stock_body(req, hid, base):
                    lines, base, hidden, keep, esc(numbering),
                    " disabled" if clash else "",
                    esc(_("Create %d rooms") % len(planned_rooms))),
+                _("Preview: building %s — %d rooms")
+                % (vals["building"], len(planned_rooms))
+                if vals["building"] else
                 _("Preview: %d rooms") % len(planned_rooms))
         except ValueError as exc:
             preview = card('<div class="help">%s</div>' % esc(_(str(exc))),
@@ -947,9 +954,10 @@ def _stock_body(req, hid, base):
         '<div class="help">%s</div>'
         % (base, '<input type="hidden" name="hotel" value="%d">' % hid
            if owner else "",
-           field(_("Building (leave empty if the hotel has one)"),
-                 '<input name="building" maxlength="40" value="%s">'
-                 % esc(vals["building"])),
+           field(_("Building"), '<input name="building" maxlength="40" '
+                 'value="%s" placeholder="%s">'
+                 % (esc(vals["building"]),
+                    esc(_("Main — leave empty if the hotel has one")))),
            field(_("Room type (optional)"), '<input name="type" '
                  'maxlength="40" value="%s">' % esc(vals["type"])),
            field(_("From floor"), '<input type="number" name="floor_from" '
@@ -959,10 +967,15 @@ def _stock_body(req, hid, base):
            field(_("Rooms per floor"), '<input type="number" '
                  'name="per_floor" min="1" max="300" required value="%s">'
                  % esc(vals["per_floor"])),
-           field(_("Numbering"), '<select name="numbering">%s</select>'
-                 % _numbering_options(numbering)),
-           field(_("Prefix (optional)"), '<input name="prefix" '
-                 'maxlength="8" value="%s">' % esc(vals["prefix"])),
+           field(_("Numbering pattern"), '<select name="numbering">%s'
+                 '</select>' % _numbering_options(numbering),
+                 _("How every number is made: the floor and the room's "
+                   "place on it, or one running list for the whole "
+                   "building.")),
+           field(_("Building letter (optional)"), '<input name="prefix" '
+                 'maxlength="8" value="%s">' % esc(vals["prefix"]),
+                 _("Goes in front of every number of this building: "
+                   "A101, A102 …")),
            field(_("First number on a floor"), '<input type="number" '
                  'name="start" min="0" value="%s">'
                  % esc(vals["start"] or "1")),
@@ -970,7 +983,11 @@ def _stock_body(req, hid, base):
            esc(_("Describe one building at a time. If floors differ, add "
                  "them separately (for example floors 2–5 with 24 rooms, "
                  "then floor 6 with 12)."))),
-        _("Room stock builder"))
+        _("Room stock builder"),
+        _("One building at a time: its name, its floors, the rooms on "
+          "each floor and the numbering pattern. The stock is built "
+          "from buildings — inside a building, floors — on a floor, "
+          "rooms."))
     single = card(
         '<form method="post" action="%s/add">%s<div class="grid grid-2">%s%s'
         '%s%s</div><button class="btn navy" type="submit">%s</button></form>'
@@ -999,7 +1016,11 @@ def _stock_body(req, hid, base):
         esc(_("All rooms (%d)") % len(rooms)),
         table([_("Room"), _("Building"), _("Floor"), _("Type"), "", ""],
               rows))
-    return (card(head + stab, _("Summary")) + preview + builder + single
+    # the builder leads: the planned-total figure used to sit on top
+    # and read as "just type how many rooms" (owner, 09.12 late) --
+    # it now closes the summary card it belongs to
+    return (builder + preview + single
+            + card(head + stab + planned_form, _("Summary"))
             + card(listing, _("Rooms")))
 
 

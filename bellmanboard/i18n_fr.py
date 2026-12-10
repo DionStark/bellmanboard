@@ -1530,3 +1530,32 @@ FR_EXTRA.update({
     "no data": "aucune donnée",
     "clean interrupted": "ménage interrompu",
 })
+
+# 09.12 late evening, remark A: the room stock builder leads with the
+# building structure, not with a bare room count
+FR_EXTRA.update({
+    "Planned total (a figure to check the stock against — not rooms "
+    "by itself)":
+        "Total prévu (un chiffre pour vérifier le parc — pas des "
+        "chambres en soi)",
+    "Preview: building %s — %d rooms":
+        "Aperçu : bâtiment %s — %d chambres",
+    "Numbering pattern": "Modèle de numérotation",
+    "How every number is made: the floor and the room's place on it, "
+    "or one running list for the whole building.":
+        "Comment chaque numéro est formé : l'étage et la place de la "
+        "chambre à l'étage, ou une seule liste pour tout le bâtiment.",
+    "Building letter (optional)": "Lettre du bâtiment (facultatif)",
+    "Goes in front of every number of this building: A101, A102 …":
+        "Va devant chaque numéro de ce bâtiment : A101, A102 …",
+    "Building": "Bâtiment",
+    "Main — leave empty if the hotel has one":
+        "Principal — laissez vide si l'hôtel n'en a qu'un",
+    "One building at a time: its name, its floors, the rooms on each "
+    "floor and the numbering pattern. The stock is built from "
+    "buildings — inside a building, floors — on a floor, rooms.":
+        "Un bâtiment à la fois : son nom, ses étages, les chambres de "
+        "chaque étage et le modèle de numérotation. Le parc est fait "
+        "de bâtiments — dans un bâtiment, des étages — à un étage, "
+        "des chambres.",
+})

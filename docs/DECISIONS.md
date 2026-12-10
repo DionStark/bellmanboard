@@ -595,3 +595,37 @@ its own two-factor applies. Lockout after failed passwords stays.
 8. Cleaning standards in Settings stay as they are.
 
 Weekly usage limit was nearly used up on 09.12; continue after it resets.
+
+## Owner's remarks 09.12 late evening
+
+The owner looked at the connect-a-hotel wizard and the audit log
+himself and sent remarks (his words, shortened): the room stock step
+"has rooms, but it does not say how the numbering should run, there
+is no split into buildings, no split into floors — it just offers to
+type the number of rooms"; "there is no hierarchy constructor, no way
+to set who reports to whom"; housekeepers "cannot write their own
+remarks, cannot make maintenance requests, cannot direct into help,
+cannot assign a trainer"; and about the audit log: "why would I, as
+the owner, see a log that a housekeeper signed in at some hotel? I
+need logs of updates, errors, tests, the work and the state of the
+system — the service level, not who signed in or changed a password
+inside a hotel." Each remark was checked against the code first;
+what was really missing was built, what already existed is recorded
+as found.
+
+A. **Room stock in the wizard (remark: only a room count).** Found:
+the builder itself was complete all along — `services.
+plan_room_numbers` builds one building at a time (floors from–to,
+rooms per floor, three numbering patterns, a prefix, a start number),
+with a per-floor preview, single-room add and delete — but the step
+opened with the "Total rooms in the hotel" form, so the page read as
+"just type how many rooms", and nothing on the builder said that the
+prefix is the building letter or how a pattern makes its numbers.
+**Built (Miko, 09.12 late):** in `adminpages._stock_body` (shared by
+the wizard step and the hotel card) the builder now leads the page
+with a subtitle spelling the structure out (buildings → floors →
+rooms), the field is "Numbering pattern" with a line on how numbers
+are made, the prefix is "Building letter" with the A101 example, the
+preview is titled by building, and the planned-total form moved to
+the bottom of the Summary card, labelled as a check figure, not
+rooms. Covered by `tests/test_owner_0912b.py`.

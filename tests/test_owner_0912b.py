@@ -436,6 +436,33 @@ class Owner0912bTest(unittest.TestCase):
         self.assertEqual(len(e["interrupted"]), 1)
         self.assertIsNotNone(e["useful_pct"])
 
+    # --------------------- remark A: the stock builder shows structure
+    def test_stock_builder_leads_with_buildings(self):
+        c = Client(self.port)
+        self.assertEqual(c.login("owner@test.example")[0], 303)
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect?step=2&hotel=%d" % self.ids["hotel"])
+        self.assertEqual(st, 200)
+        # the structure is spelled out: building -> floors -> rooms,
+        # a numbering pattern and the building letter in front
+        for text in ("Room stock builder", "One building at a time",
+                     "Numbering pattern", "Building letter (optional)",
+                     "Rooms per floor", "From floor", "To floor"):
+            self.assertIn(text, body)
+        # and the bare planned-total form no longer leads the page:
+        # the builder's form comes first
+        self.assertLess(body.index("Room stock builder"),
+                        body.index("Planned total"))
+        # the preview groups the numbers by floor for one building
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect/rooms?hotel=%d&building=A&floor_from=1"
+            "&floor_to=2&per_floor=3&numbering=floor2&prefix=A&start=1"
+            "&preview=1" % self.ids["hotel"])
+        self.assertEqual(st, 200)
+        self.assertIn("Preview: building A — 6 rooms", body)
+        self.assertIn("A101", body)
+        self.assertIn("A203", body)
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],
