@@ -71,7 +71,7 @@ Mark a line done with the test name.
       who is on that activity now (switching activity mid-shift moves the
       remark to the new team); zone of another hotel refused (forged
       value); "where exactly" text 120+ chars; French labels.
-      Open: Issue #1 — "where exactly" text is cut at 120 chars
+      Issue #1 fixed: "where exactly" kept up to 300 chars
       (tools/qa_nb_remarks.py §3; everything else in §3 passed).
 - [x] Remark photos through the phone queue: offline, duplicate sends
       (one remark only), session ended while queued.

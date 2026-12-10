@@ -96,7 +96,7 @@ def resolve_where(conn, hotel_id, where, detail=""):
     """'room:<id>' | 'zone:<id>' | 'place:<key>' (+ free text) ->
     (room_id or None, place text)."""
     where = (where or "").strip()
-    detail = (detail or "").strip()[:120]
+    detail = (detail or "").strip()[:300]
     room_id, place = None, ""
     if where.startswith("room:"):
         room_id = services._row(conn, "rooms", where[5:], hotel_id)["id"]
@@ -114,7 +114,7 @@ def resolve_where(conn, hotel_id, where, detail=""):
         raise ValueError("unknown place")
     if detail:
         place = ("%s · %s" % (place, detail)) if place else detail
-    return room_id, place[:160]
+    return room_id, place[:400]
 
 
 def recipients(conn, account):
@@ -250,7 +250,7 @@ def create(conn, account, storage_dir, text, photo, target, room_id=None,
         "room_id, place, team, assignee_id, client_id) VALUES "
         "(?,?,?,?,?,?,?,?,?)",
         (hid, account["id"], _iso(), text, room["id"] if room else None,
-         "" if room else (place or "")[:160], team,
+         "" if room else (place or "")[:400], team,
          person["id"] if person else None, client_id))
     rid = cur.lastrowid
     conn.execute(

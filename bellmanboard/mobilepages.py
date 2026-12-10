@@ -402,7 +402,7 @@ def page_remark_new(req):
            field(_("Where"), '<select name="where">%s</select>'
                  % _where_options(conn, acc, req.query.get("room"))),
            field(_("Where exactly (optional)"), '<input type="text" name='
-                 '"where_text" maxlength="120" placeholder="%s">'
+                 '"where_text" maxlength="300" placeholder="%s">'
                  % esc(_("e.g. 2nd floor corridor, shelf of towels"))),
            field(_("Send to"), '<select name="target" required>%s</select>'
                  % groups),
