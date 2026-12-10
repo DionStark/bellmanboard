@@ -318,11 +318,6 @@ NAV_GROUPS = [
                                 "/operator/audit"]),
     ("Profile", "gm-settings", ["/profile"]),
 ]
-# Phone screens open from a button in their section instead of the menu.
-PHONE_LINKS = {"Rooms": ("/inspect", "Room checks on the phone"),
-               "Repairs": ("/fix", "Repairs on the phone")}
-
-
 def nav_groups(account):
     """[(label, icon, first path, [(path, label), ...])] the account may
     open, in menu order; a section with no allowed page is left out."""
@@ -357,16 +352,10 @@ def section_tabs(account, groups, group, page):
         for path, label in group[3]:
             tabs.append('<a class="%s" href="%s">%s</a>' % (
                 "on" if path == page else "", path, esc(_(label))))
-    phone = PHONE_LINKS.get(group[0])
-    extra = ""
-    if phone and account is not None and any(
-            p == phone[0] for p, _l, _i, _s in nav_items(account)):
-        extra = '<a class="btn small" href="%s">%s</a>' % (
-            phone[0], esc(_(phone[1])))
-    if not tabs and not extra:
+    if not tabs:
         return ""
-    return ('<nav class="subtabs" aria-label="%s">%s<span class="spacer">'
-            '</span>%s</nav>' % (esc(_(group[0])), "".join(tabs), extra))
+    return ('<nav class="subtabs" aria-label="%s">%s</nav>'
+            % (esc(_(group[0])), "".join(tabs)))
 
 
 # Files of the phone app, served without signing in.

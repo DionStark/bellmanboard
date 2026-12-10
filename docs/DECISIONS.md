@@ -475,7 +475,11 @@ its own two-factor applies. Lockout after failed passwords stays.
    deletions, failed sign-ins in red), IP/details on tap, dropdown filters
    (person, hotel, kind, period), "Important only".
 3. **Desktop: remove "Room checks on the phone" / "Repairs on the phone"**
-   buttons (phone version unchanged).
+   buttons (phone version unchanged). **Built (Miko, 09.12):** the
+   `PHONE_LINKS` buttons are gone from the desktop section tabs
+   (`web.section_tabs`); the `/inspect` and `/fix` phone screens
+   themselves are unchanged and still open for the roles that hold
+   them. Covered by `tests/test_owner_0912b.py`.
 4. **Personal tab per housekeeper** (tabs with names on Reports →
    Housekeepers): each day's shift as one coloured bar (cleaning green;
    helping/laundry/areas blue; between rooms yellow, long pauses red;
