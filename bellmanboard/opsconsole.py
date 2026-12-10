@@ -340,7 +340,8 @@ def hotel_snapshot(conn, hotel_id):
     }
 
 
-def audit_search(conn, *, hotel_id=None, actor=None, action=None,
+def audit_search(conn, *, hotel_id=None, actor=None, actor_id=None,
+                 action=None, kind=None, important=False, since=None,
                  limit=200):
     sql = ("SELECT al.*, a.full_name, h.name AS hotel_name FROM audit_log "
            "al LEFT JOIN accounts a ON a.id=al.actor_id LEFT JOIN hotels h "
@@ -349,14 +350,200 @@ def audit_search(conn, *, hotel_id=None, actor=None, action=None,
     if hotel_id:
         sql += " AND al.hotel_id=?"
         args.append(int(hotel_id))
+    if actor_id:
+        sql += " AND al.actor_id=?"
+        args.append(int(actor_id))
     if actor:
         sql += " AND (a.email LIKE ? OR a.full_name LIKE ?)"
         args += ["%" + actor[:60] + "%"] * 2
     if action:
         sql += " AND al.action LIKE ?"
         args.append("%" + action[:60] + "%")
-    return conn.execute(sql + " ORDER BY al.id DESC LIMIT ?",
-                        args + [int(limit)]).fetchall()
+    if since:
+        sql += " AND al.at>=?"
+        args.append(since)
+    rows = conn.execute(sql + " ORDER BY al.id DESC LIMIT ?",
+                        args + [int(limit) * 4 if (kind or important)
+                                else int(limit)]).fetchall()
+    if kind or important:
+        rows = [r for r in rows
+                if (not kind or audit_kind(r["action"]) == kind)
+                and (not important or audit_important(r["action"]))]
+    return rows[:int(limit)]
+
+
+# ------------------------------------------------------- readable audit
+#
+# The audit log in plain words (owner decision 09.12, item 2): every
+# action belongs to a kind with an icon and a colour, and reads as one
+# sentence -- "20:13 · Rodion (Owner) ran the check of Audit Test
+# Hotel".  Kind colours follow the product colour system: blue in
+# progress, green good, gold attention, red action/deletion, violet
+# checks, grey the rest.
+
+AUDIT_KIND_STYLE = {
+    "signin": ("→", "blue"),
+    "failed": ("✕", "red"),
+    "staff": ("✎", "green"),
+    "settings": ("⚙", "gold"),
+    "checks": ("✓", "violet"),
+    "delete": ("✕", "red"),
+    "other": ("·", "gray"),
+}
+
+AUDIT_KIND_LABELS = {
+    "signin": "Sign-ins", "failed": "Failed sign-ins", "staff": "Staff",
+    "settings": "Settings", "checks": "Checks", "delete": "Deletions",
+    "other": "Other",
+}
+
+_STAFF_ACTIONS = {
+    "staff_created", "staff_details", "role_changed", "account_active",
+    "operator_created", "operator_active", "gm_invited",
+    "password_reset_by_gm", "staffing_approved", "shift_corrected",
+}
+_SETTINGS_ACTIONS = {
+    "hotel_created", "hotel_settings", "hotel_role", "hotel_chain",
+    "hotel_integration", "hotel_status", "hotel_card_saved",
+    "hotel_contact_saved", "hotel_location_saved", "hotel_contract_file",
+    "pms_saved", "pms_writeback_saved", "sso_saved", "hk_rules_saved",
+    "chain_saved", "vacation_set", "vacation_cancelled",
+    "api_token_created", "api_token_revoked", "webhook_created",
+    "rooms_built",
+}
+_CHECK_ACTIONS = {"hotel_check", "operator_viewed_hotel"}
+_IMPORTANT_KINDS = {"failed", "delete", "staff"}
+
+
+def audit_kind(action):
+    if action == "login_failed":
+        return "failed"
+    if action == "login":
+        return "signin"
+    if action.endswith("_deleted"):
+        return "delete"
+    if action in _STAFF_ACTIONS:
+        return "staff"
+    if action in _CHECK_ACTIONS:
+        return "checks"
+    if action in _SETTINGS_ACTIONS:
+        return "settings"
+    return "other"
+
+
+def audit_important(action):
+    return audit_kind(action) in _IMPORTANT_KINDS
+
+
+_AUDIT_SENTENCES = {
+    "login": "signed in",
+    "login_failed": "failed to sign in as {target}",
+    "hotel_check": "ran the check of {hotel}",
+    "operator_viewed_hotel": "looked at {hotel} (read-only)",
+    "staff_created": "created the account {detail}",
+    "staff_details": "edited the details of {target}",
+    "role_changed": "changed a role: {detail}",
+    "account_active": "changed an account's access: {detail}",
+    "operator_created": "created the operator {detail}",
+    "operator_active": "changed an operator's access: {detail}",
+    "gm_invited": "invited the General Manager {detail} at {hotel}",
+    "password_reset_by_gm": "reset the password of {target}",
+    "staffing_approved": "approved the staffing: {detail}",
+    "shift_corrected": "corrected a shift: {detail}",
+    "hotel_created": "connected the hotel {detail}",
+    "hotel_settings": "saved the settings of {hotel}",
+    "hotel_role": "changed the roles of {hotel}: {detail}",
+    "hotel_chain": "moved {hotel} to another chain",
+    "hotel_integration": "changed the integrations of {hotel}: {detail}",
+    "hotel_status": "changed the status of {hotel}: {detail}",
+    "hotel_card_saved": "edited the card of {hotel}",
+    "hotel_contact_saved": "edited the contacts of {hotel}",
+    "hotel_location_saved": "edited the location of {hotel}",
+    "hotel_contract_file": "attached the contract of {hotel}",
+    "pms_saved": "saved the PMS connection of {hotel}",
+    "pms_writeback_saved": "saved the PMS write-back of {hotel}",
+    "sso_saved": "saved the single sign-on of {hotel}",
+    "hk_rules_saved": "saved the housekeeping rules of {hotel}",
+    "chain_saved": "saved a chain: {detail}",
+    "vacation_set": "set a GM vacation {detail} at {hotel}",
+    "vacation_cancelled": "cancelled a GM vacation at {hotel}",
+    "api_token_created": "created an API key: {detail}",
+    "api_token_revoked": "revoked an API key",
+    "webhook_created": "created a webhook: {detail}",
+    "rooms_built": "built {detail} at {hotel}",
+    "api_call": "called the API: {target}",
+    "backup": "made a backup",
+    "cleanup": "ran the clean-up",
+    "day_report_sent": "sent the daily summary of {hotel}",
+    "error_resolved": "marked an error resolved",
+    "support_bundle": "downloaded the support bundle",
+    "report_template_deleted": "deleted a report template at {hotel}",
+    "hotel_deleted": "deleted the hotel {detail}",
+}
+
+
+def _human_action(action):
+    return action.replace("_", " ")
+
+
+def audit_sentence(row):
+    """The event as one plain sentence (without the actor's name)."""
+    action = row["action"]
+    hotel = row["hotel_name"] or ""
+    detail = (row["detail"] or "").strip()
+    target = (row["target"] or "").strip()
+    tpl = _AUDIT_SENTENCES.get(action)
+    if tpl is None and action.endswith("_deleted"):
+        tpl = "deleted: %s" % _human_action(action[:-len("_deleted")])
+        if detail:
+            tpl += " ({detail})"
+        if hotel:
+            tpl += " at {hotel}"
+    if tpl is None:
+        tpl = _human_action(action)
+        if detail:
+            tpl += ": {detail}"
+        elif target:
+            tpl += " ({target})"
+        if hotel and "{hotel}" not in tpl:
+            tpl += " at {hotel}"
+    out = tpl.replace("{hotel}", hotel or "the platform")
+    out = out.replace("{detail}", detail).replace("{target}", target)
+    return out.strip()
+
+
+def audit_line(conn, row):
+    """One audit row ready for the page: local time, day, kind style,
+    the plain sentence with the actor, and the raw details."""
+    from . import roles as roles_mod
+    row = dict(row)
+    if not row.get("hotel_name") and str(row.get("target") or "").isdigit():
+        # platform actions (a hotel check, an invite) carry the hotel
+        # in the target, not in the row's hotel column
+        found = conn.execute("SELECT name FROM hotels WHERE id=?",
+                             (int(row["target"]),)).fetchone()
+        if found:
+            row["hotel_name"] = found[0]
+    kind = audit_kind(row["action"])
+    icon, colour = AUDIT_KIND_STYLE[kind]
+    local = clock.to_local(conn, row["hotel_id"], row["at"])
+    name = row["full_name"] or "The system"
+    role = ""
+    if row["actor_role"]:
+        try:
+            role = " (%s)" % roles_mod.title(row["actor_role"])
+        except KeyError:
+            role = ""
+    return {
+        "kind": kind, "icon": icon, "colour": colour,
+        "important": audit_important(row["action"]),
+        "hm": local.strftime("%H:%M") if local else row["at"][11:16],
+        "day": local.date().isoformat() if local else row["at"][:10],
+        "sentence": "%s%s %s" % (name, role, audit_sentence(row)),
+        "action": row["action"], "target": row["target"],
+        "detail": row["detail"], "ip": row["ip"],
+        "hotel_name": row["hotel_name"] or "",
+    }
 
 
 def support_bundle(conn, db_path, backup_dir):

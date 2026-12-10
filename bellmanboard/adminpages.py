@@ -1683,24 +1683,76 @@ def page_operator_hotel(req):
 
 
 def page_operator_audit(req):
-    rows = opsconsole.audit_search(req.conn,
-                                   hotel_id=req.query.get("hotel") or None,
-                                   actor=req.query.get("who") or None,
-                                   action=req.query.get("action") or None)
+    conn = req.conn
+    q = req.query
+    period = q.get("period") or ""
+    since = None
+    if period == "today":
+        since = clock.iso(clock.now_utc().replace(hour=0, minute=0,
+                                                  second=0, microsecond=0))
+    elif period in ("7", "30"):
+        from datetime import timedelta
+        since = clock.iso(clock.now_utc() - timedelta(days=int(period)))
+    rows = opsconsole.audit_search(
+        conn, hotel_id=q.get("hotel") or None,
+        actor_id=q.get("who") or None, kind=q.get("kind") or None,
+        important=q.get("important") == "1", since=since)
+    people = conn.execute(
+        "SELECT DISTINCT a.id, a.full_name, a.email FROM audit_log al "
+        "JOIN accounts a ON a.id=al.actor_id ORDER BY a.full_name").fetchall()
+    hotels = conn.execute("SELECT id, name FROM hotels ORDER BY name").fetchall()
     form = ('<form method="get" action="/operator/audit" style="display:flex;'
-            'gap:10px;align-items:end;flex-wrap:wrap">%s%s<button class="btn '
-            'navy" type="submit">%s</button></form>'
-            % (field(_("Person"), '<input name="who" value="%s">'
-                     % esc(req.query.get("who", ""))),
-               field(_("Action"), '<input name="action" value="%s">'
-                     % esc(req.query.get("action", ""))), esc(_("Filter"))))
-    return req.page(_("Audit log"), card(form) + card(table(
-        [_("When"), _("Who"), _("Role"), _("Hotel"), _("Action"), _("Target"),
-         _("Details"), "IP"], [
-            [esc(r["at"][:19].replace("T", " ")), esc(r["full_name"] or "—"),
-             esc(r["actor_role"]), esc(r["hotel_name"] or "—"),
-             esc(r["action"]), esc(r["target"]), esc(r["detail"]),
-             esc(r["ip"])] for r in rows])))
+            'gap:10px;align-items:end;flex-wrap:wrap">%s%s%s%s<label>'
+            '<input type="checkbox" name="important" value="1"%s> %s'
+            '</label><button class="btn navy" type="submit">%s</button></form>'
+            % (field(_("Person"), '<select name="who">%s</select>' % options(
+                [(str(p["id"]), "%s <%s>" % (p["full_name"], p["email"] or ""))
+                 for p in people], q.get("who", ""), _("Everyone"))),
+               field(_("Hotel"), '<select name="hotel">%s</select>' % options(
+                   [(str(h["id"]), h["name"]) for h in hotels],
+                   q.get("hotel", ""), _("All hotels"))),
+               field(_("Kind"), '<select name="kind">%s</select>' % options(
+                   [(k, _(v)) for k, v in
+                    opsconsole.AUDIT_KIND_LABELS.items()],
+                   q.get("kind", ""), _("All kinds"))),
+               field(_("Period"), '<select name="period">%s</select>'
+                     % options([("today", _("Today")),
+                                ("7", _("Last 7 days")),
+                                ("30", _("Last 30 days"))],
+                               period, _("All time"))),
+               " checked" if q.get("important") == "1" else "",
+               esc(_("Important only")), esc(_("Filter"))))
+    lines, day = [], None
+    for r in rows:
+        line = opsconsole.audit_line(conn, r)
+        if line["day"] != day:
+            day = line["day"]
+            lines.append('<h3 class="mt">%s</h3>' % esc(day))
+        more = ""
+        bits = []
+        if line["ip"]:
+            bits.append("IP %s" % line["ip"])
+        if line["target"]:
+            bits.append("%s: %s" % (_("Target"), line["target"]))
+        if line["detail"]:
+            bits.append(line["detail"])
+        if bits:
+            more = ('<details><summary>%s</summary><div class="sub">%s'
+                    '</div></details>' % (esc(_("Details")),
+                                         esc(" · ".join(bits))))
+        lines.append(
+            '<div style="display:flex;gap:10px;align-items:baseline;'
+            'padding:6px 0;border-bottom:1px solid var(--line)">'
+            '<span class="pill %s">%s</span><span style="white-space:nowrap">'
+            '%s</span><span>%s%s</span></div>'
+            % (line["colour"], esc(line["icon"]), esc(line["hm"]),
+               esc(line["sentence"]), more))
+    body = card(form) + card("".join(lines) or '<div class="empty-note">'
+                             '%s</div>' % esc(_("Nothing in the log for "
+                                                "this filter.")),
+                             _("Audit log"),
+                             _("Times are the hotel's local time."))
+    return req.page(_("Audit log"), body)
 
 
 # ------------------------------------------------------------------- API

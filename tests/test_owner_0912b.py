@@ -283,6 +283,60 @@ class Owner0912bTest(unittest.TestCase):
             "'report_template_deleted' AND target=?",
             (str(tid),)).fetchone())
 
+    # --------------------------------- item 6: readable audit log
+    def test_audit_kind_classification(self):
+        from bellmanboard import opsconsole
+        self.assertEqual(opsconsole.audit_kind("login"), "signin")
+        self.assertEqual(opsconsole.audit_kind("login_failed"), "failed")
+        self.assertEqual(opsconsole.audit_kind("hotel_deleted"), "delete")
+        self.assertEqual(opsconsole.audit_kind("room_deleted"), "delete")
+        self.assertEqual(opsconsole.audit_kind("staff_created"), "staff")
+        self.assertEqual(opsconsole.audit_kind("hotel_check"), "checks")
+        self.assertEqual(opsconsole.audit_kind("pms_saved"), "settings")
+        self.assertEqual(opsconsole.audit_kind("backup"), "other")
+        self.assertTrue(opsconsole.audit_important("login_failed"))
+        self.assertFalse(opsconsole.audit_important("login"))
+
+    def test_audit_line_reads_as_a_sentence(self):
+        from bellmanboard import auth, opsconsole
+        owner = self.a("owner")
+        auth.audit(self.conn, owner, "hotel_check",
+                   target=str(self.ids["hotel"]), ip="10.0.0.9")
+        auth.audit(self.conn, None, "login_failed",
+                   target="bad@example.com", ip="10.0.0.10")
+        rows = opsconsole.audit_search(self.conn)
+        line = opsconsole.audit_line(self.conn, rows[1])
+        self.assertEqual(line["kind"], "checks")
+        self.assertEqual(line["colour"], "violet")
+        self.assertIn("Olga Owner (Owner) ran the check of Hotel A",
+                      line["sentence"])
+        self.assertRegex(line["hm"], r"^\d{2}:\d{2}$")
+        failed = opsconsole.audit_line(self.conn, rows[0])
+        self.assertEqual(failed["kind"], "failed")
+        self.assertEqual(failed["colour"], "red")
+        self.assertIn("bad@example.com", failed["sentence"])
+        # filters: kind and important-only
+        only_failed = opsconsole.audit_search(self.conn, kind="failed")
+        self.assertEqual([r["action"] for r in only_failed],
+                         ["login_failed"])
+        important = opsconsole.audit_search(self.conn, important=True)
+        self.assertIn("login_failed", [r["action"] for r in important])
+        self.assertNotIn("hotel_check",
+                         [r["action"] for r in important
+                          if r["action"] == "hotel_check"])
+
+    def test_audit_page_renders_sentences(self):
+        from bellmanboard import auth
+        auth.audit(self.conn, self.a("owner"), "hotel_check",
+                   target=str(self.ids["hotel"]))
+        c = Client(self.port)
+        self.assertEqual(c.login("operator@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/operator/audit")
+        self.assertEqual(st, 200)
+        self.assertIn("ran the check of Hotel A", body)
+        self.assertIn("Important only", body)
+        self.assertIn('name="kind"', body)
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],

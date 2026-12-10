@@ -506,7 +506,19 @@ its own two-factor applies. Lockout after failed passwords stays.
    Rodion (Owner) ran the check of Audit Test Hotel"), owner's local time,
    grouped by day, icon/colour per kind (sign-in, staff, settings, checks,
    deletions, failed sign-ins in red), IP/details on tap, dropdown filters
-   (person, hotel, kind, period), "Important only".
+   (person, hotel, kind, period), "Important only". **Built (Miko,
+   09.12):** `opsconsole.audit_kind` classifies every action (sign-in
+   blue →, failed sign-in red ✕, staff green ✎, settings gold ⚙,
+   checks violet ✓, deletions red ✕, other grey), `audit_sentence`
+   holds a plain-words template per known action (with a humanised
+   fallback), and `audit_line` renders "HH:MM · Name (Role) sentence"
+   in the hotel's local time, resolving the hotel name from the
+   target for platform actions. The operator audit page groups lines
+   by day, hides IP/target/detail behind a Details tap, and filters
+   by person, hotel, kind and period dropdowns plus an "Important
+   only" tick (failed sign-ins, deletions and staff changes).
+   `audit_search` grew actor_id/kind/important/since parameters.
+   Covered by `tests/test_owner_0912b.py`.
 3. **Desktop: remove "Room checks on the phone" / "Repairs on the phone"**
    buttons (phone version unchanged). **Built (Miko, 09.12):** the
    `PHONE_LINKS` buttons are gone from the desktop section tabs

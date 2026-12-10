@@ -1501,3 +1501,25 @@ FR_EXTRA.update({
     "Yesterday": "Hier",
     "all rows filled": "toutes les lignes remplies",
 })
+
+# Readable audit log (owner tasks 09.12 evening, road map item 6).
+FR_EXTRA.update({
+    "All hotels": "Tous les hôtels",
+    "All kinds": "Tous les types",
+    "All time": "Tout le temps",
+    "Checks": "Contrôles",
+    "Deletions": "Suppressions",
+    "Everyone": "Tout le monde",
+    "Failed sign-ins": "Connexions échouées",
+    "Important only": "Important seulement",
+    "Last 30 days": "30 derniers jours",
+    "Last 7 days": "7 derniers jours",
+    "Nothing in the log for this filter.":
+        "Rien dans le journal pour ce filtre.",
+    "Other": "Autre",
+    "Sign-ins": "Connexions",
+    "Staff": "Personnel",
+    "Target": "Cible",
+    "Times are the hotel's local time.":
+        "Les heures sont l'heure locale de l'hôtel.",
+})
