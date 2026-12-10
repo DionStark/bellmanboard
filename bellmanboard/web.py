@@ -261,6 +261,8 @@ NAV = [
      "Management"),
     ("/admin/hotels", "Our hotels", "hotels.manage", "owner-hotels",
      "Platform"),
+    ("/admin/connect", "Connect a hotel", "hotels.manage", "owner-hotels",
+     "Platform"),
     ("/admin/operators", "Operators", "hotels.manage", "gm-people",
      "Platform"),
     ("/operator", "System", "platform.tech", "owner-system", "Platform"),
@@ -310,7 +312,8 @@ NAV_GROUPS = [
     ("Reports", "gm-analytics", ["/stats", "/stats/housekeepers",
                                  "/stats/ops", "/reports", "/history"]),
     ("Settings", "gm-settings", ["/settings"]),
-    ("Chain", "owner-hotels", ["/admin/hotels", "/admin/operators"]),
+    ("Chain", "owner-hotels", ["/admin/hotels", "/admin/connect",
+                               "/admin/operators"]),
     ("System", "owner-system", ["/operator", "/operator/hotel-checks",
                                 "/operator/hotels", "/operator/errors",
                                 "/operator/audit"]),
@@ -818,6 +821,8 @@ class App:
         mobilepages.register(self)
         stockpages.register(self)
         insightpages.register(self)
+        from . import connectpages
+        connectpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)

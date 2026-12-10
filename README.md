@@ -48,6 +48,7 @@ python3 -m unittest discover -s tests
 | `integrations.py` | read-only API, signed webhooks, OpenID Connect SSO |
 | `opsconsole.py`, `scheduler.py`, `backup.py` | Operator console, background jobs, backups |
 | `web.py`, `pages.py`, `adminpages.py` | HTTP layer, pages, security headers |
+| `connectpages.py` | connect-a-hotel wizard for the Owner: hotel data, room stock, PMS, roles, GM invite |
 | `mobilepages.py` | phone screens `/m` for managers, night auditor, front desk, owner |
 | `remarks.py`, `nightaudit.py` | photo remarks (task with control), night-audit checklist |
 | `guestreq.py` | guest requests sent to a department or person, deadline and late alert |

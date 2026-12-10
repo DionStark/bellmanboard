@@ -117,6 +117,88 @@ class Owner0912bTest(unittest.TestCase):
         st = c.post("/pms/save", {"hotel": self.ids["hotel"]})[0]
         self.assertEqual(st, 403)
 
+    # --------------------------------- item 4: connect-a-hotel wizard
+    def test_connect_wizard_end_to_end(self):
+        c = Client(self.port)
+        self.assertEqual(c.login("owner@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/admin/connect")
+        self.assertEqual(st, 200)
+        self.assertIn('action="/admin/connect/create"', body)
+        st, _b, hdrs, _d = c.post("/admin/connect/create", {
+            "name": "Wizard Hotel", "city": "Banff", "planned": "4",
+            "tz": "America/Edmonton", "status": "onboarding"})
+        self.assertEqual(st, 303)
+        hid = self.conn.execute("SELECT id FROM hotels WHERE name="
+                                "'Wizard Hotel'").fetchone()[0]
+        self.assertIn("step=2&hotel=%d" % hid, hdrs.get("Location", ""))
+        # step 2: the room stock builder, inside the wizard
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect?step=2&hotel=%d" % hid)
+        self.assertEqual(st, 200)
+        self.assertIn('action="/admin/connect/rooms"', body)
+        st, _b, hdrs, _d = c.post("/admin/connect/rooms/build", {
+            "hotel": hid, "building": "", "floor_from": "1",
+            "floor_to": "1", "per_floor": "2", "numbering": "floor2",
+            "prefix": "", "start": "1", "type": ""})
+        self.assertEqual(st, 303)
+        self.assertIn("step=2&hotel=%d" % hid, hdrs.get("Location", ""))
+        numbers = [r[0] for r in self.conn.execute(
+            "SELECT number FROM rooms WHERE hotel_id=? ORDER BY number",
+            (hid,))]
+        self.assertEqual(numbers, ["101", "102"])
+        # step 3: the PMS form, saving returns to the wizard
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect?step=3&hotel=%d" % hid)
+        self.assertEqual(st, 200)
+        self.assertIn('action="/pms/save"', body)
+        st, _b, hdrs, _d = c.post("/pms/save", {
+            "hotel": hid, "system": "HotelKey", "source": "upload",
+            "location": "", "secret": "", "format": "csv",
+            "interval": "60", "active": "1",
+            "back": "/admin/connect?step=3&hotel=%d" % hid})
+        self.assertEqual(st, 303)
+        self.assertIn("step=3", hdrs.get("Location", ""))
+        # step 4: switch a role on through the wizard's own route
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect?step=4&hotel=%d" % hid)
+        self.assertEqual(st, 200)
+        st = c.post("/admin/connect/role",
+                    {"hotel": hid, "role": "FOM", "on": "1"})[0]
+        self.assertEqual(st, 303)
+        from bellmanboard import services
+        self.assertIn("FOM", services.hotel_enabled_roles(self.conn, hid))
+        # step 5: invite the GM -- account plus a reset link by e-mail
+        st, _b, hdrs, _d = c.post("/admin/connect/gm", {
+            "hotel": hid, "name": "New Manager",
+            "email": "newgm@example.com"})
+        self.assertEqual(st, 303)
+        self.assertIn("step=done", hdrs.get("Location", ""))
+        gm = self.conn.execute(
+            "SELECT * FROM accounts WHERE email='newgm@example.com'"
+        ).fetchone()
+        self.assertIsNotNone(gm)
+        self.assertEqual(gm["role"], "GM")
+        self.assertEqual(gm["hotel_id"], hid)
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT 1 FROM password_resets WHERE account_id=?",
+            (gm["id"],)).fetchone())
+        mail = self.conn.execute(
+            "SELECT body FROM mail_outbox WHERE to_addr="
+            "'newgm@example.com'").fetchone()
+        self.assertIsNotNone(mail)
+        self.assertIn("/reset?token=", mail[0])
+        st, body, _h, _d = c.request(
+            "GET", "/admin/connect?step=done&hotel=%d" % hid)
+        self.assertEqual(st, 200)
+        self.assertIn("Wizard Hotel", body)
+
+    def test_connect_wizard_is_owner_only(self):
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        self.assertEqual(c.request("GET", "/admin/connect")[0], 403)
+        self.assertEqual(c.post("/admin/connect/create",
+                                {"name": "Nope"})[0], 403)
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],

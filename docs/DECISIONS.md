@@ -485,8 +485,23 @@ its own two-factor applies. Lockout after failed passwords stays.
    `pms.save_connection`/`save_writeback` check `hotels.manage` in the
    service layer. Managers still upload the day file on Day
    (`pms.upload` needs only `day.manage`). Covered by
-   `tests/test_owner_0912b.py`; the connect wizard itself is still
-   TO DO (road map item 4).
+   `tests/test_owner_0912b.py`. **Wizard built (Miko, 09.12):** a
+   new module `connectpages.py` gives the Owner a "Connect a hotel"
+   tab (`/admin/connect`, cap `hotels.manage`) with five steps --
+   hotel data (name, city, planned rooms, time zone, chain, status,
+   owner's contact) → room stock (the same builder as `/admin/rooms`,
+   extracted to `adminpages._stock_body` and re-based to
+   `/admin/connect/rooms`: buildings, floors, numbering pattern with
+   prefix, room types, preview, add/remove single rooms) → PMS
+   connection (the hotel card's `_pms_block`: preset, source, sample
+   file preview, switch on) → roles (`services.set_hotel_role_enabled`
+   toggles; GM always on) → GM invite (`auth.create_account` with a
+   random temporary password plus a password-reset link queued by
+   e-mail, the `act_forgot` pattern), ending on a summary screen that
+   links to the hotel's card. Every step reuses the card's service
+   functions, so wizard and card cannot drift apart. Covered by
+   `tests/test_owner_0912b.py` (end-to-end wizard run and owner-only
+   access).
 2. **Audit log readable**: one line per event in plain words ("20:13 ·
    Rodion (Owner) ran the check of Audit Test Hotel"), owner's local time,
    grouped by day, icon/colour per kind (sign-in, staff, settings, checks,

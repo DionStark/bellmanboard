@@ -750,7 +750,8 @@ def act_pms_writeback(req):
 
 def _safe_back(back):
     return back if back in ("/settings",) or \
-        (back or "").startswith("/admin/hotels") else "/settings"
+        (back or "").startswith(("/admin/hotels", "/admin/connect")) \
+        else "/settings"
 
 
 def act_pms_preview(req):
@@ -825,7 +826,8 @@ def act_webhook_toggle(req):
 # about any particular hotel is built in.
 
 def _stock_ctx(req):
-    """(hotel_id, base path) for the current page or action."""
+    """(hotel_id, base path) for the current page or action.  The base
+    is /admin/rooms, or /admin/connect/rooms inside the wizard."""
     try:
         hid = int(req.query.get("hotel") or req.f("hotel"))
     except (TypeError, ValueError):
@@ -833,11 +835,15 @@ def _stock_ctx(req):
     if not req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
                             (hid,)).fetchone():
         raise LookupError("hotel")
+    if req.path.startswith("/admin/connect"):
+        return hid, "/admin/connect/rooms"
     return hid, "/admin/rooms"
 
 
 def _stock_back(base, hid):
-    return base + ("?hotel=%d" % hid if base == "/admin/rooms" else "")
+    if base == "/admin/connect/rooms":
+        return "/admin/connect?step=2&hotel=%d" % hid
+    return base + "?hotel=%d" % hid
 
 
 def _numbering_options(selected):
@@ -846,14 +852,27 @@ def _numbering_options(selected):
 
 
 def page_room_stock(req):
-    acc, conn = req.account, req.conn
     hid, base = _stock_ctx(req)
+    hotel = req.conn.execute("SELECT * FROM hotels WHERE id=?",
+                             (hid,)).fetchone()
+    title = _("Room stock") + " — " + hotel["name"]
+    back = ('<p><a class="btn" href="/admin/hotels">%s</a></p>'
+            % esc(_("Back to hotels")))
+    return req.page(title, back + _stock_body(req, hid, base))
+
+
+def _stock_body(req, hid, base):
+    """The room stock builder as a page fragment: summary, numbering
+    builder with preview, single-room form and the room list.  Used by
+    the stock page and by step 2 of the connect-a-hotel wizard; the
+    forms post to `base` + /build, /add, /toggle, /delete."""
+    acc, conn = req.account, req.conn
     hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
                          (hid,)).fetchone()
     rooms = services.hotel_rooms(conn, acc, hid)
-    owner = base == "/admin/rooms"
+    owner = True
     hidden = csrf_field(acc) + ('<input type="hidden" name="hotel" '
-                                'value="%d">' % hid if owner else "")
+                                'value="%d">' % hid)
     q = req.query
     # --- summary
     summary = services.room_stock_summary(conn, hid)
@@ -870,9 +889,9 @@ def page_room_stock(req):
             head += ' · %s' % pill(_("complete"), "green")
     head += "</div>"
     if owner:
-        head += ('<form method="post" action="/admin/rooms/planned" class="mt"'
-                 ' style="display:flex;gap:10px;align-items:end">%s%s<button '
-                 'class="btn" type="submit">%s</button></form>'
+        head += ('<form method="post" action="' + base + '/planned" '
+                 'class="mt" style="display:flex;gap:10px;align-items:end">'
+                 '%s%s<button class="btn" type="submit">%s</button></form>'
                  % (hidden, field(_("Total rooms in the hotel"),
                                   '<input type="number" name="total" min="0" '
                                   'max="20000" value="%d">' % planned),
@@ -980,11 +999,8 @@ def page_room_stock(req):
         esc(_("All rooms (%d)") % len(rooms)),
         table([_("Room"), _("Building"), _("Floor"), _("Type"), "", ""],
               rows))
-    title = _("Room stock") + (" — " + hotel["name"] if owner else "")
-    back = ('<p><a class="btn" href="/admin/hotels">%s</a></p>'
-            % esc(_("Back to hotels")) if owner else "")
-    return req.page(title, back + card(head + stab, _("Summary")) + preview
-                    + builder + single + card(listing, _("Rooms")))
+    return (card(head + stab, _("Summary")) + preview + builder + single
+            + card(listing, _("Rooms")))
 
 
 def act_room_build(req):

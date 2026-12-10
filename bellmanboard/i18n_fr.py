@@ -1421,3 +1421,49 @@ FR_EXTRA.update({
     "Tomorrow": "Demain", "Save the average room rate":
         "Enregistrer le prix moyen de la chambre",
 })
+
+# Connect-a-hotel wizard (owner tasks 09.12 evening, road map item 4).
+FR_EXTRA.update({
+    "Buildings, floors and numbering come in the next step.":
+        "Les bâtiments, les étages et la numérotation viennent à "
+        "l'étape suivante.",
+    "Connected: %s": "Connecté : %s",
+    "Continue to roles": "Continuer vers les rôles",
+    "Continue to the General Manager": "Continuer vers le directeur",
+    "Continue to the PMS connection": "Continuer vers la connexion PMS",
+    "Create the hotel and continue": "Créer l'hôtel et continuer",
+    "Everything above can be changed later on the hotel's card.":
+        "Tout ce qui précède peut être modifié plus tard sur la fiche "
+        "de l'hôtel.",
+    "Hotel created. Now its rooms.": "Hôtel créé. À ses chambres.",
+    "Invite the General Manager": "Inviter le directeur",
+    "Invited": "Invités",
+    "Open the hotel's card": "Ouvrir la fiche de l'hôtel",
+    "Part": "Partie",
+    "Roles on": "Rôles actifs",
+    "Rooms, the PMS connection, roles and the General Manager follow, "
+    "one step at a time.":
+        "Les chambres, la connexion PMS, les rôles et le directeur "
+        "suivent, une étape à la fois.",
+    "Step 1 of 5: the hotel": "Étape 1 sur 5 : l'hôtel",
+    "Step 4 of 5: roles": "Étape 4 sur 5 : les rôles",
+    "Step 5 of 5: the General Manager": "Étape 5 sur 5 : le directeur",
+    "The General Manager role is always on. Switch on the roles this "
+    "hotel works with; accounts can only be created for roles that "
+    "are on.":
+        "Le rôle de directeur est toujours actif. Activez les rôles "
+        "avec lesquels cet hôtel travaille ; les comptes ne peuvent "
+        "être créés que pour les rôles actifs.",
+    "The account is created at once and the General Manager gets an "
+    "e-mail with a link to choose a password.":
+        "Le compte est créé aussitôt et le directeur reçoit un e-mail "
+        "avec un lien pour choisir un mot de passe.",
+    "Welcome to BellmanBoard": "Bienvenue sur BellmanBoard",
+    "Your General Manager account at %s is ready.\nOpen this link "
+    "within one hour to choose your password:\n%s/reset?token=%s\n":
+        "Votre compte de directeur à %s est prêt.\nOuvrez ce lien "
+        "dans l'heure pour choisir votre mot de passe :\n"
+        "%s/reset?token=%s\n",
+    "not switched on": "non activée",
+    "on": "activée",
+})
