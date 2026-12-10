@@ -747,3 +747,31 @@ the turn, never every tick), and the daily backup, its restore
 check and the nightly clean-up landing well. Sentences stay human:
 "The service started — version 2.0.0", "A background job failed —
 mail — SMTP down". Covered by `tests/test_owner_0912b.py`.
+
+## Owner remark 10.12 — a visible Back button everywhere
+
+The owner could not find a way back on the phone or on the Owner's
+pages. **Built (Miko, 10.12; Issue #3):** every non-home screen now
+carries a way back. The owner then clarified that the phone shells'
+existing bare chevron is fine as it is, so `/hk`, `/m`, `/inspect` and
+`/fix` keep that exact arrow, CSS and place; only the missing screens
+gained it. The desktop and platform panel, which had no arrow pattern,
+put a quiet **← Back** link (French: Retour) in the panel's ordinary
+small-button style above the page title. The destination is a deterministic
+parent, never browser history: a detail returns to its list, a child
+section to its section, the connect-a-hotel wizard to its previous
+step, and other pages to the account's own home. In the housekeeper
+app the room, training, laundry, public-area and break screens return
+to her plan/queue by an ordinary link, so a clean in progress and the
+open shift are untouched and she can go straight back to the room.
+Shell homes have no Back button; the TV board keeps its explicit Exit
+to Rooms, and the forced first-password screen stays without an exit
+until the password is chosen. Covered by `tests/test_back_buttons.py`.
+
+**Notifications, not Messages (owner remark, 10.12 morning).** The
+phone Account screen called a person's one-way notification box
+"Messages", although nobody can answer there and the separate
+announcement feed already has its own name. The Account row, the
+housekeeper's More Actions row and every title or empty state of that
+box now say **Notifications**; **Announcements** remains only the
+announcement feed. Routes and tables did not change.

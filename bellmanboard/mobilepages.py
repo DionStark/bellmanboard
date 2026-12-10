@@ -21,7 +21,7 @@ import os
 
 from . import clock, hotelinfo, nightaudit, opsconsole, remarks, services
 from . import roles as roles_mod
-from .hkpages import _page, _post, ic
+from .hkpages import _page, _post, back_link, ic
 from .i18n import _
 from .pages import TILE_ORDER, display_state
 from .web import (Redirect, Response, card, csrf_field, esc, field, home_for,
@@ -80,8 +80,7 @@ def mi(name, size=22):
 
 def _top(req, title, back="/m", status=None):
     acc = req.account
-    left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
-            % (back, esc(_("Back")), ic("back", 24))) if back else \
+    left = back_link(back) if back else \
         '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
@@ -305,7 +304,7 @@ def page_me(req):
     rows = []
     if acc["hotel_id"]:
         rows.append(_row("/notifications" if hkapp else "/m/notes",
-                         esc(_("Messages"))))
+                         esc(_("Notifications"))))
     rows.append(
         '<form method="post" action="/me/lang">%s<input type="hidden" name='
         '"lang" value="%s"><button class="row" type="submit"><span class="t"'
@@ -999,7 +998,7 @@ def page_notes(req):
             items.append('<div class="item">%s<div class="muted small">%s'
                          '</div></div>' % (main, sub))
     body = '<div class="card list">%s</div>' % ("".join(items) or _empty(
-        _("No messages yet.")))
+        _("No notifications yet.")))
     return _screen(req, body, _("Notifications"))
 
 

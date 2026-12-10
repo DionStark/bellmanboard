@@ -247,10 +247,16 @@ def offline_page():
             % (HEAD, CSS))
 
 
+def back_link(href):
+    """The phone shells' existing back chevron (owner, 10.12: the
+    arrow itself is fine; it only had to reach every screen)."""
+    return ('<a class="back back-button" href="%s" aria-label="%s">%s</a>'
+            % (esc(href), esc(_("Back")), ic("back", 24)))
+
+
 def _top(req, status=None, back=None, title=None):
     acc = req.account
-    left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
-            % (back, esc(_("Back")), ic("back", 24))) if back else \
+    left = back_link(back) if back else \
         '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
@@ -374,7 +380,7 @@ def _page_main(req):
                      % (ic("cup", 44), esc(_("You are on a break")),
                         esc(_("Rest. No new rooms will come until you come "
                               "back."))), _("Break"),
-                     _top(req, _status(shift, True)),
+                     _top(req, _status(shift, True), back="/hk/plan"),
                      _post(acc, "/hk/break/end", _("End break"), "btn gold",
                            icon="play"))
     if shift["activity"] == "laundry":
@@ -551,12 +557,13 @@ def _rooms(req, shift):
                          "rooms today:")),
                    rows or '<div class="pad muted">%s</div>'
                    % esc(_("No rooms yet."))))
-        return _page(req, body, _("Training"), _top(req, _status(shift)),
+        return _page(req, body, _("Training"),
+                     _top(req, _status(shift), back="/hk/plan"),
                      '<a class="btn" href="/hk">%s</a><a class="btn" href='
                      '"/hk/more">%s%s</a>' % (esc(_("Refresh")), ic("dots", 20),
                                               esc(_("More Actions"))))
     room, mode = hk.current(conn, acc)
-    top = _top(req, _status(shift))
+    top = _top(req, _status(shift), back="/hk/plan")
     if mode == "help":
         h = hk.open_help(conn, acc)
         body = ('<div class="urgent" style="background:#2f5aa8">%s%s</div>'
@@ -603,7 +610,8 @@ def _rooms(req, shift):
         need_b, need_a = hk.photos_needed(room["kind"])
         before = counts["before"] < need_b
         top = _top(req, "%s %s · %s" % (_("Room"), room["number"],
-                                        _(KIND.get(room["kind"], ""))))
+                                        _(KIND.get(room["kind"], ""))),
+                   back="/hk/plan")
         if not need_b and not need_a:
             body = ('<div class="card pad center" style="padding:26px 22px">'
                     '<div class="muted">%s</div><div class="big">%s</div><div '
@@ -709,7 +717,7 @@ def act_room_guests_in(req):
 
 
 def page_notifications(req):
-    """Messages for this person (shift plans and the like): in the app
+    """Notifications for this person (shift plans and the like): in the app
     for housekeepers, in the panel for everybody else.  Opening the page
     marks them read."""
     acc, conn = req.account, req.conn
@@ -729,14 +737,14 @@ def page_notifications(req):
             for n in notes)
         return _page(req, '<div class="card list">%s</div>' % (
             rows or '<div class="pad muted">%s</div>'
-            % esc(_("No messages yet."))), _("Messages"),
-            _top(req, back="/hk", title=_("Messages")))
+            % esc(_("No notifications yet."))), _("Notifications"),
+            _top(req, back="/hk", title=_("Notifications")))
     rows = [[esc(n["created_at"][:10] + " " + clock.local_hm(
         conn, acc["hotel_id"], n["created_at"])),
         ("<b>%s</b>" if n["read_at"] is None else "%s") % esc(n["text"])]
         for n in notes]
     return req.page(_("Notifications"), card(table(
-        [_("When"), _("Message")], rows, _("No messages yet."))))
+        [_("When"), _("Notification")], rows, _("No notifications yet."))))
 
 
 def act_note_read(req):
@@ -938,7 +946,8 @@ def _laundry(req, shift):
                "".join(rows) or '<div class="pad muted">%s</div>' % esc(
                    _("The checklist is empty. Ask your manager.")),
                esc(_("Tap a task when it is done."))))
-    return _page(req, body, _("Laundry"), _top(req, _status(shift)),
+    return _page(req, body, _("Laundry"),
+                 _top(req, _status(shift), back="/hk/plan"),
                  '<a class="btn" href="/hk/more">%s%s</a>'
                  % (ic("dots", 20), esc(_("More Actions"))))
 
@@ -977,7 +986,8 @@ def _areas(req, shift):
                                            % (done_n, len(zones))),
                "".join(rows) or '<div class="pad muted">%s</div>' % esc(
                    _("No zones yet. Ask your manager."))))
-    return _page(req, body, _("Public areas"), _top(req, _status(shift)),
+    return _page(req, body, _("Public areas"),
+                 _top(req, _status(shift), back="/hk/plan"),
                  '<a class="btn" href="/hk/more">%s%s</a>'
                  % (ic("dots", 20), esc(_("More Actions"))))
 
@@ -1046,7 +1056,7 @@ def page_more(req):
                           _("Ask for supplies")))
     groups.append(work)
     groups.append([
-        _row_link("/notifications", "list", _("Messages")),
+        _row_link("/notifications", "list", _("Notifications")),
         _row_link("/hk/hours", "clock", _("My hours"), _("This week")),
         _row_post(acc, "/hk/lang", "globe", _("Language"),
                   {"lang": "fr" if lang == "en" else "en"}) .replace(
@@ -1197,7 +1207,7 @@ def page_ended(req):
             'class="center muted" style="font-size:18px">%s</p>'
             % (ic("check", 44), esc(_("Thank you, %s!") % first),
                esc(_("Your shift has ended. Have a good evening."))))
-    return _page(req, body, _("Shift ended"), _top(req),
+    return _page(req, body, _("Shift ended"), _top(req, back="/hk"),
                  '<a class="btn" href="/hk/hours">%s%s</a><a class="btn navy"'
                  ' href="/hk">%s</a>' % (ic("clock", 20), esc(_("My hours")),
                                          esc(_("Done"))))

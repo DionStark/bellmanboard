@@ -7,7 +7,7 @@ import json
 
 from . import clock, services
 from . import roles as roles_mod
-from .hkpages import _page, _post, ic
+from .hkpages import _page, _post, back_link, ic
 from .i18n import _
 from .web import Redirect, Response, csrf_field, esc
 
@@ -23,8 +23,7 @@ def _require(acc):
 
 def _top(req, title, back=None, status=None):
     acc = req.account
-    left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
-            % (back, esc(_("Back")), ic("back", 24))) if back else \
+    left = back_link(back) if back else \
         '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
@@ -97,7 +96,9 @@ def page_list(req):
     status = (_("On shift · Repairs") if shift
               else acc.get("hotel_name"))
     return _page(req, body, _("Repairs"),
-                 _top(req, _("Repairs"), status=status),
+                 _top(req, _("Repairs"),
+                      back=None if acc["role"] == "MAINTENANCE" else "/m",
+                      status=status),
                  foot, sig=_sig(rows), poll="/fix/state", tips=True)
 
 

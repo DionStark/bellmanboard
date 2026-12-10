@@ -9,7 +9,8 @@ from . import auth, clock, integrations, mailer, opsconsole, pms, services
 from . import hotelcheck, hotelinfo, xlsxio
 from . import roles as roles_mod
 from .i18n import _
-from .web import (Redirect, Response, auth_card, card, csrf_field, esc,
+from .web import (Redirect, Response, auth_card, back_button, card,
+                  csrf_field, esc,
                   field, home_for, options, pill, post_button, table,
                   SESSION_COOKIE, CHALLENGE_COOKIE)
 
@@ -84,12 +85,11 @@ def act_logout(req):
 def page_forgot(req):
     note = _("If the address belongs to an account, a reset link was "
              "sent.") if req.query.get("sent") else None
-    inner = ('<form method="post" action="/forgot">%s<button class="btn '
-             'navy wide" type="submit">%s</button></form><div class="sub mt">'
-             '<a href="/login">%s</a></div>'
-             % (field(_("Email"), '<input name="email" type="email" '
-                      'required>'), esc(_("Send reset link")),
-                esc(_("Back to sign-in"))))
+    inner = back_button("/login") + (
+        '<form method="post" action="/forgot">%s<button class="btn navy '
+        'wide" type="submit">%s</button></form>'
+        % (field(_("Email"), '<input name="email" type="email" required>'),
+           esc(_("Send reset link"))))
     return auth_card(_("Reset your password"), inner, note=note)
 
 
@@ -124,7 +124,8 @@ def _forgot_locked(conn, key):
 def page_reset(req):
     token = req.query.get("token", "")[:100]
     error = req.query.get("err")
-    inner = ('<form method="post" action="/reset">%s<input type="hidden" '
+    inner = back_button("/login") + (
+        '<form method="post" action="/reset">%s<input type="hidden" '
              'name="token" value="%s">%s<button class="btn gold wide" '
              'type="submit">%s</button></form>'
              % ("", esc(token), field(_("New password"),
@@ -543,8 +544,9 @@ def _pms_block(req, hotel_id, back):
            esc(_("Pull on schedule")), esc(_("Save"))))
     preview = ('<form method="post" action="/pms/preview" enctype="multipart/'
                'form-data" class="mt">%s<input type="hidden" name="hotel" '
-               'value="%d">%s<button class="btn" type="submit">%s</button> '
-               '</form>' % (csrf_field(acc), hotel_id, field(
+               'value="%d"><input type="hidden" name="back" value="%s">%s'
+               '<button class="btn" type="submit">%s</button> '
+               '</form>' % (csrf_field(acc), hotel_id, esc(back), field(
                    _("Try a PMS file against this profile"),
                    '<input type="file" name="file" required>'),
                    esc(_("Preview"))))
@@ -776,10 +778,10 @@ def act_pms_preview(req):
         table([_("Room"), _("Day type"), _("Flags")], rows),
         "".join('<div class="flash err">%s</div>' % esc(p)
                 for p in res["problems"])), _("Preview of the PMS file"))
-    return req.page(_("PMS preview"), body + '<a class="btn" href="%s">%s</a>'
-                    % ("/settings" if req.account["hotel_id"] else
-                       "/admin/hotels", esc(_("Back"))),
-                    active="/settings")
+    target = _safe_back(req.f("back")) if req.f("back") else \
+        ("/settings" if req.account["hotel_id"] else "/admin/hotels")
+    return req.page(_("PMS preview"), body, active="/settings",
+                    back=target)
 
 
 def act_pms_sync(req):
@@ -857,9 +859,7 @@ def page_room_stock(req):
     hotel = req.conn.execute("SELECT * FROM hotels WHERE id=?",
                              (hid,)).fetchone()
     title = _("Room stock") + " — " + hotel["name"]
-    back = ('<p><a class="btn" href="/admin/hotels">%s</a></p>'
-            % esc(_("Back to hotels")))
-    return req.page(title, back + _stock_body(req, hid, base))
+    return req.page(title, _stock_body(req, hid, base))
 
 
 def _stock_body(req, hid, base):

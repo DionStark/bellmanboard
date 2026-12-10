@@ -1744,3 +1744,10 @@ FR_EXTRA.update({
     "Only the General Manager is switched on.":
         "Seul le directeur général est activé.",
 })
+
+# 10.12 owner remark: notifications are not a conversation
+FR_EXTRA.update({
+    "Announcements": "Annonces",
+    "Notification": "Notification",
+    "No notifications yet.": "Aucune notification pour l'instant.",
+})

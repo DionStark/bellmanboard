@@ -3,7 +3,7 @@ one, for the managers who must check the share of rooms the system
 picks (25% by default).  A picked room is not ready for sale until
 somebody checks it with at least one photo."""
 from . import clock, services
-from .hkpages import _page, _post, _slots, ic, KIND
+from .hkpages import _page, _post, _slots, back_link, ic, KIND
 from .i18n import _
 from .web import Redirect, csrf_field, esc
 
@@ -13,8 +13,7 @@ CAP = "HOTEL:inspections.perform"
 
 def _top(req, title, back=None, status=None):
     acc = req.account
-    left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
-            % (back, esc(_("Back")), ic("back", 24))) if back else \
+    left = back_link(back) if back else \
         '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
@@ -70,7 +69,8 @@ def page_list(req):
                      "is not ready for sale until it is checked with a "
                      "photo.") % pct)))
     return _page(req, body, _("Room checks"),
-                 _top(req, _("Room checks"), status=acc.get("hotel_name")),
+                 _top(req, _("Room checks"), back="/m",
+                      status=acc.get("hotel_name")),
                  '<a class="btn" href="/inspect">%s</a>' % esc(_("Refresh")),
                  sig=_sig(rows), poll="/inspect/state", tips=True)
 

@@ -38,6 +38,7 @@ _CSS = None
 _ICONS = None
 _EXTRA_CSS = """
 .pill.gold{background:var(--amber-bg);color:var(--amber)}
+.page-back{margin:0 0 14px}
 
 /* The statistics colour system (owner, item 8): green is good, yellow
    asks for attention, red needs action, blue is in progress, violet
@@ -420,10 +421,96 @@ def home_for(account, phone=False):
     return "/rooms"
 
 
+def back_button(href):
+    """The panel's quiet way back, in the panel's ordinary button
+    style: an arrow and the word Back."""
+    if not href:
+        return ""
+    return ('<div class="page-back"><a class="btn small back-button" href="%s">'
+            '<span aria-hidden="true">←</span> %s</a></div>' % (esc(href), esc(_("Back"))))
+
+
+def back_target(account, path, query=None):
+    """The deterministic parent of a panel page.
+
+    Browser history is deliberately not used: POST redirects, a fresh
+    tab and a link from a notification would all make \"previous\" mean
+    something different.  A detail goes to its list, a child section to
+    its section, and every other non-home page to the account's own
+    home.  The wizard is the one query-driven flow, so its step and
+    hotel are read here as well.
+    """
+    if account is None or not path:
+        return None
+    query = query or {}
+    home = home_for(account)
+    if path in ("/", "/admin", "/profile/first-password") or path == home:
+        return None
+
+    def hotel_id():
+        try:
+            value = int(query.get("hotel") or 0)
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    if path in ("/admin/connect", "/admin/connect/rooms"):
+        step = "2" if path.endswith("/rooms") else \
+            str(query.get("step") or "1")
+        hid = hotel_id()
+        previous = {"2": "1", "3": "2", "4": "3", "5": "4",
+                    "done": "5"}.get(step)
+        if previous and hid:
+            return "/admin/connect?step=%s&hotel=%d" % (previous, hid)
+        return "/admin/hotels"
+    if path in ("/admin/rooms", "/room-stock", "/admin/hotels/delete"):
+        hid = hotel_id()
+        return "/admin/hotels/%d" % hid if hid else "/admin/hotels"
+    if re.fullmatch(r"/rooms/\d+", path):
+        return "/rooms"
+    if re.fullmatch(r"/stats/person/\d+", path):
+        return "/stats/housekeepers"
+    if re.fullmatch(r"/stats/tech/\d+", path):
+        return "/stats/maintenance"
+    if re.fullmatch(r"/operator/error/\d+", path):
+        return "/operator/errors"
+    if re.fullmatch(r"/operator/hotel/\d+", path):
+        return "/operator/hotels"
+    if re.fullmatch(r"/operator/hotel-checks/\d+", path):
+        return "/operator/hotel-checks"
+    if re.fullmatch(r"/admin/hotels/\d+", path):
+        return "/admin/hotels"
+    for prefix, parent in (("/stats/", "/stats"),
+                           ("/supplies/", "/supplies"),
+                           ("/reports/", "/reports"),
+                           ("/operator/", "/operator"),
+                           ("/admin/", "/admin/hotels")):
+        if path.startswith(prefix):
+            return parent
+    parents = {
+        "/floorplan": "/rooms",
+        "/hk-setup": "/rooms",
+        "/room-inspections": "/photos",
+        "/maintenance-plan": "/tickets",
+        "/incidents": "/tickets",
+        "/rounds": "/tickets",
+        "/staffing": "/staff",
+        "/training": "/staff",
+        "/timesheets": "/staff",
+        "/payroll": "/staff",
+    }
+    target = parents.get(path, home)
+    # A section parent is only useful when this account may open it;
+    # otherwise the account's own home is always a safe landing place.
+    nav_paths = {p for p, _label, _cap, _ico, _section in NAV}
+    allowed = {p for p, _label, _ico, _section in nav_items(account)}
+    return target if target not in nav_paths or target in allowed else home
+
+
 # ------------------------------------------------------------------ frame
 
 def layout(account, title, body, active="", subtitle="", flash=None,
-           head_actions=""):
+           head_actions="", back="auto"):
     lang = i18n.get_lang()
     links, mobile = [], []
     groups = nav_groups(account) if account else []
@@ -443,6 +530,9 @@ def layout(account, title, body, active="", subtitle="", flash=None,
             "active" if more_on else "", icon("owner-defs"),
             esc(_("More"))))
     tabs = section_tabs(account, groups, group, page)
+    if back == "auto":
+        back = back_target(account, active or "")
+    back_html = back_button(back)
     who = ""
     if account is not None:
         hotel = account.get("hotel_name") or ""
@@ -495,15 +585,15 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="spacer"></div>%s</header>'
         '<nav class="mobile-nav">%s</nav>'
         '<div class="shell"><aside class="sidebar">%s</aside>'
-        '<main class="main"><section class="view active">'
+        '<main class="main"><section class="view active">%s'
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
         % (lang, esc(title), css(),
            esc(home_for(account) if account else "/login"),
            esc(_("Home")), esc(brand_sub), who, "".join(mobile),
-           "".join(links), esc(title), sub, head_actions, tabs, flash_html,
-           body))
+           "".join(links), back_html, esc(title), sub, head_actions, tabs,
+           flash_html, body))
 
 
 def bare_page(title, body, refresh=None, body_class=""):
@@ -946,9 +1036,9 @@ def make_handler(app):
         def _error_page(self, status, text):
             body = auth_card("BellmanBoard", (
                 '<p>%s</p><p class="sub">%s: <span class="mono">%s</span>'
-                '</p><a class="btn" href="/">%s</a>'
+                '</p>%s'
                 % (esc(text), esc(_("Request ID")), esc(self.request_id),
-                   esc(_("Back")))))
+                   back_button("/"))))
             self._send(body, status)
 
         # --------------------------------------------------------- input
@@ -1272,12 +1362,15 @@ class Request:
             return ("ok", self.query["ok"])
         return None
 
-    def page(self, title, body, active=None, subtitle="", head_actions=""):
+    def page(self, title, body, active=None, subtitle="", head_actions="",
+             back="auto"):
         if self.account is not None and self.account.get("hotel_id"):
             self.account["_unread"] = len(services.unread_notifications(
                 self.conn, self.account))
+        if back == "auto":
+            back = back_target(self.account, self.path, self.query)
         return layout(self.account, title, body, active or self.path,
-                      subtitle, self.flash(), head_actions)
+                      subtitle, self.flash(), head_actions, back=back)
 
     def int_param(self, name):
         try:
