@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS hotels (
     webhooks_enabled INTEGER NOT NULL DEFAULT 0,
     sso_enabled INTEGER NOT NULL DEFAULT 0,
     chain_id INTEGER REFERENCES chains(id),    -- NULL: independent hotel
-    day_report_time TEXT NOT NULL DEFAULT '23:30'  -- GM summary, local
+    day_report_time TEXT NOT NULL DEFAULT '23:30', -- GM summary, local
+    request_minutes INTEGER NOT NULL DEFAULT 20    -- guest request deadline
 );
 
 -- Out-of-order history: one row per period a room was out of service
@@ -505,7 +506,12 @@ CREATE TABLE IF NOT EXISTS guest_requests (
     done_at TEXT,
     done_by INTEGER REFERENCES accounts(id),
     deleted_at TEXT NOT NULL DEFAULT '',
-    deleted_by INTEGER
+    deleted_by INTEGER,
+    team TEXT NOT NULL DEFAULT '',             -- guestreq.TEAM_KEYS
+    ticket_id INTEGER REFERENCES tickets(id),  -- sent to Maintenance
+    due_at TEXT,                               -- answer by (UTC)
+    alerted_at TEXT,                           -- late alert sent
+    done_note TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS supply_categories (
@@ -1202,7 +1208,20 @@ def _m14_no_two_factor(conn):
     conn.execute("DELETE FROM login_challenges")
 
 
-SCHEMA_VERSION = 14
+def _m15_guest_requests(conn):
+    for table, col, decl in (
+            ("guest_requests", "team", "TEXT NOT NULL DEFAULT ''"),
+            ("guest_requests", "ticket_id", "INTEGER"),
+            ("guest_requests", "due_at", "TEXT"),
+            ("guest_requests", "alerted_at", "TEXT"),
+            ("guest_requests", "done_note", "TEXT NOT NULL DEFAULT ''"),
+            ("hotels", "request_minutes", "INTEGER NOT NULL DEFAULT 20")):
+        if col not in _columns(conn, table):
+            conn.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                         % (table, col, decl))
+
+
+SCHEMA_VERSION = 15
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1210,7 +1229,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (11, [_m11_mail_delivery]),
               (12, [_m12_day_reports]),
               (13, [_m13_remark_place]),
-              (14, [_m14_no_two_factor])]
+              (14, [_m14_no_two_factor]),
+              (15, [_m15_guest_requests])]
 
 
 def _columns(conn, table):

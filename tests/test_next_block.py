@@ -221,6 +221,49 @@ class NextBlockTest(unittest.TestCase):
                                   "zone:%d" % pool)
 
 
+    def test_guest_request_reaches_the_doer(self):
+        from bellmanboard import guestreq
+        fos = self.a("fos")
+        room = self.board["103"]["room_id"]
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "rooms")
+        gid = guestreq.create(self.conn, fos, "Two extra towels", room,
+                              "person:%d" % self.ids["maria"])
+        self.assertIn(gid, [g["id"] for g in guestreq.for_housekeeper(
+            self.conn, maria)])
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=?",
+            (self.ids["maria"],)).fetchone()[0], 1)
+        guestreq.finish(self.conn, maria, gid)
+        g = self.conn.execute("SELECT * FROM guest_requests WHERE id=?",
+                              (gid,)).fetchone()
+        self.assertEqual(g["status"], "done")
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=? AND text "
+            "LIKE 'Done by%'", (self.ids["fos"],)).fetchone()[0], 1)
+        # to maintenance -> a ticket; closing it closes the request
+        gid2 = guestreq.create(self.conn, fos, "TV remote dead", room,
+                               "team:maintenance")
+        tid = self.conn.execute("SELECT ticket_id FROM guest_requests WHERE "
+                                "id=?", (gid2,)).fetchone()[0]
+        self.assertTrue(tid)
+        services.work_ticket(self.conn, self.a("gm"), tid, "closed")
+        self.assertEqual(self.conn.execute(
+            "SELECT status FROM guest_requests WHERE id=?",
+            (gid2,)).fetchone()[0], "done")
+        # FOS can close a request now; late requests alert once
+        gid3 = guestreq.create(self.conn, fos, "Late check-out 14:00", room)
+        clock.set_now(clock.now_utc() + __import__("datetime").timedelta(
+            minutes=25))
+        self.assertEqual(guestreq.alert_overdue(self.conn), 1)
+        self.assertEqual(guestreq.alert_overdue(self.conn), 0)
+        guestreq.finish(self.conn, fos, gid3)
+        # another hotel's person is refused
+        with self.assertRaises(LookupError):
+            guestreq.create(self.conn, fos, "x", None,
+                            "person:%d" % self.ids["fom_b"])
+
+
 class PhoneScreensTest(unittest.TestCase):
     def setUp(self):
         self.conn, self.ids = make_fixture()

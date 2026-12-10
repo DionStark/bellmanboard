@@ -726,50 +726,62 @@ def page_guest_requests(req):
     show_done = req.query.get("all") == "1"
     rows = services.list_guest_requests(conn, acc, show_done)
     can_manage = roles_mod.has_cap(acc, "guest_requests.manage")
-    people = services.people_for_assignment(
-        conn, acc, [r for r in roles_mod.hotel_roles()
-                    if r not in roles_mod.NO_PANEL]) if can_manage else []
+    from . import guestreq
+    from .mobilepages import _request_line, _send_to_select
+    send_sel = _send_to_select(conn, acc, blank=_("Send to…")) \
+        if can_manage else ""
     out = []
     for g in rows:
         acts = []
         if can_manage and g["status"] != "done":
             acts.append(
-                '<form method="post" action="/guest-requests/assign" '
+                '<form method="post" action="/guest-requests/send" '
                 'class="inline">%s<input type="hidden" name="id" value="%d">'
-                '<select name="person">%s</select> <button class="btn small" '
-                'type="submit">%s</button></form>'
-                % (csrf_field(acc), g["id"], options(
-                    [(p["id"], "%s (%s)" % (p["full_name"],
-                                            roles_mod.title(p["role"])))
-                     for p in people], g["assignee_id"], _("Nobody")),
-                   esc(_("Assign"))))
+                '%s <button class="btn small" type="submit">%s</button>'
+                '</form>' % (csrf_field(acc), g["id"], send_sel,
+                             esc(_("Send"))))
+        if guestreq.can_finish(conn, acc, g):
             acts.append(post_button(acc, "/guest-requests/status",
                                     {"id": g["id"], "status": "done"},
                                     _("Done"), "btn small navy"))
+        if can_manage and g["status"] != "done":
             acts.append(post_button(acc, "/guest-requests/delete",
                                     {"id": g["id"]}, _("Delete"),
                                     "btn small danger"))
         colour = {"new": "amber", "in_progress": "blue",
                   "done": "green"}[g["status"]]
+        if guestreq.is_overdue(g):
+            colour = "red"
+        _chip, sub = _request_line(conn, acc, g)
         out.append('<div class="q-row">%s<div class="q-main"><h4>%s</h4>'
-                   '<p>%s %s · %s · %s</p></div><div class="q-actions">%s'
-                   '</div></div>'
-                   % (pill(_(g["status"].replace("_", " ")), colour),
-                      esc(g["text"]), esc(_("Room")),
-                      esc(g["room_number"] or "—"), esc(g["creator_name"]),
-                      esc(g["assignee_name"] or _("nobody assigned")),
-                      "".join(acts)))
+                   '<p>%s</p></div><div class="q-actions">%s</div></div>'
+                   % (pill(_("Late") if colour == "red" else
+                           _(g["status"].replace("_", " ")), colour),
+                      esc(g["text"]), esc(sub), "".join(acts)))
     create = ""
     if roles_mod.has_cap(acc, "guest_requests.create"):
         rooms = services.list_rooms(conn, acc)
         create = card(
-            '<form method="post" action="/guest-requests/create">%s%s%s'
+            '<form method="post" action="/guest-requests/create">%s%s%s%s'
             '<button class="btn gold" type="submit">%s</button></form>'
             % (csrf_field(acc), field(_("Request"), '<input name="text" '
                                       'required maxlength="1000">'),
                field(_("Room"), '<select name="room">%s</select>' % options(
                    [(r["id"], r["number"]) for r in rooms], blank="—")),
+               field(_("Send to"), _send_to_select(
+                   conn, acc, blank=_("Nobody yet (front desk decides)"))),
                esc(_("Add request"))), _("New guest request"))
+    if roles_mod.has_cap(acc, "settings.manage"):
+        create += card(
+            '<form method="post" action="/guest-requests/minutes" class="'
+            'inline">%s<input type="number" name="minutes" min="5" max="1440"'
+            ' value="%d" style="width:90px"> <button class="btn small" type='
+            '"submit">%s</button></form>' % (
+                csrf_field(acc), guestreq.answer_minutes(conn,
+                                                         acc["hotel_id"]),
+                esc(_("Save"))), _("Time to answer, minutes"),
+            _("After this time a request not done is Late and the managers "
+              "get an alert."))
     toggle = '<a class="btn small" href="/guest-requests%s">%s</a>' % (
         "" if show_done else "?all=1",
         esc(_("Hide done") if show_done else _("Show done")))
@@ -780,8 +792,9 @@ def page_guest_requests(req):
 
 
 def act_gr_create(req):
-    services.create_guest_request(req.conn, req.account, req.f("text"),
-                                  req.f("room") or None)
+    from . import guestreq
+    guestreq.create(req.conn, req.account, req.f("text"),
+                    req.f("room") or None, req.f("target"))
     raise Redirect("/guest-requests", ("ok", _("Request added.")))
 
 
@@ -792,9 +805,25 @@ def act_gr_assign(req):
 
 
 def act_gr_status(req):
-    services.set_guest_request_status(req.conn, req.account, req.f("id"),
-                                      req.f("status"))
+    from . import guestreq
+    if req.f("status") == "done":
+        guestreq.finish(req.conn, req.account, req.f("id"))
+    else:
+        services.set_guest_request_status(req.conn, req.account, req.f("id"),
+                                          req.f("status"))
     raise Redirect("/guest-requests")
+
+
+def act_gr_send(req):
+    from . import guestreq
+    guestreq.send_to(req.conn, req.account, req.f("id"), req.f("target"))
+    raise Redirect("/guest-requests", ("ok", _("Sent.")))
+
+
+def act_gr_minutes(req):
+    from . import guestreq
+    guestreq.set_answer_minutes(req.conn, req.account, req.f("minutes"))
+    raise Redirect("/guest-requests", ("ok", _("Saved.")))
 
 
 def act_gr_delete(req):
@@ -2644,7 +2673,11 @@ def register(app):
             act_gr_create)
     app.add(P, "/guest-requests/assign", hp + "guest_requests.manage",
             act_gr_assign)
-    app.add(P, "/guest-requests/status", hp + "guest_requests.manage",
+    app.add(P, "/guest-requests/send", hp + "guest_requests.manage",
+            act_gr_send)
+    app.add(P, "/guest-requests/minutes", hp + "settings.manage",
+            act_gr_minutes)
+    app.add(P, "/guest-requests/status", hp + "guest_requests.view",
             act_gr_status)
     app.add(P, "/guest-requests/delete", hp + "guest_requests.manage",
             act_gr_delete)

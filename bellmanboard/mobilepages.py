@@ -875,36 +875,63 @@ def act_ticket_new(req):
 
 # -------------------------------------------------------- guest requests
 
+def _send_to_select(conn, acc, name="target", blank=None):
+    from . import guestreq
+    teams, people = guestreq.recipients(conn, acc)
+    out = '<option value="">%s</option>' % esc(blank or _("Choose…"))
+    if teams:
+        out += '<optgroup label="%s">%s</optgroup>' % (esc(_("Teams")), "".join(
+            '<option value="%s">%s</option>' % (esc(v), esc(_(t)))
+            for v, t in teams))
+    if people:
+        out += '<optgroup label="%s">%s</optgroup>' % (esc(_("People")), "".join(
+            '<option value="%s">%s · %s</option>' % (esc(v), esc(n),
+                                                     esc(_(r)))
+            for v, n, r in people))
+    return '<select name="%s">%s</select>' % (name, out)
+
+
+def _request_line(conn, acc, g):
+    from . import guestreq
+    to = guestreq.to_label(g)
+    to = _(to) if to else (g["assignee_name"] or _("nobody yet"))
+    late = guestreq.is_overdue(g)
+    chip = ('<span class="chip red">%s</span>' % esc(_("Late")) if late else
+            '<span class="chip blue">%s</span>' % esc(_("In progress"))
+            if g["status"] == "in_progress" else
+            '<span class="chip amber">%s</span>' % esc(_("New")))
+    due = (" · " + _("answer by %s") % _hm(conn, acc, g["due_at"])) \
+        if g["due_at"] and g["status"] != "done" else ""
+    return chip, "%s%s · %s → %s%s" % (
+        ("%s %s · " % (_("Room"), g["room_number"])) if g["room_number"]
+        else "", g["creator_name"], _hm(conn, acc, g["created_at"]), to, due)
+
+
 def page_requests(req):
+    from . import guestreq
     acc, conn = req.account, req.conn
     rows = services.list_guest_requests(conn, acc)
     manage = _can(acc, "guest_requests.manage")
     items = []
     for g in rows:
-        chip = ('<span class="chip blue">%s</span>' % esc(_("In progress"))
-                if g["status"] == "in_progress" else
-                '<span class="chip amber">%s</span>' % esc(_("New")))
+        chip, sub = _request_line(conn, acc, g)
         btns = ""
-        if manage:
-            if g["status"] == "new":
-                btns += _post(acc, "/m/requests/status", _("Take it"),
-                              "btn sm", {"id": g["id"],
-                                         "status": "in_progress"})
+        if manage and g["status"] == "new" and not g["team"] and \
+                not g["assignee_id"]:
+            btns += _post(acc, "/m/requests/status", _("Take it"),
+                          "btn sm", {"id": g["id"], "status": "in_progress"})
+        if guestreq.can_finish(conn, acc, g):
             btns += _post(acc, "/m/requests/status", _("Done"),
                           "btn sm green", {"id": g["id"], "status": "done"})
         items.append(
             '<div class="item"><div>%s %s</div><div class="muted small">%s'
-            '</div>%s</div>' % (chip, esc(g["text"]), esc("%s%s · %s%s" % (
-                ("%s %s · " % (_("Room"), g["room_number"]))
-                if g["room_number"] else "", g["creator_name"],
-                _hm(conn, acc, g["created_at"]),
-                (" · " + g["assignee_name"]) if g["assignee_name"] else "")),
-                ('<div class="two" style="margin-top:8px">%s</div>' % btns)
-                if btns else ""))
+            '</div>%s</div>' % (chip, esc(g["text"]), esc(sub),
+                                ('<div class="two" style="margin-top:8px">%s'
+                                 '</div>' % btns) if btns else ""))
     new = ""
     if _can(acc, "guest_requests.create"):
         new = ('<form method="post" action="/m/requests" class="card pad" '
-               'style="display:flex;flex-direction:column;gap:12px">%s%s%s'
+               'style="display:flex;flex-direction:column;gap:12px">%s%s%s%s'
                '<button class="btn gold" type="submit">%s</button></form>'
                % (csrf_field(acc), field(_("New request"), '<input type="'
                                          'text" name="text" maxlength="1000"'
@@ -913,6 +940,8 @@ def page_requests(req):
                                                  "check-out…"))),
                   field(_("Room"), '<select name="room">%s</select>'
                         % _rooms_options(conn, acc, req.query.get("room"))),
+                  field(_("Send to"), _send_to_select(
+                      conn, acc, blank=_("Nobody yet (front desk decides)"))),
                   esc(_("Add"))))
     body = new + '<div class="card list">%s</div>' % (
         "".join(items) or _empty(_("No open guest requests.")))
@@ -922,19 +951,24 @@ def page_requests(req):
 
 
 def act_request_new(req):
-    services.create_guest_request(req.conn, req.account, req.f("text"),
-                                  req.f("room") or None)
+    from . import guestreq
+    guestreq.create(req.conn, req.account, req.f("text"),
+                    req.f("room") or None, req.f("target"))
     raise Redirect("/m/requests", ("ok", _("Request added.")))
 
 
 def act_request_status(req):
+    from . import guestreq
     acc = req.account
     if req.f("status") == "in_progress":
+        services.require_cap(acc, "guest_requests.manage")
         services.assign_guest_request(req.conn, acc, req.f("id"), acc["id"])
+    elif req.f("status") == "done":
+        guestreq.finish(req.conn, acc, req.f("id"), req.f("note"))
     else:
-        services.set_guest_request_status(req.conn, acc, req.f("id"),
-                                          req.f("status"))
-    raise Redirect("/m/requests", ("ok", _("Saved.")))
+        raise ValueError("bad status")
+    back = "/hk" if acc["role"] in roles_mod.NO_PANEL else "/m/requests"
+    raise Redirect(back, ("ok", _("Saved.")))
 
 
 # --------------------------------------------------------- notifications
@@ -1283,8 +1317,7 @@ def register(app):
     app.add(P, "/m/tickets/new", "HOTEL:tickets.create", act_ticket_new)
     app.add(G, "/m/requests", "HOTEL:guest_requests.view", page_requests)
     app.add(P, "/m/requests", "HOTEL:guest_requests.create", act_request_new)
-    app.add(P, "/m/requests/status", "HOTEL:guest_requests.manage",
-            act_request_status)
+    app.add(P, "/m/requests/status", "AUTH", act_request_status)
     app.add(G, "/m/notes", "AUTH", page_notes)
     app.add(G, "/m/audit", "HOTEL:nightaudit.view", page_audit)
     app.add(P, "/m/audit/start", "HOTEL:nightaudit.perform", act_audit_start)

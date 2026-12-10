@@ -1415,8 +1415,9 @@ def work_ticket(conn, account, ticket_id, new_status):
             (today(conn, account), today(conn, account), ticket["id"]))
         _log(conn, account, today(conn, account), "ticket_closed",
              ticket["room_id"], details=ticket["title"])
-        from . import remarks
+        from . import guestreq, remarks
         remarks.on_ticket_closed(conn, account, ticket["id"])
+        guestreq.on_ticket_closed(conn, account, ticket["id"])
         _emit(conn, account["hotel_id"], "ticket.closed",
               {"id": ticket["id"],
                "room": _room_number(conn, ticket["room_id"])})

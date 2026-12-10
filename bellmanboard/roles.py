@@ -163,6 +163,7 @@ ROLE_CAPS = {
         "dnd.manage", "tickets.view", "tickets.create", "daylog.view",
         "handover.view", "handover.comment", "announcements.view",
         "guest_requests.view", "guest_requests.create",
+        "guest_requests.manage",          # owner, 09.12: FOS closes them
         "incidents.view", "incidents.manage", "rounds.view",
         "rounds.perform", "nightaudit.view", "nightaudit.perform",
         "remarks.send",

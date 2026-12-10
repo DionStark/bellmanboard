@@ -137,8 +137,19 @@ def _remark_cards(req):
     if acc is None or acc.get("role") not in roles_mod.NO_PANEL or \
             req.path != "/hk":
         return ""
-    from . import remarks
+    from . import guestreq, remarks
     out = []
+    for g in guestreq.for_housekeeper(req.conn, acc):
+        out.append(
+            '<div class="card pad" style="display:flex;flex-direction:column;'
+            'gap:10px;border-color:#2f5aa8"><div><b>%s</b> %s</div>%s</div>'
+            % (esc(_("Guest request%s:") % ((" · " + _("room %s")
+                                              % g["room_number"])
+                                             if g["room_number"] else "")),
+               esc(g["text"]), _post(acc, "/m/requests/status", _("Done"),
+                                     "btn green", {"id": g["id"],
+                                                   "status": "done"},
+                                     "check")))
     for r in req.conn.execute(
             "SELECT m.*, rm.number FROM remarks m JOIN day_rooms d ON "
             "d.id=m.day_room_id JOIN rooms rm ON rm.id=d.room_id WHERE "
@@ -304,8 +315,11 @@ def _signature(conn, acc):
     open_remarks = conn.execute(
         "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM remarks WHERE "
         "assignee_id=? AND status='open'", (acc["id"],)).fetchone()
+    from . import guestreq
+    reqs = guestreq.for_housekeeper(conn, acc)
     parts = ["n%d" % (notes[0]["id"] if notes else 0),
              "m%d.%d" % (open_remarks[0], open_remarks[1]),
+             "g" + ",".join(str(g["id"]) for g in reqs),
              str(shift["id"]) if shift else "-",
              shift["activity"] if shift else "",
              "b" if shift and hk.open_break(conn, shift) else ""]
