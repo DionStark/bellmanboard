@@ -5,6 +5,7 @@ Night Auditor rights and checklist, photo remarks (maintenance ->
 ticket, housekeeper -> redo, fixed with a photo, other hotel refused),
 and that the phone screens open for the roles that need them."""
 import os
+import re
 import sys
 import unittest
 
@@ -269,6 +270,25 @@ class PhoneScreensTest(unittest.TestCase):
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like "
                           "Mac OS X) Mobile/15E148"})
         self.assertEqual(h.get("Location"), "/m")
+
+    def test_housekeeper_sees_her_photos(self):
+        """Owner 09.12: the photo slots showed a tick, not the picture."""
+        maria = acct(self.conn, self.ids["maria"])
+        hk.start_shift(self.conn, maria, "rooms")
+        room, _mode = hk.current(self.conn, maria)
+        hk.start_room(self.conn, maria, room["id"])
+        c = Client(self.port)
+        c.login("maria")
+        c.request("GET", "/hk")
+        st, _b, _h, _d = c.upload("/hk/room/photos", {"id": room["id"]},
+                                  {"photos": ("a.jpg", JPEG)})
+        st, body, _h, _d = c.request("GET", "/hk")
+        m = re.search(r'/hk/photo/(\d+)', body)
+        self.assertIsNotNone(m)
+        self.assertEqual(c.request("GET", m.group(0))[0], 200)
+        anna = Client(self.port)
+        anna.login("anna")
+        self.assertEqual(anna.request("GET", m.group(0))[0], 404)
 
     def test_remark_through_the_phone_form(self):
         c = self.client("ehk@test.example")

@@ -450,11 +450,52 @@ def act_shift_start(req):
 
 # --------------------------------------------------------------- rooms
 
-def _slots(n, total):
-    return '<div class="slots">%s</div>' % "".join(
-        '<div class="slot on"><span>%s</span></div>' % ic("check", 15)
-        if i < n else '<div class="slot">%s</div>' % ic("cam", 24)
-        for i in range(total))
+def _slots(n, total, urls=None):
+    """Photo slots: the real pictures already taken (owner, 09.12: a
+    green tick on a grey square showed nothing), then empty slots."""
+    urls = list(urls or [])
+    out = []
+    for i in range(max(total, len(urls))):
+        if i < len(urls):
+            out.append('<a class="slot on" href="%s" target="_blank" rel='
+                       '"noopener" style="background:#c7d2e4 url(%s) center/'
+                       'cover no-repeat"><span>%s</span></a>'
+                       % (esc(urls[i]), esc(urls[i]), ic("check", 15)))
+        elif i < n:
+            out.append('<div class="slot on"><span>%s</span></div>'
+                       % ic("check", 15))
+        else:
+            out.append('<div class="slot">%s</div>' % ic("cam", 24))
+    return '<div class="slots">%s</div>' % "".join(out)
+
+
+def _room_photo_urls(conn, day_room_id, phase):
+    return ["/hk/photo/%d" % r["id"] for r in conn.execute(
+        "SELECT id FROM clean_photos WHERE day_room_id=? AND phase=? AND "
+        "attempt=(SELECT returned_count FROM day_rooms WHERE id=?) ORDER BY "
+        "id", (day_room_id, phase, day_room_id))]
+
+
+def hk_photo(req):
+    """A housekeeper sees the photos of her own room (no photos.view)."""
+    acc, conn = req.account, req.conn
+    row = conn.execute(
+        "SELECT p.* FROM clean_photos p JOIN day_rooms d ON d.id="
+        "p.day_room_id WHERE p.id=? AND p.hotel_id=? AND (p.uploaded_by=? "
+        "OR d.assignee_id=?)", (req.int_param("id"), acc["hotel_id"],
+                                acc["id"], acc["id"])).fetchone()
+    if row is None:
+        raise LookupError("photo")
+    import os
+    path = os.path.join(req.h.server.app.storage_dir,
+                        os.path.basename(row["stored_name"]))
+    if not os.path.isfile(path):
+        raise LookupError("missing")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return Response(data, 200, row["content_type"],
+                    {"Content-Disposition": "inline",
+                     "Cache-Control": "private, max-age=3600"})
 
 
 def _photo_form(acc, room_id, label, room_label="", step=""):
@@ -571,7 +612,9 @@ def _rooms(req, shift):
                 '%s</h1><p class="muted" style="margin:6px 0 16px">%s</p>%s%s'
                 '</div><p class="muted" style="margin:0 4px">%s</p>'
                 % (chips, esc(title), esc(_("%d of 3 taken") % n),
-                   _slots(n, 3), _photo_form(
+                   _slots(n, 3, _room_photo_urls(
+                       conn, room["id"], "before" if before else "after")),
+                   _photo_form(
                        acc, room["id"], _("Take photo"),
                        _("Room %s") % room["number"],
                        _("Before") if before else _("After")), esc(hint)))
@@ -1575,6 +1618,7 @@ def register(app):
 
 
 def _register(app):
+    app.add(G, r"/hk/photo/(?P<id>\d+)", CAP, hk_photo)
     app.add(G, "/hk/state", CAP, page_state)
     app.add(G, "/hk/found", CAP, page_found)
     app.add(P, "/hk/found", CAP, act_found)

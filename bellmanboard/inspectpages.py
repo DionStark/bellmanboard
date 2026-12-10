@@ -110,7 +110,9 @@ def page_room(req):
             'bottom:10px">%s</div><div class="slots">%s</div></div>'
             % (esc(_("Housekeeper's photos")), gallery)) if gallery else "",
            esc(_("Your check")), esc(_("%d photos taken") % taken),
-           _slots(min(taken, 3), 3),
+           _slots(min(taken, 3), 3, ["/photos/file/%d" % p["id"] for p in
+                                     services.inspection_photos(
+                                         conn, room["id"])]),
            '<form method="post" action="/inspect/photo" enctype="multipart/'
            'form-data" data-photos="1" data-autosend="1" data-step="%s" '
            'data-label="%s" style="display:flex;flex-direction:'
