@@ -25,10 +25,13 @@ Mark a line done with the test name.
       broken by hand, disk filled on a test disk, service stopped).
       Done: tools/qa_built_care.py §1 (watchdog verified sandboxed;
       live-fire on production is not permitted by the test rules).
-- [ ] Photo metadata: real iPhone / Android photos with GPS — the stored
+- [x] Photo metadata: real iPhone / Android photos with GPS — the stored
       file has no GPS, still opens everywhere.
-      Pipeline verified with synthetic GPS files:
-      tools/qa_built_care.py §2. Real-device photos still outstanding.
+      Done: tools/qa_built_care.py §2 (synthetic GPS files) plus a real
+      iPhone 15 Pro Max photo through bellmanboard.imagemeta.strip
+      (2026-12-09): all EXIF removed, pixels byte-identical. The shared
+      copy of that photo arrived without GPS (iOS share sheet), so GPS
+      removal itself rests on the synthetic GPS files.
 - [x] Month simulator: 30 days, then statistics, daily reports and
       timesheets agree with each other.
       Done: tools/qa_built_care.py §3.
@@ -66,13 +69,14 @@ Mark a line done with the test name.
       never offered nor accepted (forged form value); remark photo URLs
       of another hotel answer 404.
       Done: tools/qa_nb_remarks.py §2.
-- [ ] Remarks to any place / department: every department with and
+- [x] Remarks to any place / department: every department with and
       without people (hidden when empty); Public areas / Laundry follow
       who is on that activity now (switching activity mid-shift moves the
       remark to the new team); zone of another hotel refused (forged
       value); "where exactly" text 120+ chars; French labels.
-      Issue #1 fixed: "where exactly" kept up to 300 chars
-      (tools/qa_nb_remarks.py §3; everything else in §3 passed).
+      Done: tools/qa_nb_remarks.py §3. Issue #1 fixed by Claude (limit
+      raised to 300, commit 5bca46d); Miko retest 2026-12-09: §3.4
+      passes, 130 chars stored in full.
 - [x] Remark photos through the phone queue: offline, duplicate sends
       (one remark only), session ended while queued.
       Done: tools/qa_nb_remarks.py §4.
