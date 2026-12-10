@@ -10,6 +10,7 @@ Every minute it runs the due jobs; each job records its last run in
   webhooks      -- deliver queued webhook messages
   mail          -- send queued e-mail over SMTP (retries with backoff)
   day_report    -- the GM's daily summary at each hotel's set time
+  report_schedules -- report templates on a schedule, sent up the pyramid
   housekeeping  -- purge expired sessions / challenges / reset links
   backup        -- daily backup of database + photos/reports (rotation 14)
   backup_check  -- daily full restore check of the newest backup
@@ -27,7 +28,7 @@ from datetime import timedelta
 
 from . import auth, backup as backup_mod, clock, db, hk, integrations
 from . import diskcare, hotelcheck, hotelinfo, mailer, modules, opsconsole, pms, services
-from . import guestreq, insights, staffing
+from . import guestreq, insights, reports, staffing
 
 
 def _mark(conn, job, status, detail=""):
@@ -80,6 +81,8 @@ def run_once(db_path, backup_dir, storage_dir=None):
             ("photo_retention", 60, lambda: services.purge_old_photos(
                 conn, storage_dir) if storage_dir else 0),
             ("guest_requests_late", 0, lambda: guestreq.alert_overdue(conn)),
+            ("report_schedules", 0, lambda: reports.run_scheduled(
+                conn, storage_dir) if storage_dir else 0),
             ("long_pauses", 0, lambda: insights.alert_long_pauses(conn)),
             ("idle_shifts", 0, lambda: sum(
                 hk.close_idle_shifts(conn, h) for h in hotels)),

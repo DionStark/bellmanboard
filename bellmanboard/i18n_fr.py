@@ -1467,3 +1467,37 @@ FR_EXTRA.update({
     "not switched on": "non activée",
     "on": "activée",
 })
+
+# Report templates list (owner tasks 09.12 evening, road map item 5).
+FR_EXTRA.update({
+    "%d rows no data": "%d lignes sans données",
+    "Add a template": "Ajouter un modèle",
+    "Custom dates": "Dates libres",
+    "Daily": "Chaque jour",
+    "Delete template": "Supprimer le modèle",
+    "Delete this template for good. Past reports stay.":
+        "Supprimer ce modèle pour de bon. Les rapports passés restent.",
+    "Generate on a schedule": "Générer selon un horaire",
+    "Last reports": "Derniers rapports",
+    "Monthly": "Chaque mois",
+    "My templates": "Mes modèles",
+    "New sample of a finished report": "Nouvel exemple de rapport terminé",
+    "No templates yet. Add one at the bottom of this page.":
+        "Aucun modèle pour l'instant. Ajoutez-en un au bas de cette page.",
+    "Not generated yet.": "Pas encore généré.",
+    "Rename": "Renommer",
+    "Rename, new sample, schedule, delete":
+        "Renommer, nouvel exemple, horaire, supprimer",
+    "Replace sample": "Remplacer l'exemple",
+    "Sample replaced. Check the rows and their metrics.":
+        "Exemple remplacé. Vérifiez les lignes et leurs mesures.",
+    "Save schedule": "Enregistrer l'horaire",
+    "Template deleted. Past reports stay.":
+        "Modèle supprimé. Les rapports passés restent.",
+    "This month": "Ce mois-ci",
+    "Tick the box to confirm the deletion.":
+        "Cochez la case pour confirmer la suppression.",
+    "Weekly": "Chaque semaine",
+    "Yesterday": "Hier",
+    "all rows filled": "toutes les lignes remplies",
+})

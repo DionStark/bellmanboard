@@ -544,7 +544,24 @@ its own two-factor applies. Lockout after failed passwords stays.
    custom) → finished xlsx + e-mail; "no data" rows highlighted; last
    reports per template; rename, replace sample, **delete** (with
    confirmation; past reports stay; logged), roles, schedule; the upload
-   form folded at the bottom ("Add a template").
+   form folded at the bottom ("Add a template"). **Built (Miko,
+   09.12):** Reports now opens with "My templates"; each template card
+   carries Generate with a period choice (today, yesterday, this week,
+   this month, custom dates), its last three reports with the no-data
+   rows counted on an amber pill (green when every row filled) and a
+   download link, the role assignment and row mapping as before, plus
+   a care drawer: rename, replace sample (the layout is re-learned,
+   name/roles/history stay), a schedule (off / daily / weekly /
+   monthly) and delete behind a confirmation tick. Deletion is soft
+   (migration 18 adds `deleted_at`, `schedule`, `schedule_slot`):
+   the template leaves every list, past reports stay downloadable,
+   and the deletion is written to the audit log
+   (`report_template_deleted`). A new scheduler job
+   `report_schedules` generates a due template for the period that
+   just ended, as its creator, and sends it up the pyramid (the
+   e-mail delivery); the slot key stored on the template makes it
+   idempotent. The upload form is folded at the bottom under "Add a
+   template". Covered by `tests/test_owner_0912b.py`.
 8. Cleaning standards in Settings stay as they are.
 
 Weekly usage limit was nearly used up on 09.12; continue after it resets.

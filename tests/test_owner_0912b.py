@@ -199,6 +199,90 @@ class Owner0912bTest(unittest.TestCase):
         self.assertEqual(c.post("/admin/connect/create",
                                 {"name": "Nope"})[0], 403)
 
+    # --------------------------------- item 5: report templates list
+    SAMPLE = b"Rooms cleaned,42\nAverage clean,31\n"
+
+    def _template(self):
+        from bellmanboard import reports
+        return reports.create_template(self.conn, self.a("gm"), "Weekly",
+                                       "sample.csv", self.SAMPLE)
+
+    def test_template_rename_replace_delete(self):
+        from bellmanboard import reports
+        gm = self.a("gm")
+        tid = self._template()
+        reports.rename_template(self.conn, gm, tid, "Weekly board")
+        row = self.conn.execute("SELECT * FROM report_templates WHERE "
+                                "id=?", (tid,)).fetchone()
+        self.assertEqual(row["name"], "Weekly board")
+        reports.replace_sample(self.conn, gm, tid,
+                               "new.csv", b"Tickets closed,7\n")
+        row = self.conn.execute("SELECT * FROM report_templates WHERE "
+                                "id=?", (tid,)).fetchone()
+        self.assertEqual(row["source_name"], "new.csv")
+        self.assertIn("Tickets closed", row["layout"])
+        # a run made before the deletion stays and stays downloadable
+        import tempfile
+        run_id = reports.generate(self.conn, gm, tid, "2026-12-01",
+                                  "2026-12-07", tempfile.mkdtemp())
+        reports.delete_template(self.conn, gm, tid)
+        names = [t["name"] for t in reports.visible_templates(
+            self.conn, gm)]
+        self.assertNotIn("Weekly board", names)
+        runs = reports.runs_for(self.conn, gm)
+        self.assertIn(run_id, [r["id"] for r in runs])
+        got = reports.get_run_for_download(self.conn, gm, run_id)
+        self.assertEqual(got["id"], run_id)
+        # a manager of another hotel cannot touch it
+        with self.assertRaises(Exception):
+            reports.rename_template(self.conn, self.a("gm_b"), tid, "X")
+
+    def test_template_schedule_runs_once_per_slot(self):
+        from bellmanboard import reports
+        from datetime import datetime, timezone
+        gm = self.a("gm")
+        tid = self._template()
+        reports.set_template_schedule(self.conn, gm, tid, "daily")
+        clock.set_now(datetime(2026, 12, 8, 18, 0, tzinfo=timezone.utc))
+        import tempfile
+        storage = tempfile.mkdtemp()
+        self.assertEqual(reports.run_scheduled(self.conn, storage), 1)
+        self.assertEqual(reports.run_scheduled(self.conn, storage), 0)
+        run = self.conn.execute("SELECT * FROM report_runs WHERE "
+                                "template_id=?", (tid,)).fetchone()
+        self.assertEqual(run["period_from"], "2026-12-07")
+        self.assertEqual(run["period_to"], "2026-12-07")
+
+    def test_reports_page_and_delete_flow(self):
+        tid = self._template()
+        c = Client(self.port)
+        self.assertEqual(c.login("gm@test.example")[0], 303)
+        st, body, _h, _d = c.request("GET", "/reports")
+        self.assertEqual(st, 200)
+        self.assertIn("My templates", body)
+        self.assertIn("Add a template", body)
+        self.assertIn('name="period"', body)
+        # generate with a named period
+        st = c.post("/reports/generate",
+                    {"id": tid, "period": "today"})[0]
+        self.assertEqual(st, 303)
+        # delete needs the confirmation tick, and writes the audit log
+        st = c.post("/reports/delete", {"id": tid})[0]
+        self.assertEqual(st, 303)
+        self.assertEqual(self.conn.execute(
+            "SELECT deleted_at FROM report_templates WHERE id=?",
+            (tid,)).fetchone()[0], "")
+        st = c.post("/reports/delete",
+                    {"id": tid, "confirm": "1"})[0]
+        self.assertEqual(st, 303)
+        self.assertNotEqual(self.conn.execute(
+            "SELECT deleted_at FROM report_templates WHERE id=?",
+            (tid,)).fetchone()[0], "")
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT 1 FROM audit_log WHERE action="
+            "'report_template_deleted' AND target=?",
+            (str(tid),)).fetchone())
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],

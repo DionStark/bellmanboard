@@ -158,13 +158,105 @@ def visible_templates(conn, account):
     services.require_cap(account, "reports.view")
     if roles_mod.has_cap(account, "reports.manage_templates"):
         return conn.execute(
-            "SELECT * FROM report_templates WHERE hotel_id=? ORDER BY "
-            "active DESC, name", (account["hotel_id"],)).fetchall()
+            "SELECT * FROM report_templates WHERE hotel_id=? AND "
+            "deleted_at='' ORDER BY active DESC, name",
+            (account["hotel_id"],)).fetchall()
     return conn.execute(
         "SELECT t.* FROM report_templates t JOIN report_template_roles r "
         "ON r.template_id = t.id WHERE t.hotel_id=? AND t.active=1 "
-        "AND r.role=? ORDER BY t.name",
+        "AND t.deleted_at='' AND r.role=? ORDER BY t.name",
         (account["hotel_id"], account["role"])).fetchall()
+
+
+def rename_template(conn, account, template_id, name):
+    services.require_cap(account, "reports.manage_templates")
+    tpl = services._row(conn, "report_templates", template_id,
+                        account["hotel_id"])
+    conn.execute("UPDATE report_templates SET name=? WHERE id=?",
+                 (services._text(name, 120, "name"), tpl["id"]))
+    conn.commit()
+
+
+def replace_sample(conn, account, template_id, filename, data):
+    """Learn the layout again from a new sample; the name, the role
+    assignments and the past reports stay as they are."""
+    services.require_cap(account, "reports.manage_templates")
+    tpl = services._row(conn, "report_templates", template_id,
+                        account["hotel_id"])
+    layout = learn_layout(filename, data)
+    conn.execute(
+        "UPDATE report_templates SET layout=?, source_name=? WHERE id=?",
+        (json.dumps(layout), os.path.basename(filename or "")[:120],
+         tpl["id"]))
+    conn.commit()
+
+
+SCHEDULES = ("", "daily", "weekly", "monthly")
+
+
+def set_template_schedule(conn, account, template_id, schedule):
+    services.require_cap(account, "reports.manage_templates")
+    tpl = services._row(conn, "report_templates", template_id,
+                        account["hotel_id"])
+    if schedule not in SCHEDULES:
+        raise ValueError("unknown schedule")
+    conn.execute("UPDATE report_templates SET schedule=? WHERE id=?",
+                 (schedule, tpl["id"]))
+    conn.commit()
+
+
+def delete_template(conn, account, template_id):
+    """Soft delete: the template leaves every list, its past reports
+    stay and stay downloadable (owner decision 09.12, item 7)."""
+    services.require_cap(account, "reports.manage_templates")
+    tpl = services._row(conn, "report_templates", template_id,
+                        account["hotel_id"])
+    conn.execute("UPDATE report_templates SET deleted_at=? WHERE id=?",
+                 (clock.iso(), tpl["id"]))
+    conn.commit()
+
+
+def run_scheduled(conn, storage_dir):
+    """Scheduler job: generate every due scheduled template for the
+    period that just ended, as its creator, and send it up the
+    pyramid.  Idempotent per slot (the slot key is stored on the
+    template before the run is made)."""
+    from datetime import timedelta
+    made = 0
+    for tpl in conn.execute(
+            "SELECT * FROM report_templates WHERE active=1 AND "
+            "deleted_at='' AND schedule!=''").fetchall():
+        today = clock.hotel_now(conn, tpl["hotel_id"]).date()
+        if tpl["schedule"] == "daily":
+            slot = today.isoformat()
+            period = (today - timedelta(days=1), today - timedelta(days=1))
+        elif tpl["schedule"] == "weekly":
+            monday = today - timedelta(days=today.weekday())
+            slot = "w" + monday.isoformat()
+            period = (monday - timedelta(days=7), monday - timedelta(days=1))
+        else:                                   # monthly
+            first = today.replace(day=1)
+            slot = "m" + first.isoformat()
+            last = first - timedelta(days=1)
+            period = (last.replace(day=1), last)
+        if tpl["schedule_slot"] == slot:
+            continue
+        conn.execute("UPDATE report_templates SET schedule_slot=? "
+                     "WHERE id=?", (slot, tpl["id"]))
+        conn.commit()
+        creator = conn.execute("SELECT * FROM accounts WHERE id=?",
+                               (tpl["created_by"],)).fetchone()
+        if creator is None or not creator["active"]:
+            continue
+        run_id = generate(conn, dict(creator), tpl["id"],
+                          period[0].isoformat(), period[1].isoformat(),
+                          storage_dir)
+        try:
+            send(conn, dict(creator), run_id)
+        except ValueError:
+            pass            # nobody above the author: the run still stays
+        made += 1
+    return made
 
 
 def template_roles(conn, template_id):

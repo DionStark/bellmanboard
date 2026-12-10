@@ -1305,18 +1305,43 @@ def page_reports(req):
     templates = reports.visible_templates(conn, acc)
     today = req.today()
     month_start = today[:8] + "01"
+    runs = reports.runs_for(conn, acc)
+    runs_by_tpl = {}
+    for r in runs:
+        runs_by_tpl.setdefault(r["template_id"], []).append(r)
     blocks = []
     for t in templates:
         layout_rows = json.loads(t["layout"])
         gen = ('<form method="post" action="/reports/generate" style="display:'
                'flex;gap:8px;align-items:end;flex-wrap:wrap">%s<input type='
-               '"hidden" name="id" value="%d">%s%s<button class="btn gold" '
+               '"hidden" name="id" value="%d">%s%s%s<button class="btn gold" '
                'type="submit">%s</button></form>'
                % (csrf_field(acc), t["id"],
+                  field(_("Period"), '<select name="period">%s</select>'
+                        % options([("today", _("Today")),
+                                   ("yesterday", _("Yesterday")),
+                                   ("week", _("This week")),
+                                   ("month", _("This month")),
+                                   ("custom", _("Custom dates"))], "month")),
                   field(_("From"), '<input type="date" name="from" value="%s">'
                         % esc(month_start)),
                   field(_("To"), '<input type="date" name="to" value="%s">'
                         % esc(today)), esc(_("Generate"))))
+        hist_rows = []
+        for r in runs_by_tpl.get(t["id"], [])[:3]:
+            nodata = sum(1 for row in json.loads(r["data"])
+                         if row.get("value") == reports.NO_DATA)
+            hist_rows.append([
+                "%s — %s" % (esc(r["period_from"]), esc(r["period_to"])),
+                esc(r["created_at"][:16].replace("T", " ")),
+                pill(_("%d rows no data") % nodata, "amber") if nodata
+                else pill(_("all rows filled"), "green"),
+                '<a class="btn small" href="/reports/file/%d">%s</a>'
+                % (r["id"], esc(_("Download")))])
+        hist = ('<div class="mt"><div class="sub">%s</div>%s</div>'
+                % (esc(_("Last reports")),
+                   table([_("Period"), _("Created"), "", ""], hist_rows,
+                         _("Not generated yet."))))
         extra = ""
         if manage:
             assigned = reports.template_roles(conn, t["id"])
@@ -1342,26 +1367,68 @@ def page_reports(req):
                         row.get("metric"), _("Heading / no data")),
                         esc(_("Save"))))]
                 for i, row in enumerate(layout_rows)])
+            care = (
+                '<form method="post" action="/reports/rename" '
+                'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">'
+                '%s<input type="hidden" name="id" value="%d">%s<button '
+                'class="btn small" type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"],
+                   field(_("Name"), '<input name="name" value="%s" '
+                         'required>' % esc(t["name"])), esc(_("Rename")))
+                + '<form method="post" action="/reports/replace" '
+                'enctype="multipart/form-data" class="mt" '
+                'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">'
+                '%s<input type="hidden" name="id" value="%d">%s<button '
+                'class="btn small" type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"],
+                   field(_("New sample of a finished report"),
+                         '<input type="file" name="sample" '
+                         'accept=".xlsx,.csv,.txt,.md" required>'),
+                   esc(_("Replace sample")))
+                + '<form method="post" action="/reports/schedule" class="mt" '
+                'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">'
+                '%s<input type="hidden" name="id" value="%d">%s<button '
+                'class="btn small" type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"],
+                   field(_("Generate on a schedule"),
+                         '<select name="schedule">%s</select>' % options(
+                             [("", _("Off")), ("daily", _("Daily")),
+                              ("weekly", _("Weekly")),
+                              ("monthly", _("Monthly"))], t["schedule"])),
+                   esc(_("Save schedule")))
+                + '<form method="post" action="/reports/delete" class="mt">'
+                '%s<input type="hidden" name="id" value="%d"><label>'
+                '<input type="checkbox" name="confirm" value="1"> %s'
+                '</label> <button class="btn small danger" type="submit">'
+                '%s</button></form>'
+                % (csrf_field(acc), t["id"],
+                   esc(_("Delete this template for good. Past reports "
+                         "stay.")), esc(_("Delete template"))))
             extra = ('<div class="mt"><div class="sub">%s</div>%s</div>'
                      '<details class="mt"><summary>%s</summary>%s</details>'
+                     '<details class="mt"><summary>%s</summary>%s</details>'
                      % (esc(_("Who can generate it")), role_btns,
-                        esc(_("What fills each row")), mapping))
-        blocks.append(card(gen + extra, t["name"], _("%d rows · from %s")
+                        esc(_("What fills each row")), mapping,
+                        esc(_("Rename, new sample, schedule, delete")), care))
+        blocks.append(card(gen + hist + extra, t["name"],
+                           _("%d rows · from %s")
                            % (len(layout_rows), t["source_name"] or "—")))
     upload = ""
     if manage:
         upload = card(
-            '<form method="post" action="/reports/upload" enctype="multipart/'
-            'form-data">%s%s%s<button class="btn navy" type="submit">%s'
-            '</button></form>' % (csrf_field(acc), field(
-                _("Template name"), '<input name="name" required>'), field(
-                _("Sample of a finished report (.xlsx, .csv or text)"),
-                '<input type="file" name="sample" accept=".xlsx,.csv,.txt,'
-                '.md" required>', _("The system learns the rows and matches "
-                                    "each to the hotel's data. Rows it "
-                                    "cannot fill say \"no data\".")),
+            '<details><summary>%s</summary><form method="post" '
+            'action="/reports/upload" enctype="multipart/form-data" '
+            'class="mt">%s%s%s<button class="btn navy" type="submit">%s'
+            '</button></form></details>' % (
+                esc(_("Add a template")), csrf_field(acc), field(
+                    _("Template name"), '<input name="name" required>'),
+                field(_("Sample of a finished report (.xlsx, .csv or text)"),
+                      '<input type="file" name="sample" accept=".xlsx,.csv,'
+                      '.txt,.md" required>',
+                      _("The system learns the rows and matches each to "
+                        "the hotel's data. Rows it cannot fill say "
+                        "\"no data\".")),
                 esc(_("Upload template"))), _("New template"))
-    runs = reports.runs_for(conn, acc)
     run_rows = []
     for r in runs:
         acts = '<a class="btn small" href="/reports/file/%d">%s</a>' % (
@@ -1378,18 +1445,19 @@ def page_reports(req):
                                       esc(roles_mod.title(r["author_role"]))),
                          esc(r["created_at"][:16].replace("T", " ")), acts])
     inbox = reports.inbox_count(conn, acc)
+    head = '<h2 class="mt">%s</h2>' % esc(_("My templates"))
     body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
-        _("No templates yet. Upload a sample of a finished report above.")
+        _("No templates yet. Add one at the bottom of this page.")
         if manage else _("No report templates are assigned to your role.")))
     daily = card('<a class="btn gold" href="/reports/daily">%s</a> <span '
                  'class="sub">%s</span>' % (esc(_("Daily summary")), esc(_(
                      "Cleaned, not ready, DND and refused service, checks, "
                      "repairs, overtime, shifts closed by the system — with "
                      "charts and an xlsx file."))))
-    return req.page(_("Reports"), daily + upload + body + card(
+    return req.page(_("Reports"), head + body + daily + card(
         table([_("Report"), _("Period"), _("Author"), _("Created"), ""],
               run_rows), _("Generated reports"),
-        _("%d new for you") % inbox if inbox else ""))
+        _("%d new for you") % inbox if inbox else "") + upload)
 
 
 def act_report_upload(req):
@@ -1415,9 +1483,49 @@ def act_report_map(req):
 
 
 def act_report_generate(req):
-    reports.generate(req.conn, req.account, req.f("id"), req.f("from"),
-                     req.f("to"), req.h.server.app.storage_dir)
+    period = req.f("period") or "custom"
+    key = {"today": "today", "yesterday": "yesterday", "week": "this_week",
+           "month": "this_month"}.get(period)
+    if key:
+        d_from, d_to = _preset_ranges(date_cls.fromisoformat(
+            req.today()))[key]
+        frm, to = d_from.isoformat(), d_to.isoformat()
+    else:
+        frm, to = req.f("from"), req.f("to")
+    reports.generate(req.conn, req.account, req.f("id"), frm, to,
+                     req.h.server.app.storage_dir)
     raise Redirect("/reports", ("ok", _("Report generated.")))
+
+
+def act_report_rename(req):
+    reports.rename_template(req.conn, req.account, req.f("id"),
+                            req.f("name"))
+    raise Redirect("/reports", ("ok", _("Saved.")))
+
+
+def act_report_replace(req):
+    if "sample" not in req.files:
+        raise ValueError(_("Choose a file."))
+    filename, data = req.files["sample"]
+    reports.replace_sample(req.conn, req.account, req.f("id"), filename,
+                           data)
+    raise Redirect("/reports", ("ok", _("Sample replaced. Check the "
+                                        "rows and their metrics.")))
+
+
+def act_report_schedule(req):
+    reports.set_template_schedule(req.conn, req.account, req.f("id"),
+                                  req.f("schedule"))
+    raise Redirect("/reports", ("ok", _("Saved.")))
+
+
+def act_report_delete(req):
+    if req.f("confirm") != "1":
+        raise ValueError(_("Tick the box to confirm the deletion."))
+    reports.delete_template(req.conn, req.account, req.f("id"))
+    req.audit("report_template_deleted", target=req.f("id"))
+    raise Redirect("/reports", ("ok", _("Template deleted. Past reports "
+                                        "stay.")))
 
 
 def act_report_send(req):
@@ -2775,6 +2883,14 @@ def register(app):
     app.add(P, "/reports/map", hp + "reports.manage_templates",
             act_report_map)
     app.add(P, "/reports/generate", hp + "reports.view", act_report_generate)
+    app.add(P, "/reports/rename", hp + "reports.manage_templates",
+            act_report_rename)
+    app.add(P, "/reports/replace", hp + "reports.manage_templates",
+            act_report_replace)
+    app.add(P, "/reports/schedule", hp + "reports.manage_templates",
+            act_report_schedule)
+    app.add(P, "/reports/delete", hp + "reports.manage_templates",
+            act_report_delete)
     app.add(P, "/reports/send", hp + "reports.view", act_report_send)
     app.add(G, r"/reports/file/(?P<id>\d+)", hp + "reports.view",
             report_file)

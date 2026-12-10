@@ -690,7 +690,10 @@ CREATE TABLE IF NOT EXISTS report_templates (
     layout TEXT NOT NULL DEFAULT '[]',         -- JSON rows: label + metric
     active INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL REFERENCES accounts(id),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    deleted_at TEXT NOT NULL DEFAULT '',       -- soft delete: runs stay
+    schedule TEXT NOT NULL DEFAULT '',         -- '' | daily | weekly | monthly
+    schedule_slot TEXT NOT NULL DEFAULT ''     -- last slot the schedule ran
 );
 
 CREATE TABLE IF NOT EXISTS report_template_roles (
@@ -1312,7 +1315,16 @@ def _m17_insights(conn):
                          % (table, col, decl))
 
 
-SCHEMA_VERSION = 17
+def _m18_template_life(conn):
+    for col, decl in (("deleted_at", "TEXT NOT NULL DEFAULT ''"),
+                      ("schedule", "TEXT NOT NULL DEFAULT ''"),
+                      ("schedule_slot", "TEXT NOT NULL DEFAULT ''")):
+        if col not in _columns(conn, "report_templates"):
+            conn.execute("ALTER TABLE report_templates ADD COLUMN %s %s"
+                         % (col, decl))
+
+
+SCHEMA_VERSION = 18
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1323,7 +1335,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (14, [_m14_no_two_factor]),
               (15, [_m15_guest_requests]),
               (16, [_m16_stock]),
-              (17, [_m17_insights])]
+              (17, [_m17_insights]),
+              (18, [_m18_template_life])]
 
 
 def _columns(conn, table):
