@@ -456,3 +456,58 @@ its own two-factor applies. Lockout after failed passwords stays.
    and use, phone screen "Stock". New role **Storekeeper / Purchasing**
    (reports to the Executive Housekeeper; stock only). Stock team:
    Storekeeper, Executive Housekeeper, Rooms Division Manager.
+
+## Next tasks from the owner (09.12 evening) — TO DO
+
+1. **Connect a hotel = own tab, step by step, owner only**: hotel data →
+   room stock (buildings, floors per building, rooms per floor, numbering
+   pattern incl. building letter, room types, preview, add/remove single
+   rooms) → PMS connection (preset, source, sample file, preview, switch
+   on) → roles → GM invite. Room stock and PMS settings become owner-only
+   (remove roomstock.manage and pms.manage from GM/AGM/OM; edit later from
+   the hotel card). Managers still upload the day file on Day when the
+   PMS source is a manual file. Bug: browser autofill puts the login into
+   "Address or folder" and a password into "Authorization header" —
+   autocomplete off on those fields.
+2. **Audit log readable**: one line per event in plain words ("20:13 ·
+   Rodion (Owner) ran the check of Audit Test Hotel"), owner's local time,
+   grouped by day, icon/colour per kind (sign-in, staff, settings, checks,
+   deletions, failed sign-ins in red), IP/details on tap, dropdown filters
+   (person, hotel, kind, period), "Important only".
+3. **Desktop: remove "Room checks on the phone" / "Repairs on the phone"**
+   buttons (phone version unchanged).
+4. **Personal tab per housekeeper** (tabs with names on Reports →
+   Housekeepers): each day's shift as one coloured bar (cleaning green;
+   helping/laundry/areas blue; between rooms yellow, long pauses red;
+   breaks grey) with totals ("of 8 h: cleaning 5 h 10, between rooms
+   1 h 35, break 30, useful 70 %"), hover = room / pause; period average,
+   useful-time trend, team comparison; speed by room type vs standard,
+   fastest/slowest room; longest pauses; returns and remarks. GM/AGM/OM.
+5. **Maintenance statistics** (team page + personal tab): closed / in
+   progress / not taken; time to take and to close (urgent and OOO apart);
+   shift bar (tickets, PM, rounds, idle) — needs Start/End Shift on /fix;
+   repeat failures within 30 days, closed without a repair photo, remarks;
+   OOO room-nights while the ticket was his; PM on time.
+6. **Statistics redesign**: 4–6 key numbers on top with colour and ▲▼ vs
+   previous period; one compact ranking table instead of many identical
+   bar blocks; no horizontal scroll on desktop either (6–7 columns, the
+   rest in the personal tab); human numbers ("5 h 17 min", "2.1 rooms per
+   hour"); one-line meaning per block. **Colour system** everywhere:
+   green good, yellow attention, red action needed, blue in progress,
+   violet checks/remarks, grey breaks/inactive; colour on the values;
+   a colour per person in charts; legend; "Needs attention" strip on top.
+   **Data bugs seen on the test site**: avg clean 0.0 and 0 % within
+   standard for most housekeepers (sessions without times? show "no data",
+   not 0); rooms per hour 0.29 with 176–196 h a month (shifts not closed?);
+   useful time shown for one person only (3 %); pause "317 min WW-2 →
+   WW-2" is an interrupted clean of the same room — show as "clean
+   interrupted", not a pause.
+7. **Report templates**: list "My templates" on top of Reports, each kept
+   for good with "Generate" + period (today, yesterday, week, month,
+   custom) → finished xlsx + e-mail; "no data" rows highlighted; last
+   reports per template; rename, replace sample, **delete** (with
+   confirmation; past reports stay; logged), roles, schedule; the upload
+   form folded at the bottom ("Add a template").
+8. Cleaning standards in Settings stay as they are.
+
+Weekly usage limit was nearly used up on 09.12; continue after it resets.
