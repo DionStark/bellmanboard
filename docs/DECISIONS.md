@@ -403,3 +403,14 @@ the server is off.
   they are doing now: rooms, laundry, public areas).
 - A housekeeper on public areas or laundry sees the remarks of that
   department in her app and closes them with a photo.
+
+## Two-factor sign-in by phone number (owner, 09.12)
+
+- On the real sites two-factor sign-in goes to the person's phone number
+  (a one-time code by SMS), not to an authenticator app. Applies to the
+  roles that need two-factor (Owner, Operator, GM; more if the chain
+  asks).
+- Needs an SMS provider account (keys on the server, cost per message);
+  the code: 6 digits, valid 5 minutes, limited tries and resends.
+- The test site keeps the current scheme; the owner can reset any hotel
+  account's two-factor from the hotel card, the server has `reset-2fa`.
