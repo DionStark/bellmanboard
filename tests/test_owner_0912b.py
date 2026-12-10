@@ -337,6 +337,105 @@ class Owner0912bTest(unittest.TestCase):
         self.assertIn("Important only", body)
         self.assertIn('name="kind"', body)
 
+    # --------------------------- item 6, data bugs: no-data, caps, pauses
+    def _done_room(self, number, assignee, sessions=()):
+        """A day_room marked cleaned, with the given finished sessions
+        (start, end) in UTC ISO for Maria; no sessions = untimed."""
+        dr = self.board[number]
+        self.conn.execute("UPDATE day_rooms SET status='done', "
+                          "assignee_id=? WHERE id=?",
+                          (assignee, dr["id"]))
+        for a, b in sessions:
+            self.conn.execute(
+                "INSERT INTO cleaning_sessions(hotel_id, day_room_id, "
+                "cleaner_id, recorded_by, started_at, finished_at) "
+                "VALUES (?,?,?,?,?,?)", (self.ids["hotel"], dr["id"],
+                                         assignee, assignee, a, b))
+        self.conn.commit()
+        return dr
+
+    def test_untimed_cleans_do_not_fake_an_average(self):
+        from bellmanboard import stats
+        maria, day = self.ids["maria"], "2026-12-08"
+        # two rooms cleaned with no timed session at all, one timed 20
+        self._done_room("101", maria)
+        self._done_room("102", maria)
+        self._done_room("103", maria, [("2026-12-08T15:00:00+00:00",
+                                        "2026-12-08T15:10:00+00:00")])
+        rows = {r["id"]: r for r in stats.housekeeper_stats(
+            self.conn, self.ids["hotel"], day, day)}
+        me = rows[maria]
+        self.assertEqual(me["cleans"], 3)
+        self.assertEqual(me["timed"], 1)
+        self.assertEqual(me["avg"], 10.0)          # not 10/3 = 3.3
+        self.assertEqual(me["within_pct"], 100)    # the one timed clean
+        # a housekeeper with cleans but no times at all: no data
+        self._done_room("105", self.ids["anna"])
+        rows = {r["id"]: r for r in stats.housekeeper_stats(
+            self.conn, self.ids["hotel"], day, day)}
+        self.assertIsNone(rows[self.ids["anna"]]["avg"])
+        self.assertIsNone(rows[self.ids["anna"]]["within_pct"])
+        self.assertIsNone(rows[self.ids["anna"]]["efficiency"])
+        # the hotel-wide metrics agree: no timed cleans -> no data
+        self.conn.execute("DELETE FROM cleaning_sessions")
+        self.conn.commit()
+        v = stats.metric_values(self.conn, self.ids["hotel"], day, day)
+        self.assertIsNone(v["avg_clean_minutes"])
+        self.assertIsNone(v["within_standard_pct"])
+
+    def test_forgotten_shift_is_capped(self):
+        from bellmanboard import stats
+        maria, day = self.ids["maria"], "2026-12-08"
+        # shift started yesterday 15:00 UTC, last activity 17:00 UTC,
+        # never closed; "now" in the suite is today 18:00 UTC
+        self.conn.execute(
+            "INSERT INTO shifts(hotel_id, account_id, date, started_at, "
+            "ended_at, break_minutes, activity, source, last_activity) "
+            "VALUES (?,?,?,? ,NULL,0,'rooms','app',?)",
+            (self.ids["hotel"], maria, "2026-12-07",
+             "2026-12-07T15:00:00+00:00", "2026-12-07T17:00:00+00:00"))
+        self.conn.commit()
+        rows = {r["id"]: r for r in stats.housekeeper_stats(
+            self.conn, self.ids["hotel"], "2026-12-07", "2026-12-07")}
+        # capped at the last activity: 2 h, not 27 h and counting
+        self.assertEqual(rows[maria]["hours"], 2.0)
+        rules = self.conn.execute("SELECT * FROM hotels WHERE id=?",
+                                  (self.ids["hotel"],)).fetchone()
+        # no activity stamp at all: at most the planned shift length
+        end = stats.shift_end(rules, {"ended_at": None,
+                                      "started_at":
+                                      "2026-12-07T15:00:00+00:00",
+                                      "last_activity": None},
+                              now="2026-12-08T18:00:00+00:00")
+        self.assertEqual(end, "2026-12-07T23:00:00+00:00")
+
+    def test_same_room_gap_is_an_interrupted_clean(self):
+        from bellmanboard import insights
+        maria, day = self.ids["maria"], "2026-12-08"
+        self.conn.execute(
+            "INSERT INTO shifts(hotel_id, account_id, date, started_at, "
+            "ended_at, break_minutes, activity, source) VALUES "
+            "(?,?,?,'2026-12-08T15:00:00+00:00',"
+            "'2026-12-08T18:00:00+00:00',0,'rooms','app')",
+            (self.ids["hotel"], maria, day))
+        # room 101 cleaned, a 40 min hole, then room 101 again (a check
+        # sent her back), then room 102 after a real 30 min pause
+        self._done_room("101", maria, [("2026-12-08T15:00:00+00:00",
+                                        "2026-12-08T15:30:00+00:00"),
+                                       ("2026-12-08T16:10:00+00:00",
+                                        "2026-12-08T16:30:00+00:00")])
+        self._done_room("102", maria, [("2026-12-08T17:00:00+00:00",
+                                        "2026-12-08T17:20:00+00:00")])
+        e = insights.efficiency(self.conn, self.ids["hotel"], day,
+                                day)[maria]
+        kinds = {(g["after"], g["before"]): g["interrupted"]
+                 for g in e["gaps"]}
+        self.assertTrue(kinds[("101", "101")])
+        self.assertFalse(kinds[("101", "102")])
+        self.assertEqual(e["gap_total"], 30)   # interrupted not a pause
+        self.assertEqual(len(e["interrupted"]), 1)
+        self.assertIsNotNone(e["useful_pct"])
+
     def test_manager_still_uploads_the_day_file(self):
         from bellmanboard import pms
         pms.save_connection(self.conn, self.a("owner"), self.ids["hotel"],

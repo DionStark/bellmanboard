@@ -1523,3 +1523,10 @@ FR_EXTRA.update({
     "Times are the hotel's local time.":
         "Les heures sont l'heure locale de l'hôtel.",
 })
+
+# 09.12 late evening: statistics data bugs (item 6) -- no-data states
+# and the interrupted clean
+FR_EXTRA.update({
+    "no data": "aucune donnée",
+    "clean interrupted": "ménage interrompu",
+})

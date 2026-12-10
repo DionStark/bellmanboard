@@ -37,6 +37,9 @@ def efficiency(conn, hotel_id, date_from, date_to, person_id=None):
         conn, hotel_id, date_from, date_to, person_id)}
     out = {}
     now = clock.iso()
+    rules = conn.execute("SELECT idle_close_hours, shift_hours, "
+                         "hours_minus_breaks FROM hotels WHERE id=?",
+                         (hotel_id,)).fetchone()
     for pid, r in hk_rows.items():
         out[pid] = {"name": r["name"], "color": r["color"],
                     "worked": r["worked_minutes"], "breaks": 0.0,
@@ -55,7 +58,10 @@ def efficiency(conn, hotel_id, date_from, date_to, person_id=None):
         p = out.get(s["account_id"])
         if p is None:
             continue
-        end = s["ended_at"] or now
+        # a shift nobody closed ends where the statistics cap it, not
+        # at "now" -- otherwise its breaks and sessions stretch over
+        # days the woman never worked
+        end = s["ended_at"] or stats.shift_end(rules, s, now)
         p["breaks"] += s["break_minutes"] or 0
         breaks = conn.execute(
             "SELECT started_at, COALESCE(ended_at, ?) AS ended_at FROM "
@@ -75,20 +81,30 @@ def efficiency(conn, hotel_id, date_from, date_to, person_id=None):
                          b["ended_at"]) for b in breaks)
             if gap >= GAP_MIN and (s["activity"] in ("rooms", "") or
                                    prev_room):
+                # the same room again after the gap: the clean was
+                # interrupted (a pause inside one room, a check that
+                # sent her back), it is not time lost between rooms
                 p["gaps"].append({"date": s["date"], "from": prev_end,
                                   "to": c["started_at"], "minutes":
                                   round(gap), "after": prev_room,
-                                  "before": c["number"]})
+                                  "before": c["number"],
+                                  "interrupted": bool(prev_room) and
+                                  prev_room == c["number"]})
             if c["fin"] > prev_end:
                 prev_end, prev_room = c["fin"], c["number"]
     for p in out.values():
         prod = p["clean"] + p["other"]
         p["productive"] = round(prod)
         p["between"] = max(0, round(p["worked"] - prod))
+        # too little timed work to judge: "no data" (None), not 0% --
+        # with the shift cap in housekeeper_stats the share is real
+        # for everyone who actually worked
         p["useful_pct"] = min(100, round(100.0 * prod / p["worked"])) \
-            if p["worked"] >= 30 else 0
+            if p["worked"] >= 30 else None
         p["gaps"].sort(key=lambda g: -g["minutes"])
-        p["gap_total"] = sum(g["minutes"] for g in p["gaps"])
+        p["gap_total"] = sum(g["minutes"] for g in p["gaps"]
+                             if not g["interrupted"])
+        p["interrupted"] = [g for g in p["gaps"] if g["interrupted"]]
         p["worked"] = round(p["worked"])
         p["breaks"] = round(p["breaks"])
     return out

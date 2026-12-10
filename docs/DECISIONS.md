@@ -550,7 +550,25 @@ its own two-factor applies. Lockout after failed passwords stays.
    not 0); rooms per hour 0.29 with 176–196 h a month (shifts not closed?);
    useful time shown for one person only (3 %); pause "317 min WW-2 →
    WW-2" is an interrupted clean of the same room — show as "clean
-   interrupted", not a pause.
+   interrupted", not a pause. **Data bugs built (Miko, 09.12):** the
+   causes were in the counting, not the data. Averages in
+   `stats.housekeeper_stats`, `per_person`, `room_stats`,
+   `person_days` and `metric_values` now run over the cleans that
+   carry a finished session of that person ("timed cleans"); a room
+   marked cleaned without one still counts as a clean but no longer
+   drags the average and the within-standard share to 0.0, and with no
+   timed cleans at all the figures are None — the pages and the report
+   generator show "no data", never 0.0. Worked time goes through the
+   new `stats.shift_end`/`worked_minutes`: a shift nobody closed stops
+   where the hotel's own idle rule would have closed it (last activity
+   once the idle-close time has passed; at most the planned shift
+   length without an activity stamp), so one forgotten End Shift no
+   longer adds hundreds of hours, and rooms-per-hour and useful time
+   are real for everyone. In `insights.efficiency` a gap that ends at
+   the same room it started after is flagged `interrupted` — shown as
+   "clean interrupted", kept out of the pause totals. Covered by
+   `tests/test_owner_0912b.py`. (The redesign half of this item is
+   still to do.)
 7. **Report templates**: list "My templates" on top of Reports, each kept
    for good with "Generate" + period (today, yesterday, week, month,
    custom) → finished xlsx + e-mail; "no data" rows highlighted; last

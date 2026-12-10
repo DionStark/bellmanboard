@@ -28,6 +28,52 @@ def _local_date(conn, hotel_id, stamp):
     return dt.date().isoformat() if dt else ""
 
 
+def shift_end(rules, shift, now=None):
+    """The moment a shift stops counting in statistics.  A closed shift
+    ends when it ended.  A shift nobody closed stops where the hotel's
+    own idle rule (hk.close_idle_shifts) would have closed it -- at the
+    last recorded activity, once the idle-close time has passed; with
+    no activity stamp, or the idle rule off, it counts at most the
+    planned shift length.  A shift still running with recent activity
+    counts up to now.  Without this, one forgotten End Shift quietly
+    adds hundreds of hours to a month and rooms-per-hour collapses."""
+    now = now or clock.iso()
+    if shift["ended_at"]:
+        return shift["ended_at"]
+    start = shift["started_at"]
+    last = shift["last_activity"] or ""
+    idle = float(rules["idle_close_hours"] or 0)
+    if last and idle > 0 and (clock.minutes_between(last, now) or 0) \
+            >= idle * 60:
+        return last
+    if not last or idle <= 0:
+        hours = float(rules["shift_hours"] or 0) or 8
+        from datetime import datetime
+        end = (datetime.fromisoformat(start)
+               + timedelta(hours=hours)).isoformat()
+        return min(now, end)
+    return now
+
+
+def worked_minutes(rules, conn, shift, now=None):
+    """Minutes a shift counts in statistics, breaks taken off (for an
+    open shift the breaks recorded so far, up to its capped end)."""
+    now = now or clock.iso()
+    end = shift_end(rules, shift, now)
+    mins = clock.minutes_between(shift["started_at"], end) or 0
+    if shift["ended_at"]:
+        brk = shift["break_minutes"] or 0
+    elif rules["hours_minus_breaks"]:
+        brk = sum(clock.minutes_between(b["started_at"],
+                                        b["ended_at"] or end) or 0
+                  for b in conn.execute(
+                      "SELECT started_at, ended_at FROM shift_breaks "
+                      "WHERE shift_id=?", (shift["id"],)))
+    else:
+        brk = 0
+    return max(0.0, mins - brk)
+
+
 def room_cleans(conn, hotel_id, date_from, date_to):
     """One row per room-day that was cleaned (done or waiting for its
     check) -- the unit every cleaning figure counts.  minutes = the main
@@ -140,10 +186,12 @@ def metric_values(conn, hotel_id, date_from, date_to):
         + kinds.get("stayover_full", 0),
         "cleans_arrival": kinds.get("arrival", 0),
         "cleaning_sessions": len(timed),
+        # no timed cleans in the period: the honest answer is "no
+        # data" (None), not an average of 0.0 minutes
         "avg_clean_minutes": round(sum(c["minutes"] for c in timed)
-                                   / len(timed), 1) if timed else 0,
+                                   / len(timed), 1) if timed else None,
         "within_standard_pct": round(100.0 * within / len(timed), 1)
-        if timed else 0,
+        if timed else None,
         "over_standard": len(timed) - within,
         "rooms_returned": returned,
         "tickets_opened": opened,
@@ -236,9 +284,10 @@ def per_person(conn, hotel_id, date_from, date_to):
         p = person(row["performer_id"], row["full_name"], row["color"])
         p["area_minutes"] = row["minutes"] or 0
     for p in people.values():
-        p["avg"] = round(p["minutes"] / p["timed"], 1) if p["timed"] else 0
+        p["avg"] = round(p["minutes"] / p["timed"], 1) if p["timed"] \
+            else None
         p["within_pct"] = round(100.0 * p["within"] / p["timed"], 1) \
-            if p["timed"] else 0
+            if p["timed"] else None
         p["hours"] = round(p["minutes"] / 60.0, 1)
     return sorted(people.values(), key=lambda p: p["name"] or "")
 
@@ -250,15 +299,19 @@ def person_days(conn, hotel_id, person_id, date_from, date_to):
         if c["assignee_id"] != person_id:
             continue
         d = rows.setdefault(c["date"], {"date": c["date"], "cleans": 0,
-                                        "minutes": 0.0, "within": 0})
+                                        "minutes": 0.0, "within": 0,
+                                        "timed": 0})
         d["cleans"] += 1
         d["minutes"] += c["minutes"]
-        if c["timed"] and c["minutes"] <= c["standard"]:
-            d["within"] += 1
+        if c["timed"]:
+            d["timed"] += 1
+            if c["minutes"] <= c["standard"]:
+                d["within"] += 1
     out = []
     for day in sorted(rows):
         d = rows[day]
-        d["avg"] = round(d["minutes"] / d["cleans"], 1) if d["cleans"] else 0
+        d["avg"] = round(d["minutes"] / d["timed"], 1) if d["timed"] \
+            else None
         out.append(d)
     return out
 
@@ -293,7 +346,8 @@ def room_stats(conn, hotel_id, date_from, date_to):
     rooms = {r["id"]: {"id": r["id"], "number": r["number"],
                        "floor": r["floor"] or "", "building":
                        r["building"] or "", "cleans": 0, "minutes": 0.0,
-                       "standard": 0.0, "returns": 0, "dnd": 0,
+                       "standard": 0.0, "timed": 0, "timed_standard": 0.0,
+                       "returns": 0, "dnd": 0,
                        "guests_in": 0, "tickets": 0, "checkouts": 0,
                        "stayovers": 0, "arrivals": 0}
              for r in conn.execute("SELECT * FROM rooms WHERE hotel_id=?",
@@ -307,20 +361,27 @@ def room_stats(conn, hotel_id, date_from, date_to):
         if r is None:
             continue
         r["returns"] += d["returned_count"] or 0
-        if d["status"] in ("done", "awaiting_check") and \
-                d["kind"] != "vacant_clean":
+        cleaned = d["status"] in ("done", "awaiting_check") and \
+            d["kind"] != "vacant_clean"
+        if cleaned:
             r["cleans"] += 1
             r["standard"] += services.standard_minutes(
                 conn, hotel_id, d["kind"], d["building"])
             key = {"checkout": "checkouts", "arrival": "arrivals"}.get(
                 d["kind"], "stayovers")
             r[key] += 1
+        timed = False
         for s in conn.execute(
                 "SELECT started_at, finished_at FROM cleaning_sessions "
                 "WHERE day_room_id=? AND finished_at IS NOT NULL AND "
                 "helping=0", (d["id"],)):
+            timed = True
             r["minutes"] += clock.minutes_between(s["started_at"],
                                                   s["finished_at"]) or 0
+        if cleaned and timed:
+            r["timed"] += 1
+            r["timed_standard"] += services.standard_minutes(
+                conn, hotel_id, d["kind"], d["building"])
     by_number = {r["number"]: r for r in rooms.values()}
     for e in conn.execute(
             "SELECT room_number, action, COUNT(*) AS n FROM day_log WHERE "
@@ -341,10 +402,12 @@ def room_stats(conn, hotel_id, date_from, date_to):
         if not (r["cleans"] or r["returns"] or r["dnd"] or r["guests_in"]
                 or r["tickets"]):
             continue
-        r["avg"] = round(r["minutes"] / r["cleans"], 1) if r["cleans"] \
-            else 0
-        r["avg_standard"] = round(r["standard"] / r["cleans"], 1) \
-            if r["cleans"] else 0
+        # averages run over the cleans that carry times; a room cleaned
+        # without a single timed session has no average, not 0.0
+        r["avg"] = round(r["minutes"] / r["timed"], 1) if r["timed"] \
+            else None
+        r["avg_standard"] = round(r["timed_standard"] / r["timed"], 1) \
+            if r["timed"] else None
         r["minutes"] = round(r["minutes"])
         out.append(r)
     return sorted(out, key=lambda r: (-r["cleans"], r["number"]))
@@ -384,8 +447,9 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
     actual cleaning minutes (pauses excluded); 'efficiency' is actual
     against the standard (100% = exactly the standard, lower = faster)."""
     from . import hk
-    rules = conn.execute("SELECT ot_daily_hours FROM hotels WHERE id=?",
-                         (hotel_id,)).fetchone()
+    rules = conn.execute("SELECT ot_daily_hours, idle_close_hours, "
+                         "shift_hours, hours_minus_breaks FROM hotels "
+                         "WHERE id=?", (hotel_id,)).fetchone()
     people = conn.execute(
         "SELECT id, full_name, color, active FROM accounts WHERE hotel_id=? "
         "AND role='HOUSEKEEPER'" + (" AND id=?" if person_id else "") +
@@ -396,7 +460,8 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
         out[p["id"]] = {
             "id": p["id"], "name": p["full_name"], "color": p["color"],
             "active": p["active"], "cleans": 0, "minutes": 0.0,
-            "standard": 0.0, "within": 0, "returned": 0, "dnd": 0,
+            "standard": 0.0, "timed": 0, "timed_standard": 0.0,
+            "within": 0, "returned": 0, "dnd": 0,
             "guests_in": 0, "help_sessions": 0, "help_minutes": 0.0,
             "worked_minutes": 0.0, "overtime_minutes": 0.0,
             "auto_closed": 0, "shifts": 0, "laundry_minutes": 0,
@@ -408,6 +473,7 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
     def day(p, d):
         return p["days"].setdefault(d, {"date": d, "cleans": 0,
                                         "minutes": 0.0, "standard": 0.0,
+                                        "timed": 0, "timed_standard": 0.0,
                                         "worked": 0.0, "returned": 0})
     for r in conn.execute(
             "SELECT dr.id, dr.date, dr.kind, dr.assignee_id, "
@@ -421,24 +487,40 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
             continue
         std = services.standard_minutes(conn, hotel_id, r["kind"],
                                         r["building"])
+        sess = conn.execute(
+            "SELECT started_at, finished_at FROM cleaning_sessions"
+            " WHERE day_room_id=? AND cleaner_id=? AND helping=0 "
+            "AND finished_at IS NOT NULL", (r["id"], p["id"])).fetchall()
         mins = sum(clock.minutes_between(s["started_at"], s["finished_at"])
-                   or 0 for s in conn.execute(
-                       "SELECT started_at, finished_at FROM cleaning_sessions"
-                       " WHERE day_room_id=? AND cleaner_id=? AND helping=0 "
-                       "AND finished_at IS NOT NULL", (r["id"], p["id"])))
+                   or 0 for s in sess)
+        # a room can be marked cleaned with no timed session of hers at
+        # all (finished from the panel, timed by a helper, session left
+        # open): it still counts as a clean, but it must not drag her
+        # average and within-standard share to 0.0 -- averages run over
+        # the timed cleans only, and with none the answer is "no data"
+        timed = len(sess) > 0
         p["cleans"] += 1
         p["minutes"] += mins
         p["standard"] += std
-        if mins and mins <= std:
-            p["within"] += 1
-        k = p["by_kind"].setdefault(r["kind"], [0, 0.0, 0.0])
+        if timed:
+            p["timed"] += 1
+            p["timed_standard"] += std
+            if mins <= std:
+                p["within"] += 1
+        k = p["by_kind"].setdefault(r["kind"], [0, 0.0, 0.0, 0, 0.0])
         k[0] += 1
         k[1] += mins
         k[2] += std
+        if timed:
+            k[3] += 1
+            k[4] += std
         d = day(p, r["date"])
         d["cleans"] += 1
         d["minutes"] += mins
         d["standard"] += std
+        if timed:
+            d["timed"] += 1
+            d["timed_standard"] += std
     # rooms a check sent back count against the housekeeper who cleaned
     # them, finished again or not
     for r in conn.execute(
@@ -478,9 +560,7 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
         p = out.get(s["account_id"])
         if p is None:
             continue
-        mins = max(0.0, (clock.minutes_between(
-            s["started_at"], s["ended_at"] or services._iso()) or 0)
-            - (s["break_minutes"] or 0))
+        mins = worked_minutes(rules, conn, s)
         p["worked_minutes"] += mins
         p["shifts"] += 1
         p["auto_closed"] += s["auto_closed"] or 0
@@ -501,11 +581,14 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
     result = []
     for p in out.values():
         c = p["cleans"]
-        p["avg"] = round(p["minutes"] / c, 1) if c else 0
-        p["avg_standard"] = round(p["standard"] / c, 1) if c else 0
-        p["efficiency"] = round(100.0 * p["minutes"] / p["standard"]) \
-            if p["standard"] and p["minutes"] else 0
-        p["within_pct"] = round(100.0 * p["within"] / c) if c else 0
+        t = p["timed"]
+        p["avg"] = round(p["minutes"] / t, 1) if t else None
+        p["avg_standard"] = round(p["timed_standard"] / t, 1) if t \
+            else None
+        p["efficiency"] = round(100.0 * p["minutes"]
+                                / p["timed_standard"]) \
+            if t and p["timed_standard"] else None
+        p["within_pct"] = round(100.0 * p["within"] / t) if t else None
         p["returned_pct"] = round(100.0 * p["returned"] / max(
             c, p["returned"]), 1) if p["returned"] else 0
         p["hours"] = round(p["worked_minutes"] / 60.0, 1)
@@ -515,10 +598,10 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
         p["help_minutes"] = round(p["help_minutes"])
         p["days"] = [p["days"][k] for k in sorted(p["days"])]
         for d in p["days"]:
-            d["avg"] = round(d["minutes"] / d["cleans"], 1) \
-                if d["cleans"] else 0
-            d["avg_standard"] = round(d["standard"] / d["cleans"], 1) \
-                if d["cleans"] else 0
+            d["avg"] = round(d["minutes"] / d["timed"], 1) \
+                if d["timed"] else None
+            d["avg_standard"] = round(d["timed_standard"] / d["timed"], 1) \
+                if d["timed"] else None
             d["hours"] = round(d["worked"] / 60.0, 1)
         result.append(p)
     return result
@@ -530,8 +613,11 @@ def team_average(rows):
         return {}
     keys = ("cleans", "avg", "efficiency", "within_pct", "returned_pct",
             "rooms_per_hour", "hours")
-    return {k: round(sum(r[k] for r in active) / len(active), 1)
-            for k in keys}
+    out = {}
+    for k in keys:
+        vals = [r[k] for r in active if r.get(k) is not None]
+        out[k] = round(sum(vals) / len(vals), 1) if vals else 0
+    return out
 
 
 # ------------------------------------------- overall team efficiency
@@ -650,11 +736,9 @@ def team_scores(conn, hotel_id, date_from, date_to):
                 / total_rooms
         worked = over = 0.0
         for s in conn.execute(
-                "SELECT started_at, ended_at, break_minutes FROM shifts "
-                "WHERE hotel_id=? AND date=?", (hotel_id, day)):
-            m = max(0.0, (clock.minutes_between(
-                s["started_at"], s["ended_at"] or services._iso()) or 0)
-                - (s["break_minutes"] or 0))
+                "SELECT * FROM shifts WHERE hotel_id=? AND date=?",
+                (hotel_id, day)):
+            m = worked_minutes(rules, conn, s)
             worked += m
             if ot_limit:
                 over += max(0.0, m - ot_limit)
