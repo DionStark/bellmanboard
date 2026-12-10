@@ -78,9 +78,15 @@ class BackButtonsTest(unittest.TestCase):
 
         maintenance = self.client("ivanov@test.example")
         # Owner, later on 10.12: Maintenance's phone home is the /m
-        # grid, so his working list returns there and a ticket to /fix.
-        self.assert_phone_back(self.get(maintenance, "/fix"), "/m",
-                               "maintenance repairs")
+        # grid, so his working list returns there and a ticket to
+        # /fix.  On a desktop /fix is his home itself -- the logo,
+        # no arrow (tests/test_logo_home.py).
+        phone = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS "
+                               "18_0 like Mac OS X) Mobile/15E148"}
+        _st, body, _h, _d = maintenance.request("GET", "/fix",
+                                                headers=phone)
+        self.assert_phone_back(body, "/m", "maintenance repairs")
+        self.assertNotIn("back-button", self.get(maintenance, "/fix"))
         self.assert_phone_back(self.get(maintenance, "/fix/%d" % ticket),
                          "/fix", "maintenance ticket")
 
@@ -90,7 +96,12 @@ class BackButtonsTest(unittest.TestCase):
         room, _mode = hk.current(self.conn, maria)
         hk.start_room(self.conn, maria, room["id"])
         c = self.client("maria")
-        self.assert_phone_back(self.get(c, "/hk"), "/hk/plan", "cleaning room")
+        # /hk is her home even mid-clean (owner, 10.12): the logo,
+        # not an arrow; the plan is the section, and its arrow brings
+        # her back to the room she is cleaning
+        body = self.get(c, "/hk")
+        self.assertIn('<a class="mark" href="/" aria-label="Home"', body)
+        self.assertNotIn("back-button", body)
         self.assert_phone_back(self.get(c, "/hk/plan"), "/hk", "housekeeper plan")
         row = self.conn.execute(
             "SELECT status, paused_at FROM day_rooms WHERE id=?",

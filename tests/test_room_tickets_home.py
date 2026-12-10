@@ -178,9 +178,16 @@ class RoomTicketsAndMaintenanceHomeTest(unittest.TestCase):
         self.assertNotIn('href="/m/tickets"', grid)
         self.assertIn('<a class="mark" href="/" aria-label="Home"', grid)
 
-        repairs = self.get(tech, "/fix")
+        # a section on the phone, his home on a desktop (live check,
+        # 10.12): the chevron there, the logo here
+        _st, repairs, _h, _d = tech.request("GET", "/fix", headers=PHONE)
         self.assertIn('class="back back-button" href="/m"', repairs)
         self.assertIn("Start Shift", repairs)
+        _st, repairs, _h, _d = tech.request("GET", "/fix",
+                                            headers=DESKTOP)
+        self.assertIn('<a class="mark" href="/" aria-label="Home"',
+                      repairs)
+        self.assertNotIn("back-button", repairs)
 
         # The panel and platform logo go through /, so the same logo
         # respects phone versus desktop; a housekeeper's logo is a link

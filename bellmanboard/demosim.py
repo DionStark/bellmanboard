@@ -500,6 +500,67 @@ def _minutes(hm):
     return h * 60 + m
 
 
+def _consume_minute(starts, minutes):
+    """When the rooms crew, starting at their staggered starts, could
+    have worked through `minutes` standard minutes between them.  A
+    housekeeper is counted a little faster than a real clean plus the
+    walk to the next room, so work paced against this curve is in
+    front of her, never behind her."""
+    at, left = starts[0], float(minutes)
+    while True:
+        hands = sum(1 for st in starts if st <= at)
+        later = [st for st in starts if st > at]
+        rate = .95 * hands
+        if not later or left <= (later[0] - at) * rate:
+            return at + left / rate
+        left -= (later[0] - at) * rate
+        at = later[0]
+
+
+def _paced_releases(conn, hotel_id, day, board, crew):
+    """When each room of the board comes free, as {number: "HH:MM" or
+    None}: the morning the owner came to see, paced against the crew
+    that cleans it.  The first version freed check-outs and stayovers
+    at uniform random times until half past eleven and noon, and the
+    live check of 10.12 found exactly what that makes: the rooms that
+    were free at dawn done by quarter past nine, then an hour of
+    nobody in a room while nine rooms waited for their random minute.
+
+    Guests still leave through the morning, not all at half past
+    seven -- arrivals and the VIP rooms first, then the check-outs,
+    then the stayovers whose guests go out -- but the departures are
+    spread by the work itself: a room comes free a little before the
+    crew could have cleaned everything in front of it, with its own
+    jitter, a check-out never after check-out time and a stayover
+    never after one.  So while the board has work the queue has a
+    room, the cleans keep the hotel's own standards, and the day
+    ends when the work honestly ends: the late check-out, the DND
+    doors lifted at two and a room sent back by the checker are the
+    afternoon, not a staged trickle."""
+    rng = _rng("demo-pacing", SIM_VERSION, hotel_id, day)
+    starts = sorted(c["start"] for c in crew
+                    if c["activity"] == "rooms") or [7 * 60 + 45]
+    groups = {"arrival": 1, "checkout": 2, "stayover": 3,
+              "stayover_full": 3}
+    latest = {"arrival": 10 * 60, "checkout": 11 * 60 + 20,
+              "stayover": 13 * 60, "stayover_full": 13 * 60}
+    order = []
+    for number, kind, extra in board:
+        if kind not in groups or (extra.get("note") or "").startswith(
+                "Late check-out"):
+            continue            # vacant, or the one late check-out
+        order.append((0 if extra.get("priority") else groups[kind],
+                      rng.random(), number, kind))
+    order.sort()
+    out, done = {}, 0
+    for _group, _roll, number, kind in order:
+        free = _consume_minute(starts, done) - 45 + rng.randint(-8, 8)
+        done += services.standard_minutes(conn, hotel_id, kind)
+        free = min(free, latest[kind])
+        out[number] = None if free <= starts[0] + 15 else _hm(int(free))
+    return out
+
+
 def _build_plan(conn, hotel_id, day):
     """The deterministic shape of one day: the board the PMS would
     send, who works and when, and the fixed department events.  The
@@ -532,14 +593,8 @@ def _build_plan(conn, hotel_id, day):
         if kind == "checkout" and rng.random() < .08:
             extra["not_before"] = "13:00"
             extra["note"] = "Late check-out 13:00"
-        elif kind == "checkout" and rng.random() < .72:
-            # guests leave through the morning, not all at half past
-            # seven: the board frees its check-outs until half past
-            # eleven, which is why a real house is still cleaning at
-            # two and the timers the owner came to see are running
-            extra["not_before"] = _hm(9 * 60 + rng.randint(0, 150))
-        elif kind == "stayover" and rng.random() < .4:
-            extra["not_before"] = _hm(10 * 60 + rng.randint(0, 120))
+        # every other room's minute comes from _paced_releases below,
+        # once the crew that cleans the board is known
         board.append([r["number"], kind, extra])
         if kind != "vacant_clean":
             work += services.standard_minutes(conn, hotel_id, kind)
@@ -552,7 +607,7 @@ def _build_plan(conn, hotel_id, day):
         # hotel with eight housekeepers still cleans with two or three
         # a day, or the whole house is done by eleven and the timers
         # the owner came to see are empty all afternoon
-        needed = max(2, int(work / 290 + .5)) if work else 2
+        needed = 1 if work < 295 else max(2, int(work / 290 + .5))
         extra_hands = 2 if len(hks) >= 6 else 1 if len(hks) >= 4 else 0
         take = min(len(hks), needed + extra_hands)
         take = max(take, min(len(hks), 3))
@@ -560,17 +615,40 @@ def _build_plan(conn, hotel_id, day):
                        key=lambda i: (i - ordinal) % len(hks))
         chosen = [hks[i] for i in order[:take]]
         activities = ["rooms"] * len(chosen)
-        if extra_hands >= 1 and len(chosen) >= 3:
+        if extra_hands >= 1 and len(chosen) >= 2:
             activities[-1] = "areas"
-        if extra_hands >= 2 and len(chosen) >= 4:
+        if extra_hands >= 2 and len(chosen) >= 3:
             activities[-2] = "laundry"
+        # a real house staggers its rooms shifts the way the guests
+        # leave: one housekeeper early for the rooms already free,
+        # the rest through the morning as the check-outs come -- the
+        # last of them a little after nine.  Everybody at half past
+        # seven only burns the dawn board down together and then
+        # front of doors that have not opened yet (10.12)
+        room_hands = activities.count("rooms")
+        room_at = 0
         for i, (who, activity) in enumerate(zip(chosen, activities)):
-            start = 7 * 60 + 40 + i * 9 + rng.randint(0, 12)
+            if activity == "rooms":
+                spread = (90 // (room_hands - 1) if room_hands > 1
+                          else 0)
+                start = 7 * 60 + 40 + room_at * spread \
+                    + rng.randint(0, 12)
+                room_at += 1
+            elif activity == "laundry":
+                start = 8 * 60 + rng.randint(0, 15)
+            else:
+                start = 7 * 60 + 55 + rng.randint(0, 15)
             crew.append({"id": who["id"], "activity": activity,
                          "start": start,
-                         "end": 16 * 60 + 20 + rng.randint(0, 55),
-                         "break": 12 * 60 + (i % 3) * 25
-                         + rng.randint(0, 15)})
+                         "end": max(16 * 60 + 20 + rng.randint(0, 55),
+                                    start + 7 * 60),
+                         "break": min(start + 255, 13 * 60 + 15)
+                         + (i % 3) * 15 + rng.randint(0, 15)})
+    for number, free in _paced_releases(conn, hotel_id, day, board,
+                                        crew).items():
+        for entry in board:
+            if entry[0] == number and free:
+                entry[2]["not_before"] = free
     techs = []
     for i, who in enumerate(people.get("MAINTENANCE", [])):
         if d.weekday() >= 5 and len(people["MAINTENANCE"]) > 1 and \
@@ -716,6 +794,86 @@ class _Day:
             "rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? "
             "ORDER BY dr.id", (self.hid, self.day))]
 
+    # ------------------------------------------------------------ pacing
+    def _free_rooms(self, at):
+        """Pending rooms the queue could really give out at `at`: the
+        guests have left, no DND card, no hold, not out of order.
+        Who gets which is still hk.rebalance's business, never this
+        module's."""
+        stamp = clock.iso(at)
+        return [r for r in self.board()
+                if r["status"] == "pending" and not r["dnd"]
+                and not r["out_of_order"]
+                and r["kind"] != "vacant_clean"
+                and not (r["not_before"] and r["not_before"] > stamp)
+                and not (r["parked"] and (r["hold_until"] is None
+                                          or r["hold_until"] > stamp))]
+
+    def _repaced(self, at):
+        """A day planned before the paced departures, brought onto
+        them once -- including the day already running when the fix
+        lands, whose housekeepers would otherwise stand in front of
+        its old random minutes until tomorrow.  Only the simulation's
+        own still-pending gated rooms move, and only earlier: a room
+        a manager set a time on by hand, a DND door, a parked room,
+        the late check-out and anything started or done stay exactly
+        as they are."""
+        if "pacing:2" in self.marked():
+            return
+        rows = self.board()
+        if not rows:
+            return
+        releases = _paced_releases(self.conn, self.hid, self.day,
+                                   self.plan["board"],
+                                   self.plan["crew"])
+        for r in rows:
+            if r["status"] != "pending" or not r["not_before"] or \
+                    r["dnd"] or r["parked"] or \
+                    (r["priority_manual"] or 0) & 2 or \
+                    r["number"] not in releases:
+                continue
+            free = releases[r["number"]]
+            stamp = services._local_hm_to_utc(self.conn, self.hid,
+                                              self.day, free)
+            if stamp is None or stamp < r["not_before"]:
+                self.conn.execute(
+                    "UPDATE day_rooms SET not_before=? WHERE id=? AND "
+                    "status='pending'", (stamp, r["id"]))
+        self.conn.commit()
+        self.mark("pacing:2", at)
+
+    def _pickup(self, limit):
+        """The end of a daytime tick: a rooms housekeeper who is on
+        shift, not on a break and not in a room, with work the queue
+        can really give out, goes to it now instead of at her next
+        idle poll a few minutes after the owner looked.  The product
+        still decides the room (hk.rebalance, hk.current inside
+        _hk_step), her break still comes first when it is time, and
+        a housekeeper who has only just pressed something is walking
+        to the next room, not standing idle.  Night and evening are
+        not picked up: a day that is over stays over."""
+        minutes = int((limit - self.midnight).total_seconds() // 60)
+        if not 7 * 60 <= minutes <= 17 * 60:
+            return 0
+        steps = 0
+        for c in self.plan["crew"]:
+            if c["activity"] != "rooms" or not self._free_rooms(limit):
+                continue
+            who = self.by_id.get(c["id"])
+            shift = hk.open_shift(self.conn, who) if who else None
+            if shift is None or shift["date"] != self.day or \
+                    hk.open_break(self.conn, shift) or \
+                    hk.open_work(self.conn, who):
+                continue
+            last = datetime.fromisoformat(shift["last_activity"]
+                                          or shift["started_at"])
+            if limit - last < timedelta(minutes=2):
+                continue
+            with clock.at(limit):
+                self._hk_step(c, minutes)
+            steps += 1
+        return steps
+
     # ------------------------------------------------------ fixed events
     def ev_open(self, minutes):
         conn = self.conn
@@ -727,6 +885,7 @@ class _Day:
         fom = self.person("FOM", "RDM", "GM", "EHK")
         services._load_day(conn, self.hid, fom, self.day, entries,
                            "pms", False)
+        self._repaced(self.moment(minutes))
         modules.generate_due_tickets(conn, self.hid)
 
     def ev_staff_start(self, minutes, who_id):
@@ -810,6 +969,10 @@ class _Day:
         pending = [r for r in self.board()
                    if r["status"] == "pending" and not r["dnd"]
                    and r["kind"] in ("checkout", "arrival")]
+        # urgent means a guest is coming for a room that can be
+        # cleaned now, not one whose guests have not left yet
+        free = {r["id"] for r in self._free_rooms(self.moment(minutes))}
+        pending = [r for r in pending if r["id"] in free] or pending
         who = self.actor(minutes, "FOM", "FOS", "RDM", "EHK")
         if not pending or who is None or rng.random() > .85:
             return
@@ -1301,11 +1464,23 @@ class _Day:
             "ON dr.id=s.day_room_id WHERE s.cleaner_id=? AND dr.date=? "
             "AND s.finished_at IS NOT NULL",
             (c["id"], self.day)).fetchone()[0]
+        # the trolley to the next door, not a sit-down: two to four
+        # minutes, and the queue already knows where she is going
         gap = 2 + _rng("demo-gap", self.hid, self.day, c["id"],
-                       done).randint(0, 4)
+                       done).randint(0, 2)
         if c["activity"] == "laundry":
             gap = 38
-        return last + timedelta(minutes=gap), "hk", c["id"]
+        due = last + timedelta(minutes=gap)
+        if c["activity"] == "rooms":
+            # a door that opens inside the walk to the next room is
+            # walked to then, not at the end of an idle poll
+            coming = [datetime.fromisoformat(t) for r in self.board()
+                      if r["status"] == "pending" and not r["dnd"]
+                      for t in (r["not_before"], r["hold_until"]) if t]
+            coming = [t for t in coming if last < t < due]
+            if coming:
+                due = min(coming)
+        return due, "hk", c["id"]
 
     def _hk_step(self, c, minutes):
         conn = self.conn
@@ -1314,9 +1489,10 @@ class _Day:
         if shift is None:
             return
         if hk.open_break(conn, shift):
+            # back from the break and straight to the queue: ending
+            # the step here left a free room standing in front of a
+            # housekeeper who had just come back for it
             hk.end_break(conn, who)
-            hk.touch(conn, who)
-            return
         session = conn.execute(
             "SELECT s.*, dr.kind, dr.returned_count FROM "
             "cleaning_sessions s JOIN day_rooms dr ON dr.id=s.day_room_id "
@@ -1569,6 +1745,7 @@ class _Day:
         A step whose moment state changes pushed into the past runs
         at the cursor, never backwards; the cursor never passes the
         limit, so no completed event is ever in the future."""
+        self._repaced(limit)
         steps = 0
         cursor = None
         seen, blocked = {}, set()
@@ -1620,7 +1797,7 @@ class _Day:
                 else:
                     self._request_step(arg, minutes)
             steps += 1
-        return steps
+        return steps + self._pickup(limit)
 
 
 def _day_end(conn, hotel_id, day):

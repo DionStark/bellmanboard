@@ -8,10 +8,10 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import (Client, PASSWORD, load_board, make_fixture,
+from helpers import (Client, PASSWORD, acct, load_board, make_fixture,
                      start_server)
 
-from bellmanboard import auth, clock, roles
+from bellmanboard import auth, clock, hk, roles
 
 PHONE = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like "
                        "Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"}
@@ -82,15 +82,12 @@ class LogoHomeTest(unittest.TestCase):
                 status, body, _out, _data = c.request(
                     "GET", landing, headers=headers)
                 self.assertEqual(status, 200, (role, landing))
-                if landing == "/fix":
-                    # The working list's top-left slot is now the back
-                    # chevron to the phone grid; no dead logo remains.
-                    self.assertIn('class="back back-button" href="/m"', body)
-                else:
-                    self.assertRegex(
-                        body,
-                        r'<a class="(?:brand|mark)" href="/"[^>]*>',
-                        (role, landing))
+                # No exceptions (live check, 10.12): the technician's
+                # desktop Repairs is his landing, so it carries the
+                # logo like every other landing.
+                self.assertRegex(
+                    body, r'<a class="(?:brand|mark)" href="/"[^>]*>',
+                    (role, landing))
 
     def test_every_rendered_logo_is_the_root_link(self):
         # Auth card: a real, properly closed link.
@@ -128,6 +125,82 @@ class LogoHomeTest(unittest.TestCase):
             self.assertNotRegex(
                 source, r'class=\\?"(?:brand|mark)\\?" href=\\?"%s' % "%s",
                 name)
+
+
+    def get(self, c, path, headers):
+        status, body, _h, _d = c.request("GET", path, headers=headers)
+        self.assertEqual(status, 200, path)
+        return body
+
+    def test_maintenance_repairs_is_home_on_a_desktop_a_section_on_a_phone(self):
+        ivan = self.signed_in("ivanov@test.example", DESKTOP)
+        body = self.get(ivan, "/fix", DESKTOP)
+        self.assertIn('<a class="mark" href="/" aria-label="Home"', body)
+        self.assertNotIn("back-button", body)
+        # and the logo does not lock him in: the rest of his sections
+        # stay one quiet tap away
+        self.assertIn('<a class="btn" href="/m">All sections</a>', body)
+        # on a phone his home is the grid, so Repairs keeps the
+        # owner's existing chevron back to it
+        body = self.get(ivan, "/fix", PHONE)
+        self.assertIn('class="back back-button" href="/m"', body)
+        self.assertNotIn('class="mark"', body)
+        # a manager opens Repairs as a section on either device and
+        # keeps the way back
+        gm = self.signed_in("gm@test.example", DESKTOP)
+        for headers in (DESKTOP, PHONE):
+            body = self.get(gm, "/fix", headers)
+            self.assertIn('class="back back-button" href="/m"', body)
+            self.assertNotIn('class="mark"', body)
+
+    def test_every_housekeeper_home_state_carries_the_logo(self):
+        # /hk is her landing in every state it can be in (live check,
+        # 10.12: "no room for you right now" had a chevron instead),
+        # so every state has the logo and no back chevron; the plan
+        # is an ordinary button, and the sections keep their arrow.
+        maria, anna = (acct(self.conn, self.ids[k])
+                       for k in ("maria", "anna"))
+        c = self.signed_in("maria", PHONE)
+        states = [("no shift", self.get(c, "/hk", PHONE))]
+        hk.start_shift(self.conn, maria, "rooms")
+        states.append(("next room", self.get(c, "/hk", PHONE)))
+        room, _mode = hk.current(self.conn, maria)
+        hk.start_room(self.conn, maria, room["id"])
+        states.append(("cleaning", self.get(c, "/hk", PHONE)))
+
+        hk.start_shift(self.conn, anna, "rooms")
+        self.conn.execute(
+            "UPDATE day_rooms SET not_before='2999-01-01T00:00:00+00:00' "
+            "WHERE hotel_id=? AND status='pending'", (self.ids["hotel"],))
+        self.conn.commit()
+        a = self.signed_in("anna", PHONE)
+        body = self.get(a, "/hk", PHONE)
+        self.assertIn("No room for you right now", body)
+        self.assertIn('href="/hk/plan"', body)   # the plan, as a button
+        states.append(("no room", body))
+        hk.start_break(self.conn, anna)
+        body = self.get(a, "/hk", PHONE)
+        self.assertIn("You are on a break", body)
+        self.assertIn('href="/hk/plan"', body)
+        states.append(("break", body))
+        hk.end_break(self.conn, anna)
+        self.conn.execute("UPDATE day_rooms SET status='done' WHERE "
+                          "hotel_id=?", (self.ids["hotel"],))
+        self.conn.commit()
+        body = self.get(a, "/hk", PHONE)
+        self.assertIn("All rooms are done", body)
+        states.append(("all done", body))
+        for activity in ("laundry", "areas"):
+            hk.switch_activity(self.conn, anna, activity)
+            states.append((activity, self.get(a, "/hk", PHONE)))
+        for name, body in states:
+            self.assertIn('<a class="mark" href="/" aria-label="Home"',
+                          body, name)
+            self.assertNotIn("back-button", body, name)
+        # the sections under the home keep the existing arrow back
+        for path in ("/hk/plan", "/hk/more"):
+            body = self.get(a, path, PHONE)
+            self.assertIn('class="back back-button" href="/hk"', body, path)
 
 
 if __name__ == "__main__":

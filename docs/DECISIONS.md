@@ -1015,3 +1015,37 @@ the whole off switch. In the day people are in rooms with running
 timers; at night there is an honest night shift and tomorrow's
 approved staffing, not staged bustle. Covered by
 `tests/test_demo_sim.py`.
+
+## Live check 10.12 — the logo on every landing, a day that works
+
+Two findings of the live check after the package deploy, fixed the
+same day. The owner's logo rule has no exceptions left: Maintenance
+on a desktop lands on Repairs, so Repairs is his home there -- the
+BB logo to /, no back chevron, and a quiet All sections button so
+the logo never locks him in; on a phone his home is the grid and
+Repairs keeps the existing chevron, as it does for a manager on
+either device. Every state of the housekeeper's /hk is her home
+(no shift, next room, cleaning, no room right now, a break, all
+done, laundry, areas), so every one carries the logo; the plan is
+an ordinary button and the sections under /hk keep their arrow.
+
+The test hotel's morning stood idle at 10:10 with nine rooms
+pending: uniform random departure minutes until half past eleven
+and noon, everybody in at half past seven, the dawn board done by
+quarter past nine. Departures are now paced by the work itself --
+arrivals and VIP rooms first, then check-outs, then stayovers, each
+room free a little before the staggered crew could have cleaned
+everything in front of it, with its own jitter, a check-out never
+after check-out time -- the rooms shifts stagger the way the guests
+leave, a door that opens inside the walk to the next room is walked
+to then, a housekeeper back from her break goes straight to the
+queue, and a daytime tick sends a free housekeeper to free work
+instead of leaving her to an idle poll. The queue still decides who
+cleans what and the cleans keep the hotel's standards; a light day
+honestly ends early, the late check-out and the DND doors lifted at
+two are the afternoon, and the night stays a night. A day already
+running on the old minutes is brought onto the paced ones once --
+only the simulation's own still-pending gated rooms, only earlier;
+a time set by hand, a DND door and anything started stay as they
+are. Covered by `tests/test_logo_home.py`, `tests/test_back_buttons.py`
+and `tests/test_demo_sim.py`.

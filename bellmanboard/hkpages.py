@@ -369,6 +369,14 @@ def page_main(req):
 
 
 def _page_main(req):
+    # Every state of /hk is the housekeeper's home -- it is the page
+    # she lands on after signing in, on either device -- so every
+    # one of them carries the BB logo to / (owner, 10.12), never a
+    # back chevron.  The plan the chevron used to reach stays one
+    # ordinary tap away: its own button where the screen has room
+    # for it (no room right now, a break), More Actions elsewhere.
+    # The sections under /hk (plan, more, hours, ...) keep the
+    # existing chevron back here.
     acc, conn = req.account, req.conn
     shift = hk.open_shift(conn, acc)
     if shift is None:
@@ -380,9 +388,11 @@ def _page_main(req):
                      % (ic("cup", 44), esc(_("You are on a break")),
                         esc(_("Rest. No new rooms will come until you come "
                               "back."))), _("Break"),
-                     _top(req, _status(shift, True), back="/hk/plan"),
+                     _top(req, _status(shift, True)),
                      _post(acc, "/hk/break/end", _("End break"), "btn gold",
-                           icon="play"))
+                           icon="play") +
+                     '<a class="btn" href="/hk/plan">%s%s</a>'
+                     % (ic("list", 20), esc(_("My Plan"))))
     if shift["activity"] == "laundry":
         return _laundry(req, shift)
     if shift["activity"] == "areas":
@@ -558,12 +568,12 @@ def _rooms(req, shift):
                    rows or '<div class="pad muted">%s</div>'
                    % esc(_("No rooms yet."))))
         return _page(req, body, _("Training"),
-                     _top(req, _status(shift), back="/hk/plan"),
+                     _top(req, _status(shift)),
                      '<a class="btn" href="/hk">%s</a><a class="btn" href='
                      '"/hk/more">%s%s</a>' % (esc(_("Refresh")), ic("dots", 20),
                                               esc(_("More Actions"))))
     room, mode = hk.current(conn, acc)
-    top = _top(req, _status(shift), back="/hk/plan")
+    top = _top(req, _status(shift))
     if mode == "help":
         h = hk.open_help(conn, acc)
         body = ('<div class="urgent" style="background:#2f5aa8">%s%s</div>'
@@ -602,16 +612,17 @@ def _rooms(req, shift):
                    esc(_("Your next room will appear here by itself as soon "
                          "as it is ready."))))
         foot = ('<a class="btn" href="/hk">%s</a><a class="btn" '
+                'href="/hk/plan">%s%s</a><a class="btn" '
                 'href="/hk/more">%s%s</a>'
-                % (esc(_("Refresh")), ic("dots", 20), esc(_("More Actions"))))
+                % (esc(_("Refresh")), ic("list", 20), esc(_("My Plan")),
+                   ic("dots", 20), esc(_("More Actions"))))
         return _page(req, body, _("Rooms"), top, foot)
     if mode == "cleaning":
         counts = hk.photo_counts(conn, room["id"])
         need_b, need_a = hk.photos_needed(room["kind"])
         before = counts["before"] < need_b
         top = _top(req, "%s %s · %s" % (_("Room"), room["number"],
-                                        _(KIND.get(room["kind"], ""))),
-                   back="/hk/plan")
+                                        _(KIND.get(room["kind"], ""))))
         if not need_b and not need_a:
             body = ('<div class="card pad center" style="padding:26px 22px">'
                     '<div class="muted">%s</div><div class="big">%s</div><div '
@@ -947,7 +958,7 @@ def _laundry(req, shift):
                    _("The checklist is empty. Ask your manager.")),
                esc(_("Tap a task when it is done."))))
     return _page(req, body, _("Laundry"),
-                 _top(req, _status(shift), back="/hk/plan"),
+                 _top(req, _status(shift)),
                  '<a class="btn" href="/hk/more">%s%s</a>'
                  % (ic("dots", 20), esc(_("More Actions"))))
 
@@ -987,7 +998,7 @@ def _areas(req, shift):
                "".join(rows) or '<div class="pad muted">%s</div>' % esc(
                    _("No zones yet. Ask your manager."))))
     return _page(req, body, _("Public areas"),
-                 _top(req, _status(shift), back="/hk/plan"),
+                 _top(req, _status(shift)),
                  '<a class="btn" href="/hk/more">%s%s</a>'
                  % (ic("dots", 20), esc(_("More Actions"))))
 

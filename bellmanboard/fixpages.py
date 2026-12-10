@@ -9,7 +9,7 @@ from . import clock, services
 from . import roles as roles_mod
 from .hkpages import _page, _post, back_link, ic
 from .i18n import _
-from .web import Redirect, Response, csrf_field, esc
+from .web import Redirect, Response, csrf_field, esc, home_for, is_phone
 
 G, P = "GET", "POST"
 CAP = ("HOTEL:tickets.work", "HOTEL:tickets.manage")  # = _require
@@ -95,9 +95,20 @@ def page_list(req):
     foot += '<a class="btn" href="/fix">%s</a>' % esc(_("Refresh"))
     status = (_("On shift · Repairs") if shift
               else acc.get("hotel_name"))
+    # The owner's logo rule (10.12): the page a worker lands on after
+    # signing in carries the BB logo to /.  On a desktop that page is
+    # this one for Maintenance, so it is a home screen -- logo, no
+    # back chevron, and a quiet way to the rest of his sections so
+    # the logo never locks him in.  On a phone his home is the /m
+    # grid and for a manager Repairs is a section either way, so
+    # both keep the existing chevron back to the grid.
+    home = home_for(acc, is_phone(
+        req.h.headers.get("User-Agent", ""))) == "/fix"
+    if home:
+        foot += '<a class="btn" href="/m">%s</a>' % esc(_("All sections"))
     return _page(req, body, _("Repairs"),
                  _top(req, _("Repairs"),
-                      back="/m",
+                      back=None if home else "/m",
                       status=status),
                  foot, sig=_sig(rows), poll="/fix/state", tips=True)
 
