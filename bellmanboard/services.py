@@ -1582,7 +1582,8 @@ def set_supply_item_active(conn, account, item_id, active):
 def move_stock(conn, account, item_id, delta, reason):
     """Restock (+), use (-) or adjust.  Stock never goes below zero."""
     require_cap(account, "supplies.stock")
-    if reason not in ("restock", "use", "adjust"):
+    if reason not in ("restock", "use", "adjust", "order", "count",
+                      "issue"):
         raise ValueError("bad reason")
     delta = int(delta)
     if delta == 0 or abs(delta) > 100000:
@@ -1598,6 +1599,8 @@ def move_stock(conn, account, item_id, delta, reason):
         (account["hotel_id"], item["id"], delta, reason, account["id"],
          _iso()))
     conn.commit()
+    from . import stock          # below par: the stock team is told once
+    stock.check_low(conn, account["hotel_id"], item["id"])
 
 
 def list_supplies(conn, account, include_inactive=False):

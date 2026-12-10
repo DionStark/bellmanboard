@@ -46,6 +46,7 @@ ROLES = {
     "GSM": ("Guest Service Manager", "hotel"),
     "GSS": ("Guest Service Supervisor", "hotel"),
     "NIGHT_AUDITOR": ("Night Auditor", "hotel"),
+    "STOREKEEPER": ("Storekeeper / Purchasing", "hotel"),
     "CHECKER": ("Room Checker", "hotel"),
     "MAINTENANCE": ("Maintenance", "hotel"),
     "HOUSEKEEPER": ("Housekeeper", "hotel"),
@@ -201,6 +202,13 @@ ROLE_CAPS = {
         "announcements.view", "alerts.view",
         "nightaudit.view", "nightaudit.perform",
     },
+    # Storekeeper / Purchasing (owner, 09.12): everything about stock --
+    # items, par levels, orders, counts, floor requests; no rooms, staff,
+    # settings or statistics.  Reports to the Executive Housekeeper.
+    "STOREKEEPER": {
+        "supplies.view", "supplies.manage", "supplies.stock",
+        "laundry.view", "announcements.view",
+    },
     "CHECKER": {
         "rooms.view", "photos.view", "photos.upload", "tickets.create",
         "dnd.manage", "inspections.view", "inspections.perform",
@@ -229,6 +237,7 @@ SUPERIOR = {
     "EHK": "RDM",
     "FOS": "FOM",
     "NIGHT_AUDITOR": "FOM",
+    "STOREKEEPER": "EHK",
     "GSS": "GSM",
     "GSM": "FOM",
     "FOM": "RDM",

@@ -264,6 +264,53 @@ class NextBlockTest(unittest.TestCase):
                             "person:%d" % self.ids["fom_b"])
 
 
+    def test_stock_for_the_managers(self):
+        from bellmanboard import stock
+        ehk = self.a("ehk")
+        self.ids["store"] = auth.create_account(
+            self.conn, email="store@test.example", full_name="Stan Store",
+            role="STOREKEEPER", password=PASSWORD,
+            hotel_id=self.ids["hotel"], created_by=self.ids["owner"])
+        store = self.a("store")
+        self.assertNotIn("rooms.view", roles.caps_for("STOREKEEPER"))
+        self.assertEqual(roles.SUPERIOR["STOREKEEPER"], "EHK")
+        services.add_supply_item(self.conn, ehk, "Bath towel", "pcs", 50)
+        item = self.conn.execute("SELECT id FROM supply_items").fetchone()[0]
+        stock.move(self.conn, store, item, 60, "restock")
+        stock.move(self.conn, store, item, -20, "use")     # 40 < par 50
+        stock.move(self.conn, store, item, -1, "use")      # still low
+        n = self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=? AND text "
+            "LIKE 'Below par%'", (self.ids["store"],)).fetchone()[0]
+        self.assertEqual(n, 1)                             # told once
+        rows = stock.purchase_list(self.conn, store)
+        self.assertEqual(rows[0]["need"], 11)
+        stock.save_supplier(self.conn, store, "Linen Co")
+        sid = self.conn.execute("SELECT id FROM suppliers").fetchone()[0]
+        stock.set_item_supplier(self.conn, store, item, sid)
+        oid = stock.orders_from_list(self.conn, store)[0]
+        self.assertEqual(stock.orders_from_list(self.conn, store), [])
+        stock.set_order_status(self.conn, store, oid, "sent")
+        stock.set_order_status(self.conn, store, oid, "received")
+        self.assertEqual(self.conn.execute(
+            "SELECT stock FROM supply_items").fetchone()[0], 50)
+        cid = stock.start_count(self.conn, store)
+        stock.save_counts(self.conn, store, cid, {item: 47})
+        self.assertEqual(stock.close_count(self.conn, store, cid),
+                         [("Bath towel", 50, 47)])
+        # a housekeeper asks from the floor; the team gets a task
+        rid = stock.request(self.conn, self.a("maria"), "", item, 5,
+                            "floor 1 closet")
+        self.assertTrue(self.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE account_id=? AND text "
+            "LIKE 'Running low%'", (self.ids["store"],)).fetchone()[0])
+        stock.finish_request(self.conn, store, rid, issue=True)
+        self.assertEqual(self.conn.execute(
+            "SELECT stock FROM supply_items").fetchone()[0], 42)
+        with self.assertRaises(LookupError):          # other hotel's item
+            stock.request(self.conn, self.a("gm_b"), "", item, 1)
+
+
 class PhoneScreensTest(unittest.TestCase):
     def setUp(self):
         self.conn, self.ids = make_fixture()
@@ -292,7 +339,11 @@ class PhoneScreensTest(unittest.TestCase):
             "na@test.example": ["/m", "/m/audit", "/m/requests",
                                 "/m/tickets", "/m/rooms", "/night-audit"],
             "gss@test.example": ["/m", "/m/requests", "/m/rooms",
-                                 "/m/remark"],
+                                 "/m/remark", "/m/stock/request"],
+            "ehk@test.example": ["/m/stock", "/m/stock/count",
+                                 "/supplies/purchase", "/supplies/orders",
+                                 "/supplies/count", "/supplies/requests",
+                                 "/supplies/suppliers", "/m/photos"],
             "owner@test.example": ["/m", "/m/hotels",
                                    "/m/hotels/%d" % self.ids["hotel"],
                                    "/m/system"],

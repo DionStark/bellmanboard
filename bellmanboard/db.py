@@ -538,7 +538,77 @@ CREATE TABLE IF NOT EXISTS supply_items (
     unit TEXT NOT NULL DEFAULT 'pcs',
     par_level INTEGER NOT NULL DEFAULT 0,
     stock INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    supplier_id INTEGER REFERENCES suppliers(id),
+    low_alerted INTEGER NOT NULL DEFAULT 0     -- below-par alert sent
+);
+
+-- Stock for the managers who keep it full (owner, 09.12).
+CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    name TEXT NOT NULL,
+    contact TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS supply_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    supplier_id INTEGER REFERENCES suppliers(id),
+    status TEXT NOT NULL DEFAULT 'draft',      -- draft | sent | received
+                                               -- | cancelled
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    received_at TEXT,
+    received_by INTEGER REFERENCES accounts(id),
+    note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS supply_order_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    order_id INTEGER NOT NULL REFERENCES supply_orders(id),
+    item_id INTEGER NOT NULL REFERENCES supply_items(id),
+    qty INTEGER NOT NULL DEFAULT 0,
+    received_qty INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS stock_counts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    started_by INTEGER NOT NULL REFERENCES accounts(id),
+    started_at TEXT NOT NULL,
+    closed_at TEXT,
+    closed_by INTEGER REFERENCES accounts(id),
+    note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS stock_count_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    count_id INTEGER NOT NULL REFERENCES stock_counts(id),
+    item_id INTEGER NOT NULL REFERENCES supply_items(id),
+    counted INTEGER NOT NULL,
+    counted_by INTEGER NOT NULL REFERENCES accounts(id),
+    counted_at TEXT NOT NULL,
+    UNIQUE (count_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS supply_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    item_id INTEGER REFERENCES supply_items(id),
+    text TEXT NOT NULL DEFAULT '',
+    qty INTEGER NOT NULL DEFAULT 0,
+    place TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',       -- open | done
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    done_by INTEGER REFERENCES accounts(id),
+    done_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS supply_movements (
@@ -1221,7 +1291,15 @@ def _m15_guest_requests(conn):
                          % (table, col, decl))
 
 
-SCHEMA_VERSION = 15
+def _m16_stock(conn):
+    for col, decl in (("supplier_id", "INTEGER"),
+                      ("low_alerted", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in _columns(conn, "supply_items"):
+            conn.execute("ALTER TABLE supply_items ADD COLUMN %s %s"
+                         % (col, decl))
+
+
+SCHEMA_VERSION = 16
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1230,7 +1308,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (12, [_m12_day_reports]),
               (13, [_m13_remark_place]),
               (14, [_m14_no_two_factor]),
-              (15, [_m15_guest_requests])]
+              (15, [_m15_guest_requests]),
+              (16, [_m16_stock])]
 
 
 def _columns(conn, table):

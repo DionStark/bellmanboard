@@ -237,6 +237,13 @@ def page_home(req):
             tiles.append(_tile("/m/tickets", "wrench", _("Repairs"),
                                len(rows), _("%d urgent") % len(hot),
                                hot=bool(hot)))
+        if _can(acc, "supplies.view"):
+            from . import stock
+            low = len(stock.purchase_list(conn, acc))
+            reqs = len(stock.requests(conn, acc))
+            tiles.append(_tile("/m/stock", "list", _("Stock"), low,
+                               _("below par · %d requests") % reqs,
+                               hot=bool(low or reqs)))
         if _can(acc, "guest_requests.view"):
             n = len(services.list_guest_requests(conn, acc))
             tiles.append(_tile("/m/requests", "chat", _("Guest requests"),
@@ -245,6 +252,9 @@ def page_home(req):
         tiles.append(_tile("/m/notes", "bell", _("Notifications"),
                            len(notes), _("new"), hot=bool(notes)))
     more = []
+    if acc["hotel_id"]:
+        more.append(_row("/m/stock/request", esc(_("Running low: ask for "
+                                                   "supplies"))))
     for cap, href, label in (("handover.view", "/handover", _("Handover")),
                              ("incidents.view", "/incidents",
                               _("Incidents")),

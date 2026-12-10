@@ -861,7 +861,9 @@ def page_supplies(req):
         if not it["active"]:
             state = pill(_("inactive"), "gray")
         rows.append([esc(it["category_name"] or "—"),
-                     esc(it["subcategory_name"] or ""), esc(it["name"]),
+                     esc(it["subcategory_name"] or ""),
+                     '<a href="/supplies/item/%d">%s</a>' % (it["id"],
+                                                            esc(it["name"])),
                      "%s %s" % (esc(it["stock"]), esc(it["unit"])),
                      esc(it["par_level"]), state, "".join(acts)])
     body = card(table([_("Category"), _("Subcategory"), _("Item"),
@@ -969,6 +971,8 @@ def act_sup_toggle(req):
 
 def act_sup_move(req):
     qty = int(req.f("qty") or 0)
+    if qty <= 0:
+        raise ValueError("bad quantity")
     reason = req.f("reason")
     services.move_stock(req.conn, req.account, req.f("id"),
                         qty if reason == "restock" else -qty, reason)

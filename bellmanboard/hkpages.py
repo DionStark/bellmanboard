@@ -982,6 +982,8 @@ def page_more(req):
                                       {"activity": key}))
     work.append(_row_link("/hk/found", "found", _("Found an item"),
                           _("Lost & Found")))
+    work.append(_row_link("/m/stock/request", "wash", _("Running low"),
+                          _("Ask for supplies")))
     groups.append(work)
     groups.append([
         _row_link("/notifications", "list", _("Messages")),

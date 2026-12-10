@@ -222,6 +222,16 @@ NAV = [
     ("/day-log", "Day log", "daylog.view", "gm-reports", "Operations"),
     ("/alerts", "Alerts", "alerts.view", "owner-system", "Operations"),
     ("/supplies", "Supplies", "supplies.view", "owner-defs", "Operations"),
+    ("/supplies/purchase", "Purchase list", "supplies.view", "owner-defs",
+     "Operations"),
+    ("/supplies/orders", "Orders", "supplies.view", "owner-defs",
+     "Operations"),
+    ("/supplies/count", "Stock count", "supplies.stock", "owner-defs",
+     "Operations"),
+    ("/supplies/requests", "Floor requests", "supplies.view", "owner-defs",
+     "Operations"),
+    ("/supplies/suppliers", "Suppliers", "supplies.view", "owner-defs",
+     "Operations"),
     ("/maintenance-plan", "Planned maintenance", "pm.view",
      "fom-maintenance", "Operations"),
     ("/incidents", "Incidents", "incidents.view", "owner-system",
@@ -289,7 +299,10 @@ NAV_GROUPS = [
     ("Photos", "fom-evidence", ["/photos", "/room-inspections"]),
     ("Repairs", "fom-maintenance", ["/tickets", "/maintenance-plan",
                                     "/incidents", "/rounds"]),
-    ("Stock", "owner-defs", ["/supplies", "/room-stock"]),
+    ("Stock", "owner-defs", ["/supplies", "/supplies/requests",
+                             "/supplies/purchase", "/supplies/orders",
+                             "/supplies/count", "/supplies/suppliers",
+                             "/room-stock"]),
     ("People", "gm-people", ["/staff", "/staffing", "/training",
                              "/timesheets", "/payroll"]),
     ("Reports", "gm-analytics", ["/stats", "/reports", "/history"]),
@@ -390,6 +403,9 @@ def home_for(account, phone=False):
         return "/admin/hotels"
     if roles_mod.has_cap(account, "platform.tech"):
         return "/operator"
+    if not roles_mod.has_cap(account, "rooms.view") and \
+            roles_mod.has_cap(account, "supplies.view"):
+        return "/supplies"
     return "/rooms"
 
 
@@ -806,8 +822,9 @@ class App:
         hkpages.register(self)
         inspectpages.register(self)
         fixpages.register(self)
-        from . import mobilepages
+        from . import mobilepages, stockpages
         mobilepages.register(self)
+        stockpages.register(self)
 
     def conn(self):
         return db.connect(self.db_path)
