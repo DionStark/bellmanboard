@@ -84,17 +84,87 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .fp-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(86px,1fr))}
 .tv-body{background:#0d2149;min-height:100vh;padding:24px;color:#fff}
 .tv-body .room{background:#fff}
-@media (max-width:860px){.sidebar{display:none}.shell{flex-direction:column}.main{padding:16px}
-.grid-4,.grid-3{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}
-.topbar .date-chip,.topbar .person{display:none}.topbar{gap:8px;padding:0 12px}.mobile-nav{display:flex!important}}
-.mobile-nav{display:none;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
-.mobile-nav a{white-space:nowrap;font-size:13px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;color:var(--navy);text-decoration:none}
-.mobile-nav a.active{background:var(--navy);color:#fff}
+a.brand{text-decoration:none;color:inherit}
+.mob-only{display:none}
+.bell .count{background:var(--red);color:#fff;border-radius:999px;padding:0 7px;font-size:12px}
+details.more{display:inline-block}
+details.more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+details.more>summary::-webkit-details-marker{display:none}
+details.more[open]>.more-body{display:flex}
+.more-body{display:none;flex-wrap:wrap;gap:6px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#f8fafd}
+.more-body label{font-size:12px;color:var(--muted);font-weight:600;width:100%}
+.mobile-nav{display:none}
+/* Phone (owner, 09.12): nothing scrolls sideways; one slim top bar
+   (logo = home, hotel name, bell, initial = account); sections in a
+   bottom bar; every table becomes a list of cards. */
+@media (max-width:860px){
+html,body{overflow-x:hidden;max-width:100%;height:auto !important}
+.topbar .brand{order:0}.topbar .hotel-chip{order:1}.topbar .bell{order:2}.topbar .me-link{order:3}
+.q-row{flex-wrap:wrap;padding:12px !important;gap:8px !important}
+.q-row .q-main{flex:1 1 100% !important}
+.q-actions{flex:1 1 100% !important;justify-content:flex-start}
+form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:100%}
+.seg{flex-wrap:wrap}
+.main [style*="display:flex"],.main [style*="display: flex"],.main [style*="inline-flex"]{flex-wrap:wrap !important;max-width:100%}
+.app{height:auto;min-height:100vh;overflow:visible}
+.shell{display:block}
+.sidebar{display:none !important}
+.main{padding:14px 12px 96px !important;overflow:visible;min-width:0;max-width:100vw}
+.desk-only,.date-chip,.topbar .person,.brand-text{display:none !important}
+.mob-only{display:inline-flex}
+.topbar{position:sticky;top:0;flex-wrap:nowrap !important;height:56px !important;padding:0 12px !important;gap:10px !important}
+.topbar .hotel-chip{border:0;background:none;padding:0;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;justify-content:flex-start}
+.topbar .hotel-chip .dot{display:none}
+.topbar .spacer{display:none}
+.topbar .btn.bell{border:0;padding:6px;background:none;gap:4px}
+.me-link{width:36px;height:36px;border-radius:50%;background:var(--navy-2,#2f5aa8);color:#fff;align-items:center;justify-content:center;font-weight:700;text-decoration:none;flex:none}
+.mobile-nav{display:flex !important;position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--panel,#fff);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;gap:0;overflow:hidden}
+.mobile-nav a{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600;color:var(--muted);text-decoration:none;padding:4px 2px;border:0;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile-nav a svg{width:22px;height:22px}
+.mobile-nav a.active{color:var(--navy);background:#e9eef7}
+.view-head{gap:8px !important;margin-bottom:12px !important}
+.view-head h1{font-size:21px !important}
+.view-head>div:last-child{display:flex;flex-wrap:wrap;gap:6px}
+.subtabs{gap:6px !important;margin:0 0 12px !important}
+.subtabs a:not(.btn){border:1px solid var(--line);background:#fff}
+.subtabs .spacer{display:none}
+.grid,.grid-2,.grid-3,.grid-4,.grid-6,.tile-grid,.compare-hero{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:10px !important}
+.grid-2,.grid-3{grid-template-columns:minmax(0,1fr) !important}
+.card,.card-pad{min-width:0;max-width:100%}
+.card-pad{padding:14px !important}
+img,svg,canvas,video{max-width:100%}
+input,select,textarea{max-width:100%}
+form{max-width:100%}
+.table-wrap{overflow:visible !important}
+table:not(.keep-table),table:not(.keep-table)>tbody,table:not(.keep-table)>tbody>tr,table:not(.keep-table)>tbody>tr>td{display:block;width:100%}
+table:not(.keep-table)>thead{display:none}
+table:not(.keep-table)>tbody>tr{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px;background:var(--panel,#fff)}
+table:not(.keep-table)>tbody>tr>td{border:0 !important;padding:3px 0 !important;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;overflow-wrap:anywhere}
+table:not(.keep-table)>tbody>tr>td:empty{display:none}
+table:not(.keep-table)>tbody>tr>td[data-label]::before{content:attr(data-label);flex:0 0 100%;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--faint,#8a94a6)}
+table:not(.keep-table)>tbody>tr>td:first-child{font-weight:700;font-size:16px}
+table:not(.keep-table)>tbody>tr>td:first-child::before{display:none}
+table:not(.keep-table) form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.room-grid{grid-template-columns:repeat(auto-fill,minmax(76px,1fr)) !important}
+table.compact>tbody>tr{display:flex !important;flex-wrap:wrap;gap:6px 10px;align-items:center}
+table.compact>tbody>tr>td{width:auto !important;display:inline-flex !important}
+table.compact>tbody>tr>td::before{display:none !important}
+table.compact>tbody>tr>td:nth-child(3){color:var(--muted);font-size:13px}
+table.compact>tbody>tr>td:nth-child(4),table.compact>tbody>tr>td:nth-child(5){width:100% !important}
+.flash{overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+}
 @media (max-width:640px){
 .login-card input,.login-card button{min-height:50px;font-size:17px}
 .login-card{margin:0 !important;border:0;box-shadow:none;max-width:none !important}
 }
 """
+
+
+_BELL = ('<svg width="20" height="20" viewBox="0 0 24 24" fill="none" '
+         'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+         'stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/>'
+         '<path d="M10 20a2 2 0 0 0 4 0"/></svg>')
 
 
 def css():
@@ -327,32 +397,43 @@ def layout(account, title, body, active="", subtitle="", flash=None,
     links, mobile = [], []
     groups = nav_groups(account) if account else []
     group, page = current_group(groups, active or "")
-    for label, ico, first, _pages in groups:
+    for n, (label, ico, first, _pages) in enumerate(groups):
         on = group is not None and group[0] == label
         links.append('<a class="%s" href="%s">%s<span>%s</span></a>'
                      % ("nav-item active" if on else "nav-item", first,
                         icon(ico), esc(_(label))))
-        mobile.append('<a class="%s" href="%s">%s</a>' % (
-            "active" if on else "", first, esc(_(label))))
+        if n < 4:
+            mobile.append('<a class="%s" href="%s">%s<span>%s</span></a>' % (
+                "active" if on else "", first, icon(ico), esc(_(label))))
+    if account is not None and len(groups) > 4:
+        more_on = group is not None and group[0] not in [
+            g[0] for g in groups[:4]]
+        mobile.append('<a class="%s" href="/menu">%s<span>%s</span></a>' % (
+            "active" if more_on else "", icon("owner-defs"),
+            esc(_("More"))))
     tabs = section_tabs(account, groups, group, page)
     who = ""
     if account is not None:
         hotel = account.get("hotel_name") or ""
         platform = not account["hotel_id"]
         unread = account.get("_unread") or 0
-        bell = ('<a class="btn small" href="/notifications" aria-label="%s">'
-                '%s%s</a>' % (esc(_("Notifications")), esc(_("Notifications")),
-                              (' <b style="background:var(--red);color:#fff;'
-                               'border-radius:999px;padding:0 7px">%d</b>'
-                               % unread) if unread else "")) \
+        bell = ('<a class="btn small bell" href="/notifications" aria-label='
+                '"%s"><span class="desk-only">%s</span><span class="mob-only"'
+                ' aria-hidden="true">%s</span>%s</a>'
+                % (esc(_("Notifications")), esc(_("Notifications")),
+                   _BELL, (' <b class="count">%d</b>' % unread)
+                   if unread else "")) \
             if account.get("hotel_id") else ""
-        phone_view = ('<a class="btn small" href="/m">%s</a>'
+        phone_view = ('<a class="btn small desk-only" href="/m">%s</a>'
                       % esc(_("Phone view")))
-        who = bell + phone_view + (
+        me = ('<a class="me-link mob-only" href="/me" aria-label="%s">%s</a>'
+              % (esc(_("Account")), esc((account["full_name"] or "?")[:1]
+                                        .upper())))
+        who = bell + phone_view + me + (
             '%s<div class="date-chip">%s</div>'
             '<div class="person"><span class="avatar">%s</span>'
             '<span><span class="p-role">%s</span><br>%s</span></div>'
-            '<form method="post" action="/logout" class="inline">%s'
+            '<form method="post" action="/logout" class="inline desk-only">%s'
             '<button class="btn small" type="submit">%s</button></form>'
             % ('' if platform else
                '<div class="hotel-chip"><span class="dot"></span>%s</div>'
@@ -376,10 +457,10 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         'initial-scale=1, viewport-fit=cover">'
         '<title>%s · BellmanBoard</title><style>%s</style></head>'
         '<body><div class="app">'
-        '<header class="topbar"><div class="brand">'
+        '<header class="topbar"><a class="brand" href="%s" aria-label="%s">'
         '<div class="monogram" aria-hidden="true">BB</div>'
-        '<div><div class="brand-name">BellmanBoard</div>'
-        '<div class="brand-sub">%s</div></div></div>'
+        '<div class="brand-text"><div class="brand-name">BellmanBoard</div>'
+        '<div class="brand-sub">%s</div></div></a>'
         '<div class="spacer"></div>%s</header>'
         '<nav class="mobile-nav">%s</nav>'
         '<div class="shell"><aside class="sidebar">%s</aside>'
@@ -387,7 +468,9 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
-        % (lang, esc(title), css(), esc(brand_sub), who, "".join(mobile),
+        % (lang, esc(title), css(),
+           esc(home_for(account) if account else "/login"),
+           esc(_("Home")), esc(brand_sub), who, "".join(mobile),
            "".join(links), esc(title), sub, head_actions, tabs, flash_html,
            body))
 
@@ -468,8 +551,13 @@ def table(headers, rows, empty=None):
         return '<div class="empty-note">%s</div>' % esc(
             empty or _("Nothing here yet."))
     head = "".join('<th>%s</th>' % esc(h) for h in headers)
-    body = "".join('<tr>%s</tr>' % "".join('<td>%s</td>' % c for c in r)
-                   for r in rows)
+    # data-label: on a phone each row becomes a card and every cell shows
+    # its column name (owner, 09.12: no sideways scrolling anywhere)
+    labels = [esc(h) for h in headers]
+    body = "".join('<tr>%s</tr>' % "".join(
+        '<td%s>%s</td>' % ((' data-label="%s"' % labels[i])
+                           if i < len(labels) and labels[i] else "", c)
+        for i, c in enumerate(r)) for r in rows)
     return ('<div class="table-wrap"><table><thead><tr>%s</tr></thead>'
             '<tbody>%s</tbody></table></div>' % (head, body))
 

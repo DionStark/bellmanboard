@@ -25,7 +25,7 @@ def _top(req, title, back=None, status=None):
     acc = req.account
     left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
             % (back, esc(_("Back")), ic("back", 24))) if back else \
-        '<span class="mark">BB</span>'
+        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title), ('<span>%s</span>' % esc(status))

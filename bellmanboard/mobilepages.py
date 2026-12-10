@@ -82,7 +82,7 @@ def _top(req, title, back="/m", status=None):
     acc = req.account
     left = ('<a class="back" href="%s" aria-label="%s">%s</a>'
             % (back, esc(_("Back")), ic("back", 24))) if back else \
-        '<span class="mark">BB</span>'
+        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title), ('<span>%s</span>' % esc(status))
@@ -298,7 +298,9 @@ def page_me(req):
            esc(_("Language")), "English → Français" if lang == "en"
            else "Français → English"))
     if not hkapp:
+        rows.append(_row("/m", esc(_("Phone view"))))
         rows.append(_row(_desktop_home(acc), esc(_("Full panel"))))
+        rows.append(_row("/profile", esc(_("Profile and password"))))
     body += '<div class="card list">%s</div>' % "".join(rows)
     foot = ""
     if shift:
@@ -1111,11 +1113,26 @@ def panel_remarks(req):
         '"/m/remark">%s</a>' % esc(_("New photo remark")))
 
 
+def panel_menu(req):
+    """Every section and page the role may open (the phone's bottom bar
+    shows four sections and "More" leads here)."""
+    from .web import nav_groups
+    acc = req.account
+    out = []
+    for label, _ico, _first, pages in nav_groups(acc):
+        out.append(card('<div style="display:flex;flex-wrap:wrap;gap:8px">'
+                        '%s</div>' % "".join(
+                            '<a class="btn" href="%s">%s</a>' % (p, esc(_(l)))
+                            for p, l in pages), _(label)))
+    return req.page(_("All sections"), "".join(out), active="/menu")
+
+
 # -------------------------------------------------------------- routes
 
 def register(app):
     app.add(G, "/m", "AUTH", page_home)
     app.add(G, "/me", "AUTH", page_me)
+    app.add(G, "/menu", "AUTH", panel_menu)
     app.add(P, "/me/lang", "AUTH", act_me_lang)
     app.add(G, "/m/state", "AUTH", page_state)
     app.add(G, "/m/rooms", "HOTEL:rooms.view", page_rooms)

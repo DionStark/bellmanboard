@@ -146,7 +146,8 @@ def _rooms_actions(req, rows, day):
         if can_assign else []
     out = []
     for r in rows:
-        acts = []
+        acts = []          # main buttons; the rest go under "More"
+        more = []
         if can_clean and r["status"] == "pending" and not r["dnd"]:
             acts.append(post_button(acc, "/rooms/start",
                                     {"id": r["id"]}, _("Start")))
@@ -158,35 +159,35 @@ def _rooms_actions(req, rows, day):
             acts.append('<a class="btn small navy" href="/inspect/%d">%s</a>'
                         % (r["id"], esc(_("Check with photo"))))
         if can_dnd and r["status"] != "done":
-            acts.append(post_button(acc, "/rooms/flag", {
+            more.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "dnd", "value": "0" if r["dnd"]
                 else "1"}, _("DND off") if r["dnd"] else _("DND")))
         if can_status:
-            acts.append(post_button(acc, "/rooms/flag", {
+            more.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "urgent",
                 "value": "0" if r["urgent"] else "1"},
                 _("Not urgent") if r["urgent"] else _("Urgent")))
             if r["status"] == "pending":
-                acts.append(post_button(acc, "/rooms/priority", {
+                more.append(post_button(acc, "/rooms/priority", {
                     "id": r["id"], "on": "0" if r["priority"] else "1",
                     "back": "/rooms?date=%s" % day},
                     _("Normal order") if r["priority"] else _("Priority")))
-                acts.append(post_button(acc, "/rooms/park", {
+                more.append(post_button(acc, "/rooms/park", {
                     "id": r["id"], "on": "0" if r["parked"] else "1",
                     "back": "/rooms?date=%s" % day},
                     _("Release") if r["parked"] else _("Guests in: hold")))
-                acts.append(
+                more.append(
                     '<form method="post" action="/rooms/after" style="display:'
                     'inline-flex;gap:4px;align-items:center">%s<input type='
                     '"hidden" name="id" value="%d"><input type="hidden" name='
                     '"back" value="/rooms?date=%s"><input type="time" name='
-                    '"at" value="%s" aria-label="%s" style="width:96px">'
+                    '"at" value="%s" aria-label="%s" style="width:110px">'
                     '<button class="btn small" type="submit">%s</button>'
                     '</form>' % (csrf_field(acc), r["id"], esc(day),
                                  esc(clock.local_hm(conn, acc["hotel_id"],
                                                     r["not_before"]) or ""),
                                  esc(_("Clean after")), esc(_("Clean after"))))
-            acts.append(post_button(acc, "/rooms/flag", {
+            more.append(post_button(acc, "/rooms/flag", {
                 "id": r["id"], "flag": "occupied",
                 "value": "0" if r["occupied"] else "1"},
                 _("Vacant") if r["occupied"] else _("Occupied")))
@@ -224,9 +225,16 @@ def _rooms_actions(req, rows, day):
             (_("after %s") % clock.local_hm(conn, acc["hotel_id"],
                                              r["not_before"]), "amber",
              r["not_before"] and r["status"] == "pending")) if on)
-        out.append([esc(r["number"]), pill(label, colour) + " " + marks,
+        if photo:
+            more.append(photo)
+        if more:
+            acts.append('<details class="more"><summary class="btn small">'
+                        '%s</summary><div class="more-body">%s</div>'
+                        '</details>' % (esc(_("More")), "".join(more)))
+        out.append(['<span style="white-space:nowrap">%s</span>'
+                    % esc(r["number"]), pill(label, colour) + " " + marks,
                     esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
-                    "".join(acts), assign, photo])
+                    "".join(acts), assign])
     from . import hk
     crew = hk.on_shift(conn, acc["hotel_id"], None)
     crew_html = ('<div class="sub" style="margin-bottom:10px">%s: %s</div>'
@@ -239,7 +247,8 @@ def _rooms_actions(req, rows, day):
                      or _("nobody yet")))) if can_assign else ""
     return card(crew_html + table(
         [_("Room"), _("Status"), _("Type"), _("Actions"),
-         _("Assigned to"), _("Photo")], out), _("Work on the board"),
+         _("Assigned to")], out).replace("<table>", '<table class="compact">',
+                                         1), _("Work on the board"),
         _("The system plans housekeepers' rooms by itself. Assigning a "
           "room by hand pins it to that person."))
 
