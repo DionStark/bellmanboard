@@ -1363,6 +1363,91 @@ def list_tickets(conn, account, include_closed_today=True):
     return out
 
 
+def room_tickets(conn, account, room_id, closed_days=7):
+    """Tickets for one room card (owner, 10.12): every open ticket this
+    account may already see, then the last week of closed ones.
+
+    Record visibility is exactly the ticket list's rule.  In particular,
+    a technician sees his own and unassigned work, not a colleague's;
+    opening a room must never widen anybody's rights.
+    """
+    if not roles_mod.has_cap(account, "tickets.view"):
+        return []
+    room = _row(conn, "rooms", room_id, account["hotel_id"])
+    rows = conn.execute(
+        "SELECT t.*, r.number AS room_number, "
+        "c.full_name AS creator_name, a.full_name AS assignee_name, "
+        "x.full_name AS closed_by_name "
+        "FROM tickets t JOIN rooms r ON r.id=t.room_id "
+        "JOIN accounts c ON c.id=t.created_by "
+        "LEFT JOIN accounts a ON a.id=t.assignee_id "
+        "LEFT JOIN accounts x ON x.id=t.closed_by "
+        "WHERE t.hotel_id=? AND t.room_id=? AND t.deleted_at='' "
+        "ORDER BY CASE WHEN t.status='closed' THEN 1 ELSE 0 END, "
+        "CASE t.triage WHEN 'ooo' THEN 0 WHEN 'urgent' THEN 1 "
+        "WHEN 'deferred' THEN 3 ELSE 2 END, "
+        "CASE t.urgency WHEN 'urgent' THEN 0 WHEN 'normal' THEN 1 "
+        "ELSE 2 END, COALESCE(t.closed_at, t.created_at) DESC, t.id DESC",
+        (account["hotel_id"], room["id"])).fetchall()
+    cutoff = date_cls.fromisoformat(today(conn, account)) - timedelta(
+        days=max(1, int(closed_days)) - 1)
+    out = []
+    for ticket in rows:
+        if not _ticket_visible(account, ticket):
+            continue
+        if ticket["status"] == "closed":
+            closed = clock.to_local(conn, account["hotel_id"],
+                                    ticket["closed_at"])
+            if closed is None or closed.date() < cutoff:
+                continue
+        out.append(ticket)
+    return out
+
+
+def ticket_notes(conn, account, ticket):
+    """Real notes attached to a ticket, without inventing a comment
+    thread the product does not have.
+
+    A ticket's own ``details`` is its description.  Photo remarks and
+    guest requests can also carry the words that created it and a note
+    written when the work was finished; exact text already present in
+    the description is not repeated.  Returns ``(kind, text, who, at)``.
+    """
+    if not roles_mod.has_cap(account, "tickets.view") or \
+            ticket["hotel_id"] != account["hotel_id"] or \
+            not _ticket_visible(account, ticket):
+        return []
+    details = ticket["details"] or ""
+    notes = []
+    for r in conn.execute(
+            "SELECT m.text, m.fix_note, m.created_at, m.fixed_at, "
+            "c.full_name AS creator_name, f.full_name AS fixer_name "
+            "FROM remarks m JOIN accounts c ON c.id=m.created_by "
+            "LEFT JOIN accounts f ON f.id=m.fixed_by "
+            "WHERE m.hotel_id=? AND m.ticket_id=? ORDER BY m.id",
+            (account["hotel_id"], ticket["id"])):
+        if r["text"] and r["text"] not in details:
+            notes.append(("remark", r["text"], r["creator_name"],
+                          r["created_at"]))
+        if r["fix_note"] and r["fix_note"] not in details:
+            notes.append(("fixed", r["fix_note"],
+                          r["fixer_name"] or "", r["fixed_at"]))
+    for g in conn.execute(
+            "SELECT g.text, g.done_note, g.created_at, g.done_at, "
+            "c.full_name AS creator_name, d.full_name AS done_by_name "
+            "FROM guest_requests g JOIN accounts c ON c.id=g.created_by "
+            "LEFT JOIN accounts d ON d.id=g.done_by "
+            "WHERE g.hotel_id=? AND g.ticket_id=? AND g.deleted_at='' "
+            "ORDER BY g.id", (account["hotel_id"], ticket["id"])):
+        if g["text"] and g["text"] not in details:
+            notes.append(("guest", g["text"], g["creator_name"],
+                          g["created_at"]))
+        if g["done_note"] and g["done_note"] not in details:
+            notes.append(("fixed", g["done_note"],
+                          g["done_by_name"] or "", g["done_at"]))
+    return notes
+
+
 def assign_ticket(conn, account, ticket_id, assignee_id):
     require_cap(account, "tickets.manage")
     ticket = _row(conn, "tickets", ticket_id, account["hotel_id"])

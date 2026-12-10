@@ -23,7 +23,7 @@ for r in app.routes:
     p = r.regex.pattern.strip("^$")
     if p.endswith((".xlsx", ".csv", ".js", ".json", ".pdf", ".webmanifest")) or "/state" in p or p.startswith("/api") or p in ("/logout",): continue
     routes.append(p)
-extra = ["/stats/person/%d" % ids["maria"], "/admin/hotels/%d" % ids["hotel"], "/m/rooms/%d" % b["101"]["id"]]
+extra = ["/stats/person/%d" % ids["maria"], "/admin/hotels/%d" % ids["hotel"], "/m/rooms/%d" % b["101"]["id"], "/rooms/card/%d" % b["101"]["room_id"], "/m/rooms/card/%d" % b["101"]["room_id"]]
 from playwright.sync_api import sync_playwright
 users = sys.argv[1:] or ["gm@test.example", "owner@test.example", "ehk@test.example", "ivanov@test.example", "fos@test.example"]
 bad = []

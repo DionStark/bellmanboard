@@ -1751,3 +1751,19 @@ FR_EXTRA.update({
     "Notification": "Notification",
     "No notifications yet.": "Aucune notification pour l'instant.",
 })
+
+# 10.12 owner remarks: a floor-plan room opens its repairs; Maintenance
+# starts on the phone grid
+FR_EXTRA.update({
+    "Repair tickets": "Tickets de réparation",
+    "Open, and closed in the last 7 days.":
+        "Ouverts, et fermés au cours des 7 derniers jours.",
+    "No repair tickets for this room.":
+        "Aucun ticket de réparation pour cette chambre.",
+    "Priority": "Priorité", "Assigned to": "Assigné à",
+    "Closed by": "Fermé par", "When finished": "À la fin du travail",
+    "Photo of the problem": "Photo du problème",
+    "Photo of the repair": "Photo de la réparation",
+    "Floor plan": "Plan d'étage", "Out of sale": "Hors vente",
+    "Day": "Jour", "In progress": "En cours", "Closed": "Fermé",
+})

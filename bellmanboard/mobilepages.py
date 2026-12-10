@@ -233,7 +233,10 @@ def page_home(req):
                     if t["status"] != "closed"]
             hot = [t for t in rows if t["triage"] in ("ooo", "urgent") or
                    t["urgency"] == "urgent"]
-            tiles.append(_tile("/m/tickets", "wrench", _("Repairs"),
+            # A technician's Repairs is his working app (shift, take a
+            # ticket, done with a photo), never the managers' list.
+            repairs = "/fix" if acc["role"] == "MAINTENANCE" else "/m/tickets"
+            tiles.append(_tile(repairs, "wrench", _("Repairs"),
                                len(rows), _("%d urgent") % len(hot),
                                hot=bool(hot)))
         if _can(acc, "supplies.view"):
@@ -291,8 +294,7 @@ def page_me(req):
     hkapp = acc["role"] in roles_mod.NO_PANEL
     shift = hk.open_shift(conn, acc) if hkapp and acc["hotel_id"] else None
     lang = i18n.get_lang()
-    home = "/hk" if hkapp else ("/fix" if acc["role"] == "MAINTENANCE"
-                                else "/m")
+    home = "/hk" if hkapp else "/m"
     body = ('<div class="card pad center"><div class="av" style="width:72px;'
             'height:72px;font-size:28px;margin:0 auto 10px">%s</div><h1 '
             'style="font-size:22px">%s</h1><p class="muted" style="margin:6px'
@@ -385,64 +387,202 @@ def display_kind(kind):
     return KIND.get(kind, kind)
 
 
-def page_room(req):
+def _room_context(req, card=False):
+    """(room, board row or None, day) for a room page.
+
+    The board's old address names a day_room.  A floor-plan tile names
+    the room in the stock plus the date being looked at, so a room with
+    no task that day still has a useful card instead of no address.
+    """
     acc, conn = req.account, req.conn
     services.require_cap(acc, "rooms.view")
+    if card:
+        room = services._row(conn, "rooms", req.int_param("id"),
+                             acc["hotel_id"])
+        day = services._date(req.query.get("date") or
+                             services.today(conn, acc))
+        row = next((r for r in services.day_board(conn, acc, day)
+                    if r["room_id"] == room["id"]), None)
+        return room, row, day
     dr = services._row(conn, "day_rooms", req.int_param("id"),
                        acc["hotel_id"])
-    r = [x for x in services.day_board(conn, acc, dr["date"])
-         if x["id"] == dr["id"]][0]
-    key, label, colour = display_state(r)
-    kv = [(_("Status"), '<span class="chip %s">%s</span>' % (colour,
-                                                              esc(label))),
-          (_("Type"), esc(_(display_kind(r["kind"])))),
-          (_("Floor"), esc(r["floor"] or "—"))]
-    if r["assignee_name"]:
-        kv.append((_("Housekeeper"), esc(r["assignee_name"])))
-    if r["checker_name"]:
-        kv.append((_("Checked by"), esc(r["checker_name"])))
-    if r["note"]:
-        kv.append((_("Note"), esc(r["note"])))
-    open_r = remarks.for_day_room(conn, dr["id"])
-    if open_r:
-        kv.append((_("Remark"), esc(open_r[0]["text"])))
+    row = [r for r in services.day_board(conn, acc, dr["date"])
+           if r["id"] == dr["id"]][0]
+    room = services._row(conn, "rooms", row["room_id"], acc["hotel_id"])
+    return room, row, dr["date"]
+
+
+def _words(text):
+    return esc(text or "").replace("\n", "<br>")
+
+
+def _room_tickets(req, room, phone=False):
+    """The room's repairs (owner, 10.12): description, priority,
+    status, who has it, the real notes attached to it and its photos.
+
+    ``services.room_tickets`` applies the ticket list's own record
+    visibility.  Cleaning photos remain behind photos.view; a ticket's
+    photos stay under tickets.view, exactly as in /fix -- Maintenance
+    has no photos.view and must still see what is broken.
+    """
+    acc, conn = req.account, req.conn
+    if not _can(acc, "tickets.view"):
+        return ""
+    tickets = services.room_tickets(conn, acc, room["id"])
+    status = {"open": "Open", "in_progress": "In progress",
+              "closed": "Closed"}
+    triage = {"ooo": "Out of order", "urgent": "Urgent",
+              "deferred": "Deferred"}
+    note_kind = {"remark": "Photo remark", "guest": "Guest request",
+                 "fixed": "When finished"}
+    items = []
+    for t in tickets:
+        href = ("/fix/%d" if _can(acc, "tickets.work") or
+                _can(acc, "tickets.manage") else "/m/tickets/%d") % t["id"]
+        marks = [_(_ticket_status(t, status)),
+                 "%s: %s" % (_("Priority"), _(t["urgency"].title()))]
+        if t["triage"] in triage and triage[t["triage"]] not in marks:
+            marks.append(_(triage[t["triage"]]))
+        meta = ["%s %s · %s" % (_("Reported by"), t["creator_name"],
+                                _hm(conn, acc, t["created_at"])),
+                "%s %s" % (_("Assigned to"),
+                           t["assignee_name"] or _("nobody assigned"))]
+        if t["status"] == "closed" and t["closed_at"]:
+            meta.append("%s %s · %s" % (
+                _("Closed by"), t["closed_by_name"] or "—",
+                _hm(conn, acc, t["closed_at"])))
+        notes = services.ticket_notes(conn, acc, t)
+        notes_html = ""
+        if notes:
+            notes_html = (
+                '<div style="margin-top:10px"><b>%s</b>%s</div>' % (
+                    esc(_("Notes")), "".join(
+                        '<p style="margin:6px 0 0"><span class="muted">%s'
+                        '%s%s:</span> %s</p>' % (
+                            esc(_(note_kind.get(kind, "Note"))),
+                            (" · " + esc(who)) if who else "",
+                            (" · " + esc(_hm(conn, acc, at))) if at else "",
+                            _words(text))
+                        for kind, text, who, at in notes)))
+        photos = conn.execute(
+            "SELECT id, phase FROM ticket_photos WHERE hotel_id=? AND "
+            "ticket_id=? ORDER BY id", (acc["hotel_id"], t["id"])).fetchall()
+        gallery = "".join(
+            '<figure style="margin:0;min-width:0"><a href="/tickets/photo/'
+            '%d" target="_blank" rel="noopener"><img src="/tickets/photo/'
+            '%d" alt="%s" loading="lazy" style="width:100%%;max-width:100%%;'
+            'aspect-ratio:1;object-fit:cover;border-radius:10px;background:'
+            '#c7d2e4"></a><figcaption class="muted small" style="margin-top:'
+            '4px">%s</figcaption></figure>' % (
+                ph["id"], ph["id"],
+                esc(_("Photo of the problem") if ph["phase"] == "problem"
+                    else _("Photo of the repair")),
+                esc(_("Photo of the problem") if ph["phase"] == "problem"
+                    else _("Photo of the repair")))
+            for ph in photos)
+        if gallery:
+            gallery = ('<div class="%s" style="margin-top:10px">%s</div>'
+                       % ("gal" if phone else "photo-grid grid grid-4",
+                          gallery))
+        items.append(
+            '<article class="room-ticket" style="padding:14px 0;border-top:'
+            '1px solid #e7ecf3;min-width:0;overflow-wrap:anywhere">'
+            '<h4 style="margin:0 0 6px;font-size:17px"><a href="%s">%s</a>'
+            '</h4><div class="muted small">%s</div>%s<div class="muted '
+            'small" style="margin-top:8px">%s</div>%s%s</article>' % (
+                href, esc(t["title"]), esc(" · ".join(marks)),
+                ('<p style="margin:8px 0 0">%s</p>' % _words(t["details"]))
+                if t["details"] else "",
+                esc(" · ".join(meta)), notes_html, gallery))
+    inner = "".join(items) or ('<div class="%s">%s</div>' % (
+        "muted" if phone else "empty-note",
+        esc(_("No repair tickets for this room."))))
+    if phone:
+        return ('<div class="card pad"><div style="font-weight:600">%s</div>'
+                '<div class="muted small" style="margin:4px 0 2px">%s</div>'
+                '%s</div>' % (esc(_("Repair tickets")),
+                              esc(_("Open, and closed in the last 7 days.")),
+                              inner))
+    return card(inner, _("Repair tickets"),
+                _("Open, and closed in the last 7 days."))
+
+
+def _ticket_status(ticket, labels):
+    return labels.get(ticket["status"], ticket["status"])
+
+
+def page_room(req, card_route=False):
+    acc, conn = req.account, req.conn
+    room, r, day = _room_context(req, card_route)
+    if r is not None:
+        _key, label, colour = display_state(r)
+        kv = [(_("Status"), '<span class="chip %s">%s</span>' % (
+                  colour, esc(label))),
+              (_("Type"), esc(_(display_kind(r["kind"])))),
+              (_("Floor"), esc(r["floor"] or "—"))]
+        if r["assignee_name"]:
+            kv.append((_("Housekeeper"), esc(r["assignee_name"])))
+        if r["checker_name"]:
+            kv.append((_("Checked by"), esc(r["checker_name"])))
+        if r["note"]:
+            kv.append((_("Note"), esc(r["note"])))
+        open_r = remarks.for_day_room(conn, r["id"])
+        if open_r:
+            kv.append((_("Remark"), esc(open_r[0]["text"])))
+    else:
+        label = _("Out of sale") if room["out_of_order"] else \
+            _("No task today")
+        kv = [(_("Status"), '<span class="chip %s">%s</span>' % (
+                  "red" if room["out_of_order"] else "gray", esc(label))),
+              (_("Room type"), esc(room["room_type"] or "—")),
+              (_("Day"), esc(day))]
+        if room["building"]:
+            kv.append((_("Building"), esc(room["building"])))
+        kv.append((_("Floor"), esc(room["floor"] or "—")))
     body = ('<div class="card pad center"><div class="big" style="font-size:'
             '56px;margin:4px 0 8px">%s</div></div><div class="card pad"><div '
             'class="kv">%s</div></div>'
-            % (esc(r["number"]), "".join('<span>%s</span><span>%s</span>'
-                                          % (esc(k), v) for k, v in kv)))
+            % (esc(room["number"]), "".join('<span>%s</span><span>%s</span>'
+                                            % (esc(k), v) for k, v in kv)))
+    body += _room_tickets(req, room, phone=True)
     acts = []
-    for flag, cap, on_label, off_label in (
-            ("dnd", "dnd.manage", _("Do Not Disturb: remove"),
-             _("Do Not Disturb")),
-            ("occupied", "rooms.status", _("Guests left"),
-             _("Guests still in")),
-            ("urgent", "rooms.status", _("Not urgent"), _("Urgent"))):
-        if _can(acc, cap) and r["status"] != "done":
-            acts.append(_post(acc, "/m/rooms/flag", on_label if r[flag]
-                              else off_label, "btn", {
-                                  "id": dr["id"], "flag": flag,
-                                  "value": 0 if r[flag] else 1}))
-    photos = room_photos(conn, acc, dr["id"])
-    if _can(acc, "photos.view"):
-        body += ('<div class="card pad"><div style="font-weight:600;margin-'
-                 'bottom:10px">%s</div>%s</div>' % (esc(_("Photos")), _photo_grid(
-                     conn, acc, photos) or '<div class="muted">%s</div>'
-                     % esc(_("No photos of this room today yet."))))
+    if r is not None:
+        for flag, cap, on_label, off_label in (
+                ("dnd", "dnd.manage", _("Do Not Disturb: remove"),
+                 _("Do Not Disturb")),
+                ("occupied", "rooms.status", _("Guests left"),
+                 _("Guests still in")),
+                ("urgent", "rooms.status", _("Not urgent"), _("Urgent"))):
+            if _can(acc, cap) and r["status"] != "done":
+                acts.append(_post(acc, "/m/rooms/flag",
+                                  on_label if r[flag] else off_label, "btn", {
+                                      "id": r["id"], "flag": flag,
+                                      "value": 0 if r[flag] else 1}))
+        if _can(acc, "photos.view"):
+            photos = room_photos(conn, acc, r["id"])
+            body += ('<div class="card pad"><div style="font-weight:600;'
+                     'margin-bottom:10px">%s</div>%s</div>' % (
+                         esc(_("Photos")), _photo_grid(conn, acc, photos) or
+                         '<div class="muted">%s</div>' % esc(_(
+                             "No photos of this room today yet."))))
     links = []
     if _can(acc, "remarks.send"):
-        links.append(_row("/m/remark?room=%d" % r["room_id"],
+        links.append(_row("/m/remark?room=%d" % room["id"],
                           esc(_("Photo remark about this room"))))
     if _can(acc, "tickets.create"):
-        links.append(_row("/m/tickets/new?room=%d" % r["room_id"],
+        links.append(_row("/m/tickets/new?room=%d" % room["id"],
                           esc(_("Repair ticket"))))
     if _can(acc, "guest_requests.create"):
-        links.append(_row("/m/requests?room=%d" % r["room_id"],
+        links.append(_row("/m/requests?room=%d" % room["id"],
                           esc(_("Guest request"))))
     if links:
         body += '<div class="card list">%s</div>' % "".join(links)
-    return _screen(req, body, "%s %s" % (_("Room"), r["number"]),
+    return _screen(req, body, "%s %s" % (_("Room"), room["number"]),
                    back="/m/rooms", foot="".join(acts))
+
+
+def page_room_card(req):
+    return page_room(req, card_route=True)
 
 
 _PHASE = {"before": "Before", "after": "After", "inspection": "Check"}
@@ -535,38 +675,57 @@ def page_photos(req):
     return _screen(req, body, _("Photos"))
 
 
-def panel_room(req):
-    """A room of the board in the panel: state, who, flags and every
-    photo of the day (owner, 09.12: tap a room, see its photos)."""
+def panel_room(req, card_route=False):
+    """A room in the panel: today's board state when it has one, its
+    repair tickets with notes and photos, and the day's cleaning
+    photos (owner, 09.12 and 10.12).  A floor-plan tile can name a
+    room with no task that day and still lands here."""
     acc, conn = req.account, req.conn
-    services.require_cap(acc, "rooms.view")
-    dr = services._row(conn, "day_rooms", req.int_param("id"),
-                       acc["hotel_id"])
-    r = [x for x in services.day_board(conn, acc, dr["date"])
-         if x["id"] == dr["id"]][0]
-    _key, label, colour = display_state(r)
-    info = table([_("What"), _("Value")], [
-        [esc(_("Status")), pill(label, colour)],
-        [esc(_("Type")), esc(_(display_kind(r["kind"])))],
-        [esc(_("Day")), esc(r["date"])],
-        [esc(_("Housekeeper")), esc(r["assignee_name"] or _("Unassigned"))],
-        [esc(_("Checked by")), esc(r["checker_name"] or "—")],
-        [esc(_("Marks")), esc(", ".join(t for t, on in (
-            (_("Urgent"), r["urgent"]), (_("Guests in"), r["occupied"]),
-            (_("DND"), r["dnd"]), (_("Sent back %d times") %
-                                   r["returned_count"], r["returned_count"]))
-            if on) or "—")]])
-    photos = room_photos(conn, acc, dr["id"])
-    gal = _photo_grid(conn, acc, photos, "photo-grid grid grid-4") \
-        if photos else '<div class="empty-note">%s</div>' % esc(
-            _("No photos of this room on this day."))
-    body = card(info, _("Room")) + (card(gal, _("Photos"), _(
-        "Before and after cleaning, and the manager's check.")) if _can(
-            acc, "photos.view") else "")
-    return req.page("%s %s" % (_("Room"), r["number"]), body,
-                    active="/rooms", subtitle=r["date"],
-                    head_actions='<a class="btn" href="/rooms?date=%s">%s</a>'
-                    % (esc(r["date"]), esc(_("Back to the board"))))
+    room, r, day = _room_context(req, card_route)
+    if r is not None:
+        _key, label, colour = display_state(r)
+        rows = [
+            [esc(_("Status")), pill(label, colour)],
+            [esc(_("Type")), esc(_(display_kind(r["kind"])))],
+            [esc(_("Day")), esc(day)],
+            [esc(_("Housekeeper")),
+             esc(r["assignee_name"] or _("Unassigned"))],
+            [esc(_("Checked by")), esc(r["checker_name"] or "—")],
+            [esc(_("Marks")), esc(", ".join(t for t, on in (
+                (_("Urgent"), r["urgent"]),
+                (_("Guests in"), r["occupied"]), (_("DND"), r["dnd"]),
+                (_("Sent back %d times") % r["returned_count"],
+                 r["returned_count"])) if on) or "—")]]
+    else:
+        label = _("Out of sale") if room["out_of_order"] else \
+            _("No task today")
+        rows = [
+            [esc(_("Status")),
+             pill(label, "red" if room["out_of_order"] else "gray")],
+            [esc(_("Room type")), esc(room["room_type"] or "—")],
+            [esc(_("Day")), esc(day)],
+            [esc(_("Building")), esc(room["building"] or "—")],
+            [esc(_("Floor")), esc(room["floor"] or "—")]]
+    body = card(table([_("What"), _("Value")], rows), _("Room"))
+    body += _room_tickets(req, room)
+    if r is not None and _can(acc, "photos.view"):
+        photos = room_photos(conn, acc, r["id"])
+        gal = _photo_grid(conn, acc, photos, "photo-grid grid grid-4") \
+            if photos else '<div class="empty-note">%s</div>' % esc(
+                _("No photos of this room on this day."))
+        body += card(gal, _("Photos"), _(
+            "Before and after cleaning, and the manager's check."))
+    action = ('<a class="btn" href="/floorplan?date=%s">%s</a>'
+              % (esc(day), esc(_("Floor plan")))) if card_route else (
+                  '<a class="btn" href="/rooms?date=%s">%s</a>'
+                  % (esc(day), esc(_("Back to the board"))))
+    return req.page("%s %s" % (_("Room"), room["number"]), body,
+                    active="/floorplan" if card_route else "/rooms",
+                    subtitle=day, head_actions=action)
+
+
+def panel_room_card(req):
+    return panel_room(req, card_route=True)
 
 
 # --------------------------------------------------------- photo remarks
@@ -1311,7 +1470,11 @@ def register(app):
     app.add(G, "/m/rooms", "HOTEL:rooms.view", page_rooms)
     app.add(G, "/m/photos", "HOTEL:photos.view", page_photos)
     app.add(G, r"/rooms/(?P<id>\d+)", "HOTEL:rooms.view", panel_room)
+    app.add(G, r"/rooms/card/(?P<id>\d+)", "HOTEL:rooms.view",
+            panel_room_card)
     app.add(G, r"/m/rooms/(?P<id>\d+)", "HOTEL:rooms.view", page_room)
+    app.add(G, r"/m/rooms/card/(?P<id>\d+)", "HOTEL:rooms.view",
+            page_room_card)
     app.add(P, "/m/rooms/flag", "HOTEL:rooms.view", act_room_flag)
     app.add(G, "/m/remark", "HOTEL:remarks.send", page_remark_new)
     app.add(P, "/m/remark", "HOTEL:remarks.send", act_remark)

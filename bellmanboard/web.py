@@ -401,11 +401,12 @@ def is_phone(user_agent):
 
 
 def home_for(account, phone=False):
-    """Where an account lands after signing in.  On a phone, managers,
-    the night auditor, the front desk and the owner land on the phone
-    screens (/m); housekeepers and Maintenance keep their own apps."""
-    if phone and account["role"] not in roles_mod.NO_PANEL and \
-            account["role"] != "MAINTENANCE":
+    """Where an account lands after signing in.  On a phone everybody
+    except a housekeeper lands on the card grid (/m) -- Maintenance
+    too (owner, 10.12: "the main grid, sign-in goes there as well");
+    his Repairs card still opens his working app.  On a desktop
+    Maintenance keeps /fix and a housekeeper keeps /hk."""
+    if phone and account["role"] not in roles_mod.NO_PANEL:
         return "/m"
     if account["role"] in roles_mod.NO_PANEL:
         return "/hk"
@@ -466,6 +467,10 @@ def back_target(account, path, query=None):
     if path in ("/admin/rooms", "/room-stock", "/admin/hotels/delete"):
         hid = hotel_id()
         return "/admin/hotels/%d" % hid if hid else "/admin/hotels"
+    if re.fullmatch(r"/rooms/card/\d+", path):
+        day = str(query.get("date") or "")
+        return "/floorplan?date=" + day if re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", day) else "/floorplan"
     if re.fullmatch(r"/rooms/\d+", path):
         return "/rooms"
     if re.fullmatch(r"/stats/person/\d+", path):
@@ -590,7 +595,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
         % (lang, esc(title), css(),
-           esc(home_for(account) if account else "/login"),
+           esc("/" if account else "/login"),
            esc(_("Home")), esc(brand_sub), who, "".join(mobile),
            "".join(links), back_html, esc(title), sub, head_actions, tabs,
            flash_html, body))
@@ -612,7 +617,7 @@ def auth_card(title, inner, error=None, note=None):
     ok = '<div class="flash ok">%s</div>' % esc(note) if note else ""
     return bare_page(title, (
         '<div class="card card-pad login-card" style="max-width:400px;margin:8vh auto">'
-        '<div class="brand" style="margin-bottom:14px">'
+        '<a class="brand" href="/" style="margin-bottom:14px">'
         '<div class="monogram">BB</div><div><div class="brand-name">'
         'BellmanBoard</div><div class="brand-sub">%s</div></div></div>'
         '<h3>%s</h3>%s%s%s</div>'

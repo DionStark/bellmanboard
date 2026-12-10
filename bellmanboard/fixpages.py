@@ -97,7 +97,7 @@ def page_list(req):
               else acc.get("hotel_name"))
     return _page(req, body, _("Repairs"),
                  _top(req, _("Repairs"),
-                      back=None if acc["role"] == "MAINTENANCE" else "/m",
+                      back="/m",
                       status=status),
                  foot, sig=_sig(rows), poll="/fix/state", tips=True)
 

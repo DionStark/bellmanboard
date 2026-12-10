@@ -379,11 +379,14 @@ def page_floorplan(req):
                 state, label = "oos", _("Out of sale")
             else:
                 state, label = "ready", _("No task today")
-            cells.append('<div class="room st-%s"><div class="rn">%s</div>'
-                         '<div class="rs"><span class="dot"></span>%s</div>'
-                         '<div class="rb">%s</div></div>'
-                         % (state, esc(room["number"]), esc(label),
-                            esc(room["room_type"])))
+            # Every tile opens the room card (owner, 10.12), including
+            # a room with no task on the date being looked at.
+            cells.append('<a class="room st-%s" href="/rooms/card/%d?date='
+                         '%s"><div class="rn">%s</div><div class="rs"><span '
+                         'class="dot"></span>%s</div><div class="rb">%s</div>'
+                         '</a>' % (state, room["id"], esc(day),
+                                   esc(room["number"]), esc(label),
+                                   esc(room["room_type"])))
         out.append(card('<div class="fp-grid">%s</div>' % "".join(cells),
                         ("%s — " % b if b else "") + (
                             "%s %s" % (_("Floor"), f) if f else _("Rooms"))))

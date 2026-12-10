@@ -77,8 +77,10 @@ class BackButtonsTest(unittest.TestCase):
                          "repair ticket")
 
         maintenance = self.client("ivanov@test.example")
-        # /fix is Maintenance's own home; the ticket still returns to it.
-        self.assertNotIn("back-button", self.get(maintenance, "/fix"))
+        # Owner, later on 10.12: Maintenance's phone home is the /m
+        # grid, so his working list returns there and a ticket to /fix.
+        self.assert_phone_back(self.get(maintenance, "/fix"), "/m",
+                               "maintenance repairs")
         self.assert_phone_back(self.get(maintenance, "/fix/%d" % ticket),
                          "/fix", "maintenance ticket")
 

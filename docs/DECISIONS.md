@@ -775,3 +775,31 @@ announcement feed already has its own name. The Account row, the
 housekeeper's More Actions row and every title or empty state of that
 box now say **Notifications**; **Announcements** remains only the
 announcement feed. Routes and tables did not change.
+
+**A floor-plan room opens its repairs (owner remark, 10.12 morning).**
+Every Floor plan tile is now a link to the room card, not a dead block.
+The tile names the room in the stock plus the date being looked at
+(`/rooms/card/<room>?date=...`, with the same phone card), so a room
+with no task that day opens usefully instead of having no address; the
+board's existing day-room addresses still work. The panel and phone
+room pages show every open repair ticket the account may already see
+and the last seven days of closed ones: description, priority and
+triage, status, reporter, assignee, the real notes attached by a photo
+remark or guest request, and the ticket's photos. A ticket opens its
+full working page where the role has one. Record visibility is the
+ticket list's own rule -- a technician sees his own and unassigned
+work, not a colleague's, and a role without `tickets.view` gets no
+section. Cleaning photos stay behind `photos.view`; ticket photos stay
+under `tickets.view`, as in `/fix`, because Maintenance has no
+`photos.view` and must see what is broken.
+
+**Maintenance starts on the phone grid (owner decision, 10.12
+morning: "the main grid, sign-in goes there as well").** The phone
+exception that sent Maintenance straight to `/fix` is gone: sign-in,
+the BB logo and Account land him on `/m`, with Rooms, Repairs, Stock,
+Remarks, Notifications and the full pages his role allows. His Repairs
+card opens `/fix` -- shift, take a ticket, done with a photo -- never
+the managers' list, and `/fix` now has the ordinary chevron back to the
+grid. Desktop is unchanged: Maintenance still lands on `/fix`, and a
+housekeeper still lands on `/hk` everywhere. Covered by
+`tests/test_room_tickets_home.py`.
