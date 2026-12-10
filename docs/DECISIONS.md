@@ -312,3 +312,29 @@ or hotel data); a root watchdog every 5 minutes, separate from the site,
 fixes permissions, cleans up under 5 % free and restarts the site after
 two failed answers; an outside uptime service alerts the owner even when
 the server is off.
+
+## Next block decided 09.12 (owner): mobile, night auditor, manager photos
+
+- **Testing split.** Claude writes only small, targeted tests for what it
+  changes. Full-system, load, extreme and security testing is Miko's.
+  Claude lists the tests each change needs in docs/TESTS-FOR-MIKO.md;
+  Miko writes and runs them and reports findings.
+- **Night auditor** (new hotel role, reports to the FOM): a night-audit
+  checklist (close the day point by point, marks, notes into the shift
+  handover) and night work: guest requests, repair tickets, incidents,
+  lost & found, rounds.
+- **Manager photos.**
+  1. The 25 % inspection: the manager takes photos on the phone and
+     confirms; without the confirmation the room is not ready for sale
+     (existing rule), now with photos.
+  2. Photo remark while walking the hotel: photo + comment + "send to"
+     (a person on shift or a team). It becomes a task with control:
+     maintenance -> a repair ticket; a housekeeper -> "redo" in her list.
+     The assignee and the assignee's manager get a notification with the
+     photo and comment; the assignee marks it fixed with a photo; the
+     sender and the manager see the status.
+- **Mobile interfaces**, first: managers (GM ... FOM, Executive
+  Housekeeper, supervisors: board, 25 % checks with photos, photo
+  remarks, tickets, notifications), night auditor, front desk / guest
+  service (guest requests, room status), owner (hotels, card, system
+  state).
