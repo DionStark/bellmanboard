@@ -88,27 +88,58 @@ Mark a line done with the test name.
       Done: tools/qa_nb_remarks.py §6.
 
 ## Owner's remarks 09.12 evening (built) — Claude's small tests in tests/test_next_block.py
-- [ ] No sideways scrolling: every page, every role (16 + Storekeeper),
+- [x] No sideways scrolling: every page, every role (16 + Storekeeper),
+      Done: tools/qa_no_sideways.py (88 routes x 16 users at 390 px) and
+      tools/qa_sideways_matrix.py (all routes at 320 px for 17 roles on
+      the fat fixture; heavy pages at 412 px and in landscape): 0 wide.
       iPhone SE (320 px), iPhone 15 (390 px), Android 412 px, with real
       data volumes (300 rooms, 50 tickets, 100 stock items); landscape.
       How Claude checked: Playwright at 390 px, page overflow allowed,
       any element ending past the right edge counts as a failure.
-- [ ] Bottom bar and "More": every role sees only its sections; active
+- [x] Bottom bar and "More": every role sees only its sections; active
+      Done: tools/qa_sideways_matrix.py + tools/qa_bar_probe.py. The bar
+      is the panel's .mobile-nav at phone width (4 sections + More ->
+      /menu): GM/FOM/EHK and Maintenance 5 links, Checker/FOS 4,
+      Storekeeper 3 (Announcements, Supplies, Profile); the active class
+      follows the page; every bar link answers 200. "More": every role sees only its sections; active
       section highlighted; logo goes to the role's home everywhere.
-- [ ] Photos: room page (panel /rooms/<id>, phone /m/rooms/<id>) shows
+- [x] Photos: room page (panel /rooms/<id>, phone /m/rooms/<id>) shows
+      Done: tools/qa_package.py PH (two attempts with a return between
+      them; the room page shows both; a role without photos.view sees no
+      links and the file answers 403), tools/photo_queue_check.py, and
+      tools/qa_photos_day.py (240 photos in a day; filters narrow).
+      Note: /m/photos renders the first 120 and prints the true total;
+      no paging to the rest -- Issue #2.
       every attempt's photos; roles without photos.view see none (and the
       files answer 403); /m/photos filters; 200 photos in a day.
-- [ ] Guest requests: each destination (team / person / housekeeper /
+- [x] Guest requests: each destination (team / person / housekeeper /
+      Done: tools/qa_package.py GR, 13 checks (destinations, ticket
+      conversion both ways, Done by the housekeeper, late alert exactly
+      once, other-hotel person refused before any row is written).
       maintenance -> ticket); notifications; housekeeper Done in the app;
       late alert exactly once (scheduler every minute); FOS closes; forged
       other-hotel person refused before anything is written.
-- [ ] Long-pause alert: on break / helping / laundry shift no alert;
+- [x] Long-pause alert: on break / helping / laundry shift no alert;
+      Done: tools/qa_package.py LP, 7 checks (open room = no alert,
+      exactly one per pause, break and laundry quiet, pause begun
+      yesterday still alerts, threshold 0 = off).
       exactly one per pause; threshold 0 = off; across midnight.
-- [ ] Operations statistics against the month simulator: readiness %,
+- [x] Operations statistics against the month simulator: readiness %,
+      Done: hand cross-check on the live hotel's simulated month
+      (2026-11-09..12-08). First-pass 87% = the app. Readiness 0% by
+      check = the app (cleaning finishes ~10:22 local, the simulated
+      checker inspects at 15:45, after the 15:00 check-in; by finish
+      it is 86%). Alberta is UTC-6 all year since 2026-11-01 (tzdata
+      2026c), so the app's conversion is right. OOO and cost verified
+      after setting the room rate (145) and staff hourly rates: OOO
+      1 night x 145 on 2026-12-09; cost per occupied room 74.50.
       first-pass %, OOO nights × rate, cost per occupied room by hand.
-- [ ] Stock: below-par alert once per dip; orders from the list never
+- [x] Stock: below-par alert once per dip; orders from the list never
+      Done: tools/qa_package.py ST, 12 checks.
       duplicate items already on an open order; receive partial
       quantities; two people counting at once; closing a count twice;
       floor request "take from stock" with too little in stock (refused).
-- [ ] Storekeeper role: access matrix (stock pages only; no rooms, staff,
+- [x] Storekeeper role: access matrix (stock pages only; no rooms, staff,
+      Done: tools/qa_package.py SK (stock pages 200; /day and /stats
+      refused) + the bar probe above (only his sections).
       settings, statistics).
