@@ -50,6 +50,9 @@ python3 -m unittest discover -s tests
 | `web.py`, `pages.py`, `adminpages.py` | HTTP layer, pages, security headers |
 | `mobilepages.py` | phone screens `/m` for managers, night auditor, front desk, owner |
 | `remarks.py`, `nightaudit.py` | photo remarks (task with control), night-audit checklist |
+| `guestreq.py` | guest requests sent to a department or person, deadline and late alert |
+| `stock.py`, `stockpages.py` | below-par alerts, purchase list, suppliers and orders, stock count, floor requests |
+| `insights.py`, `insightpages.py` | housekeeper useful time and pauses, Reports → Operations |
 | `clock.py`, `i18n.py` | hotel-local time, English/French |
 
 Documents: `docs/DECISIONS.md` (owner decisions), `docs/ROLES.md`

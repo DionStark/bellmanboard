@@ -86,3 +86,29 @@ Mark a line done with the test name.
       Done: tools/qa_nb_remarks.py §5.
 - [x] Load: 30 managers polling `/m/state` every 30 s plus housekeepers.
       Done: tools/qa_nb_remarks.py §6.
+
+## Owner's remarks 09.12 evening (built) — Claude's small tests in tests/test_next_block.py
+- [ ] No sideways scrolling: every page, every role (16 + Storekeeper),
+      iPhone SE (320 px), iPhone 15 (390 px), Android 412 px, with real
+      data volumes (300 rooms, 50 tickets, 100 stock items); landscape.
+      How Claude checked: Playwright at 390 px, page overflow allowed,
+      any element ending past the right edge counts as a failure.
+- [ ] Bottom bar and "More": every role sees only its sections; active
+      section highlighted; logo goes to the role's home everywhere.
+- [ ] Photos: room page (panel /rooms/<id>, phone /m/rooms/<id>) shows
+      every attempt's photos; roles without photos.view see none (and the
+      files answer 403); /m/photos filters; 200 photos in a day.
+- [ ] Guest requests: each destination (team / person / housekeeper /
+      maintenance -> ticket); notifications; housekeeper Done in the app;
+      late alert exactly once (scheduler every minute); FOS closes; forged
+      other-hotel person refused before anything is written.
+- [ ] Long-pause alert: on break / helping / laundry shift no alert;
+      exactly one per pause; threshold 0 = off; across midnight.
+- [ ] Operations statistics against the month simulator: readiness %,
+      first-pass %, OOO nights × rate, cost per occupied room by hand.
+- [ ] Stock: below-par alert once per dip; orders from the list never
+      duplicate items already on an open order; receive partial
+      quantities; two people counting at once; closing a count twice;
+      floor request "take from stock" with too little in stock (refused).
+- [ ] Storekeeper role: access matrix (stock pages only; no rooms, staff,
+      settings, statistics).

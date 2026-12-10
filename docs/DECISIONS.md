@@ -412,3 +412,47 @@ SMS-code plan is cancelled. Old keys are forgotten by migration 14; the
 `BB_REQUIRE_2FA` switch no longer exists. A chain that demands stronger
 sign-in uses its own company accounts through SSO (already built), where
 its own two-factor applies. Lockout after failed passwords stays.
+
+## Owner's remarks after the first look (09.12 evening) — built
+
+1. **Phones: nothing scrolls sideways**, on any page, for any role. Tables
+   become cards (each value with its column name; the room board as
+   compact cards), buttons and forms wrap, the less used room actions sit
+   under "More". Checked automatically at iPhone width on every page.
+2. **Top of the panel on a phone**: one slim bar — the logo (home), the
+   hotel name, the bell with the count, the initial (Account: messages,
+   language, phone view, full panel, profile, sign out). Sections are in
+   a bottom bar (four + "More" with all sections).
+3. **Logo = home** of the role's workspace, on every screen (board for
+   managers, shift for housekeepers, repairs for maintenance, hotels for
+   the owner, system for the operator).
+4. **Housekeepers' photos easy to find**: tap a room on the board (panel
+   or phone) to see its before / after / check photos with who and when;
+   "Photos" is its own section; phone screen "Photos" by day, room and
+   housekeeper.
+5. **Guest requests reach the doer**: "Send to" a department or a person
+   (housekeepers on shift too). A housekeeper gets a Done task in her
+   app; Maintenance gets a ticket that closes the request; assignee and
+   manager are notified, the writer is told when done. Deadline per hotel
+   (20 min by default); one alert when late. The Front Office Supervisor
+   can close requests.
+6. **Housekeeper statistics**: average per room type against the
+   standard (was there; now in the menu as Reports → Housekeepers), useful
+   time of the shift, time between rooms, breaks, the longest pauses with
+   the rooms around them; an alert to the supervisors when a pause
+   between rooms passes the hotel's limit (20 min by default, 0 = off).
+7. **Reports → Operations**: ready by check-in and time to ready (from the
+   guest leaving when marked, else from the start of cleaning), first-pass
+   checks, remarks by department, repeat rooms, repair time per
+   technician, out-of-order room-nights and lost revenue (average room
+   rate set by the hotel), planned maintenance on time (closed within 3
+   days), rooms per hour, cleaning cost per occupied room, overtime, late
+   starts, DND rooms not serviced, supply use per occupied room,
+   tomorrow's housekeepers. No guest-request statistics (owner).
+8. **Stock for the managers who keep it full**: below-par alert (once),
+   purchase list (Excel / e-mail), suppliers and orders (received adds to
+   stock), stock count with booked differences, requests from the floors
+   ("Running low" in the housekeeper app and on any phone), item history
+   and use, phone screen "Stock". New role **Storekeeper / Purchasing**
+   (reports to the Executive Housekeeper; stock only). Stock team:
+   Storekeeper, Executive Housekeeper, Rooms Division Manager.

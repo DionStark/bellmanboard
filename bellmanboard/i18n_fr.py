@@ -1340,3 +1340,84 @@ FR_EXTRA.update({
         "Une remarque à la maintenance est aussi un ticket ; à une femme "
         "de chambre avec une chambre, la chambre revient dans sa liste.",
 })
+
+# Owner's remarks 09.12 evening: phone layout, photos, guest requests,
+# stock, statistics
+FR_EXTRA.update({
+    "More": "Plus", "All sections": "Toutes les rubriques", "Home": "Accueil",
+    "Profile and password": "Profil et mot de passe",
+    "Storekeeper / Purchasing": "Magasinier / Achats",
+    "No photos of this room today yet.":
+        "Pas encore de photos de cette chambre aujourd'hui.",
+    "No photos of this room on this day.":
+        "Pas de photos de cette chambre ce jour-là.",
+    "today, by room and housekeeper": "aujourd'hui, par chambre et par "
+        "femme de chambre",
+    "Everybody": "Tout le monde", "No photos for this day.":
+        "Pas de photos pour ce jour.", "Check": "Contrôle",
+    "Back to the board": "Retour au tableau",
+    "Before and after cleaning, and the manager's check.":
+        "Avant et après le ménage, et le contrôle du responsable.",
+    "Late": "En retard", "answer by %s": "à faire avant %s",
+    "nobody yet": "personne encore", "Send to…": "Envoyer à…",
+    "Nobody yet (front desk decides)": "Personne (la réception décide)",
+    "Time to answer, minutes": "Délai de réponse, minutes",
+    "After this time a request not done is Late and the managers get an "
+    "alert.": "Passé ce délai, une demande non faite est en retard et les "
+        "responsables reçoivent une alerte.",
+    "Guest request%s:": "Demande client%s :", "room %s": "chambre %s",
+    "Sent.": "Envoyé.", "Stock": "Stock", "below par · %d requests":
+        "sous le seuil · %d demandes",
+    "Running low": "Bientôt épuisé", "Ask for supplies":
+        "Demander des fournitures",
+    "Running low: ask for supplies": "Bientôt épuisé : demander des "
+        "fournitures",
+    "Purchase list": "Liste d'achats", "Orders": "Commandes",
+    "Stock count": "Inventaire", "Floor requests": "Demandes des étages",
+    "Suppliers": "Fournisseurs", "Supplier": "Fournisseur",
+    "Download (Excel)": "Télécharger (Excel)",
+    "E-mail it to me": "Me l'envoyer par courriel",
+    "Make orders from the list": "Créer les commandes depuis la liste",
+    "Nothing is below par.": "Rien n'est sous le seuil.",
+    "To buy": "À acheter", "In stock / par": "En stock / seuil",
+    "no supplier": "sans fournisseur", "Mark sent": "Marquer envoyée",
+    "Received": "Reçue", "Add to stock": "Ajouter au stock",
+    "Start a stock count": "Commencer un inventaire",
+    "Close the count and book the differences":
+        "Clôturer l'inventaire et enregistrer les écarts",
+    "Requests from the floors": "Demandes des étages",
+    "Done, take from stock": "Fait, sortir du stock",
+    "Take from stock": "Sortir du stock", "Below par": "Sous le seuil",
+    "What is running low": "Ce qui manque", "How many (optional)":
+        "Combien (facultatif)", "Sent to the stock team.":
+        "Envoyé à l'équipe du stock.",
+    "Add supplier": "Ajouter un fournisseur", "New supplier":
+        "Nouveau fournisseur", "Used, last 7 days": "Utilisé, 7 derniers "
+        "jours", "Used, last 30 days": "Utilisé, 30 derniers jours",
+    "Housekeepers": "Femmes de chambre", "Operations": "Opérations",
+    "Useful time": "Temps utile", "Between rooms, min":
+        "Entre les chambres, min", "Breaks, min": "Pauses, min",
+    "Useful time of the shift": "Temps utile du service",
+    "Longest pauses between rooms": "Plus longues pauses entre les chambres",
+    "Alert after a pause between rooms, minutes":
+        "Alerte après une pause entre les chambres, minutes",
+    "Readiness of rooms": "Disponibilité des chambres",
+    "Ready by check-in": "Prêtes à l'heure d'arrivée",
+    "Not ready at check-in": "Pas prêtes à l'heure d'arrivée",
+    "Time to ready": "Délai jusqu'à prête", "Quality": "Qualité",
+    "Passed the check first time": "Contrôle réussi du premier coup",
+    "Remarks by department": "Remarques par service",
+    "Rooms with repeat problems": "Chambres à problèmes répétés",
+    "Room-nights out of order": "Nuitées hors service",
+    "Lost revenue": "Revenu perdu", "Planned maintenance on time":
+        "Maintenance planifiée à temps",
+    "Time to close a repair": "Délai de clôture d'une réparation",
+    "Rooms that break most often": "Chambres qui tombent le plus en panne",
+    "People and money": "Personnel et coûts",
+    "Cleaning cost per occupied room": "Coût du ménage par chambre occupée",
+    "DND rooms not serviced": "Chambres NPD non faites",
+    "Late to the planned shift": "Retards au service prévu",
+    "Use of supplies": "Consommation de fournitures",
+    "Tomorrow": "Demain", "Save the average room rate":
+        "Enregistrer le prix moyen de la chambre",
+})
