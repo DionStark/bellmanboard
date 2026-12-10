@@ -1294,6 +1294,32 @@ FR_EXTRA.update({
         "La clôture est faite dans le PMS et les rapports sont gardés",
     "Arrivals list for the morning is ready":
         "La liste des arrivées du matin est prête",
+    "Where": "Où", "Where exactly (optional)": "Où exactement (facultatif)",
+    "e.g. 2nd floor corridor, shelf of towels":
+        "ex. couloir du 2e étage, étagère des serviettes",
+    "Not set": "Non précisé", "Other places": "Autres lieux",
+    "Laundry": "Buanderie", "Storage / stock room": "Réserve / stock",
+    "Back of house": "Zones de service", "Kitchen / restaurant":
+        "Cuisine / restaurant", "Outside / parking": "Extérieur / parking",
+    "Other place": "Autre lieu", "Housekeeping": "Étages",
+    "Stock and supplies": "Stock et fournitures",
+    "Guest service": "Service client", "Management": "Direction",
+    "Housekeeper on shift · Rooms": "Femme de chambre en service · Chambres",
+    "Housekeeper on shift · Laundry":
+        "Femme de chambre en service · Buanderie",
+    "Housekeeper on shift · Public areas":
+        "Femme de chambre en service · Espaces publics",
+    "Any place, any department: a room, a public area, the laundry, the "
+    "stock room... Maintenance gets a repair ticket with the photo. A "
+    "housekeeper with a room gets the room back first in her list. "
+    "Everybody else marks it fixed with a photo. The person or the "
+    "department and their manager are notified; you see when it is fixed.":
+        "Tout lieu, tout service : une chambre, un espace public, la "
+        "buanderie, la réserve... La maintenance reçoit un ticket avec la "
+        "photo. Une femme de chambre reçoit la chambre en tête de sa liste. "
+        "Les autres marquent « corrigé » avec une photo. La personne ou le "
+        "service et leur responsable sont avertis ; vous voyez quand c'est "
+        "corrigé.",
     "Hotel card": "Fiche hôtel", "Full hotel card": "Fiche complète",
     "Contract ends": "Fin du contrat", "Payment": "Paiement",
     "Active in 7 days": "Actifs sur 7 jours", "Open repairs":

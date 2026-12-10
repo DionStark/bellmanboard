@@ -23,29 +23,98 @@ import shutil
 from . import clock, hk, services
 from . import roles as roles_mod
 
-# team key -> (title, roles that belong to it)
+# Departments a remark can go to (owner, 09.12: "anything, for any
+# department").  key -> (title, roles that belong to it, housekeepers on
+# shift doing this activity also belong, role whose manager is told)
 TEAMS = {
-    "maintenance": ("Maintenance", ("MAINTENANCE",)),
-    "housekeeping": ("Housekeeping supervisors", ("EHK", "HKS")),
-    "frontdesk": ("Front desk", ("FOM", "FOS", "GSM", "GSS",
-                                 "NIGHT_AUDITOR")),
+    "maintenance": ("Maintenance", ("MAINTENANCE",), None, "MAINTENANCE"),
+    "housekeeping": ("Housekeeping", ("EHK", "HKS"), None, "HKS"),
+    "public_areas": ("Public areas", (), "areas", "HOUSEKEEPER"),
+    "laundry": ("Laundry", (), "laundry", "HOUSEKEEPER"),
+    "stock": ("Stock and supplies", ("EHK", "RDM"), None, "EHK"),
+    "frontdesk": ("Front desk", ("FOM", "FOS", "NIGHT_AUDITOR"), None,
+                  "FOS"),
+    "guestservice": ("Guest service", ("GSM", "GSS"), None, "GSS"),
+    "management": ("Management", ("GM", "AGM", "OM"), None, "OM"),
 }
+
+# Places that are not rooms; public-area zones come from the hotel's
+# own list (Housekeeping set-up).  Anything else: "Other place" + text.
+PLACES = (("laundry", "Laundry"), ("storage", "Storage / stock room"),
+          ("back", "Back of house"), ("kitchen", "Kitchen / restaurant"),
+          ("outside", "Outside / parking"), ("other", "Other place"))
 
 
 def _iso():
     return clock.iso()
 
 
-def teams_of(account):
-    return [k for k, (_t, rl) in TEAMS.items() if account["role"] in rl]
+def _activity_now(conn, account):
+    s = conn.execute(
+        "SELECT activity FROM shifts WHERE account_id=? AND hotel_id=? AND "
+        "ended_at IS NULL AND source='app' ORDER BY id DESC LIMIT 1",
+        (account["id"], account["hotel_id"])).fetchone()
+    return s["activity"] if s else None
+
+
+def teams_of(account, conn=None):
+    out = [k for k, t in TEAMS.items() if account["role"] in t[1]]
+    if conn is not None and account["role"] == "HOUSEKEEPER":
+        act = _activity_now(conn, account)
+        out += [k for k, t in TEAMS.items() if act and t[2] == act]
+    return out
 
 
 def _members(conn, hotel_id, team):
-    rl = TEAMS[team][1]
-    return conn.execute(
+    _title, rl, activity, _lead = TEAMS[team]
+    rows = list(conn.execute(
         "SELECT * FROM accounts WHERE hotel_id=? AND active=1 AND role IN "
         "(%s) ORDER BY full_name" % ",".join("?" * len(rl)),
-        (hotel_id,) + tuple(rl)).fetchall()
+        (hotel_id,) + tuple(rl))) if rl else []
+    if activity:
+        rows += list(conn.execute(
+            "SELECT a.* FROM accounts a JOIN shifts s ON s.account_id=a.id "
+            "AND s.hotel_id=a.hotel_id AND s.ended_at IS NULL AND "
+            "s.source='app' AND s.activity=? WHERE a.hotel_id=? AND "
+            "a.active=1 AND a.role='HOUSEKEEPER' GROUP BY a.id ORDER BY "
+            "a.full_name", (activity, hotel_id)))
+    return rows
+
+
+def places(conn, hotel_id):
+    """[(value, label, group)] for the "Where" list (rooms apart)."""
+    zones = [("zone:%d" % z["id"], z["name"], "Public areas")
+             for z in conn.execute(
+                 "SELECT id, name FROM hk_tasks WHERE hotel_id=? AND "
+                 "kind='area' AND active=1 ORDER BY position, id",
+                 (hotel_id,))]
+    return zones + [("place:%s" % k, label, "Other places")
+                    for k, label in PLACES]
+
+
+def resolve_where(conn, hotel_id, where, detail=""):
+    """'room:<id>' | 'zone:<id>' | 'place:<key>' (+ free text) ->
+    (room_id or None, place text)."""
+    where = (where or "").strip()
+    detail = (detail or "").strip()[:120]
+    room_id, place = None, ""
+    if where.startswith("room:"):
+        room_id = services._row(conn, "rooms", where[5:], hotel_id)["id"]
+    elif where.startswith("zone:"):
+        z = services._row(conn, "hk_tasks", where[5:], hotel_id)
+        if z["kind"] != "area":
+            raise LookupError("not found")
+        place = z["name"]
+    elif where.startswith("place:"):
+        label = dict(PLACES).get(where[6:])
+        if label is None:
+            raise ValueError("unknown place")
+        place = "" if where[6:] == "other" else label
+    elif where:
+        raise ValueError("unknown place")
+    if detail:
+        place = ("%s · %s" % (place, detail)) if place else detail
+    return room_id, place[:160]
 
 
 def recipients(conn, account):
@@ -54,10 +123,10 @@ def recipients(conn, account):
     (never the sender, never another hotel, never platform accounts)."""
     services.require_cap(account, "remarks.send")
     hid = account["hotel_id"]
-    teams = [("team:%s" % k, t) for k, (t, _rl) in TEAMS.items()
+    teams = [("team:%s" % k, t[0]) for k, t in TEAMS.items()
              if _members(conn, hid, k)]
     on_shift = conn.execute(
-        "SELECT a.id, a.full_name FROM accounts a JOIN shifts s ON "
+        "SELECT a.id, a.full_name, s.activity FROM accounts a JOIN shifts s ON "
         "s.account_id=a.id AND s.hotel_id=a.hotel_id AND s.ended_at IS NULL "
         "AND s.source='app' WHERE a.hotel_id=? AND "
         "a.active=1 AND a.role='HOUSEKEEPER' GROUP BY a.id ORDER BY "
@@ -66,7 +135,9 @@ def recipients(conn, account):
         "SELECT id, full_name, role FROM accounts WHERE hotel_id=? AND "
         "active=1 AND role<>'HOUSEKEEPER' AND id<>? ORDER BY full_name",
         (hid, account["id"])).fetchall()
-    people = [("person:%d" % r["id"], r["full_name"], "Housekeeper on shift")
+    act = {"rooms": "Rooms", "laundry": "Laundry", "areas": "Public areas"}
+    people = [("person:%d" % r["id"], r["full_name"],
+               "Housekeeper on shift · %s" % act.get(r["activity"], ""))
               for r in on_shift]
     people += [("person:%d" % r["id"], r["full_name"],
                 roles_mod.title(r["role"])) for r in others]
@@ -104,7 +175,7 @@ def audience(conn, remark):
     hid = remark["hotel_id"]
     if remark["team"]:
         people = _members(conn, hid, remark["team"])
-        lead = TEAMS[remark["team"]][1][0]
+        lead = TEAMS[remark["team"]][3]
     else:
         p = conn.execute("SELECT * FROM accounts WHERE id=?",
                          (remark["assignee_id"],)).fetchone()
@@ -128,9 +199,10 @@ def _notify_all(conn, remark, text, skip=()):
 
 
 def create(conn, account, storage_dir, text, photo, target, room_id=None,
-           client_id=None):
+           client_id=None, place=""):
     """photo: (stored_name, content_type).  target: 'team:<key>' or
-    'person:<id>'.  Returns the remark id."""
+    'person:<id>'.  room_id or place (a public area, the laundry, the
+    stock room, anything) says where.  Returns the remark id."""
     services.require_cap(account, "remarks.send")
     services.require_hotel_account(account)
     hid = account["hotel_id"]
@@ -175,9 +247,11 @@ def create(conn, account, storage_dir, text, photo, target, room_id=None,
 
     cur = conn.execute(
         "INSERT INTO remarks(hotel_id, created_by, created_at, text, "
-        "room_id, team, assignee_id, client_id) VALUES (?,?,?,?,?,?,?,?)",
+        "room_id, place, team, assignee_id, client_id) VALUES "
+        "(?,?,?,?,?,?,?,?,?)",
         (hid, account["id"], _iso(), text, room["id"] if room else None,
-         team, person["id"] if person else None, client_id))
+         "" if room else (place or "")[:160], team,
+         person["id"] if person else None, client_id))
     rid = cur.lastrowid
     conn.execute(
         "INSERT INTO remark_photos(hotel_id, remark_id, phase, stored_name, "
@@ -189,7 +263,9 @@ def create(conn, account, storage_dir, text, photo, target, room_id=None,
         # of tickets must not take the remark's photo away
         conn.commit()
         title = text[:80]
-        details = "%s\n(Photo remark by %s)" % (text, account["full_name"])
+        details = "%s%s\n(Photo remark by %s)" % (
+            text, ("\nWhere: %s" % place) if place and not room else "",
+            account["full_name"])
         tid = services.create_ticket(conn, account, title, details, "normal",
                                      room["id"] if room else None)
         if person is not None:
@@ -210,7 +286,8 @@ def create(conn, account, storage_dir, text, photo, target, room_id=None,
                   details=text[:200])
     conn.commit()
     remark = get_row(conn, rid)
-    where = (" (room %s)" % room["number"]) if room else ""
+    where = (" (room %s)" % room["number"]) if room else (
+        (" (%s)" % place) if place else "")
     _notify_all(conn, remark, "Photo remark from %s%s: %s"
                 % (account["full_name"], where, text),
                 skip={account["id"]})
@@ -248,15 +325,16 @@ def _is_manager(account):
     return roles_mod.has_cap(account, "remarks.send")
 
 
-def can_see(account, remark):
+def can_see(account, remark, conn=None):
     if remark is None or remark["hotel_id"] != account["hotel_id"]:
         return False
     return (remark["created_by"] == account["id"] or
             remark["assignee_id"] == account["id"] or
-            remark["team"] in teams_of(account) or _is_manager(account))
+            remark["team"] in teams_of(account, conn) or
+            _is_manager(account))
 
 
-def can_fix(account, remark):
+def can_fix(account, remark, conn=None):
     if remark["status"] != "open":
         return False
     if remark["ticket_id"]:
@@ -265,7 +343,7 @@ def can_fix(account, remark):
                 remark["team"] == "maintenance" and
                 account["role"] == "MAINTENANCE")
     return remark["assignee_id"] == account["id"] or \
-        remark["team"] in teams_of(account)
+        remark["team"] in teams_of(account, conn)
 
 
 def get(conn, account, remark_id):
@@ -274,7 +352,7 @@ def get(conn, account, remark_id):
         r = get_row(conn, remark_id)
     except (TypeError, ValueError):
         raise LookupError("not found")
-    if not can_see(account, r):
+    if not can_see(account, r, conn):
         raise LookupError("not found")
     return r
 
@@ -335,7 +413,7 @@ def listing(conn, account, box="mine", limit=100):
         if not _is_manager(account):
             raise PermissionError("managers only")
     else:
-        teams = teams_of(account)
+        teams = teams_of(account, conn)
         base += " AND (m.assignee_id=?%s)" % (
             " OR m.team IN (%s)" % ",".join("?" * len(teams))
             if teams else "")
@@ -353,13 +431,17 @@ def open_count(conn, account):
 
 def open_for_housekeeper(conn, account):
     """Open remarks for a housekeeper that are not a room in her list
-    (those she marks fixed with a photo in her app)."""
+    (those she marks fixed with a photo in her app): her own, and those
+    sent to the team of what she does now (public areas, laundry)."""
+    teams = [t for t in teams_of(account, conn)]
     return conn.execute(
         "SELECT m.*, r.number AS room_number, c.full_name AS sender FROM "
         "remarks m LEFT JOIN rooms r ON r.id=m.room_id JOIN accounts c ON "
-        "c.id=m.created_by WHERE m.hotel_id=? AND m.assignee_id=? AND "
+        "c.id=m.created_by WHERE m.hotel_id=? AND (m.assignee_id=?%s) AND "
         "m.status='open' AND m.day_room_id IS NULL AND m.ticket_id IS NULL "
-        "ORDER BY m.id", (account["hotel_id"], account["id"])).fetchall()
+        "ORDER BY m.id" % ((" OR m.team IN (%s)" % ",".join(
+            "?" * len(teams))) if teams else ""),
+        [account["hotel_id"], account["id"]] + teams).fetchall()
 
 
 def for_day_room(conn, day_room_id):
@@ -396,7 +478,7 @@ def fix(conn, account, remark_id, photo, note=""):
     remark = get(conn, account, remark_id)
     if remark["status"] != "open":
         raise ValueError("this remark is already fixed")
-    if not can_fix(account, remark):
+    if not can_fix(account, remark, conn):
         raise PermissionError("not your remark")
     if not photo or not photo[0]:
         raise ValueError("take a photo of the fix")

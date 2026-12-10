@@ -50,6 +50,11 @@ Mark a line done with the test name.
       and back to the sender, e-mails queued; another hotel's people
       never offered nor accepted (forged form value); remark photo URLs
       of another hotel answer 404.
+- [ ] Remarks to any place / department: every department with and
+      without people (hidden when empty); Public areas / Laundry follow
+      who is on that activity now (switching activity mid-shift moves the
+      remark to the new team); zone of another hotel refused (forged
+      value); "where exactly" text 120+ chars; French labels.
 - [ ] Remark photos through the phone queue: offline, duplicate sends
       (one remark only), session ended while queued.
 - [ ] Photo clean-up: remark photos stay while open, go 7 days after

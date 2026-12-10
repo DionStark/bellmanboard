@@ -388,3 +388,18 @@ the server is off.
   guest request for that room. Incidents, lost & found, rounds and
   handover open their full pages for now.
 - No monospace font anywhere any more (phone screens and panel styles).
+
+## Photo remarks: any place, any department (owner, 09.12 evening)
+
+- "Where": a room, a public-area zone (the hotel's own list from
+  Housekeeping set-up), Laundry, Storage / stock room, Back of house,
+  Kitchen / restaurant, Outside / parking, or Other place; plus an
+  optional "where exactly" text. Stored as the room or as the place text.
+- "Send to" departments (shown only when they have people): Maintenance,
+  Housekeeping (EHK, HKS), Public areas and Laundry (the housekeepers on
+  shift doing that work right now), Stock and supplies (EHK, RDM), Front
+  desk (FOM, FOS, Night Auditor), Guest service (GSM, GSS), Management
+  (GM, AGM, OM); or any one person of the hotel (housekeepers with what
+  they are doing now: rooms, laundry, public areas).
+- A housekeeper on public areas or laundry sees the remarks of that
+  department in her app and closes them with a photo.

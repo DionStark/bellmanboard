@@ -168,6 +168,56 @@ class NextBlockTest(unittest.TestCase):
                            _photo(self.storage), "team:frontdesk")
 
 
+    def test_remark_to_any_place_and_department(self):
+        """Owner 09.12: a public area, the laundry, the stock room --
+        anything, for any department."""
+        gm = self.a("gm")
+        zone = hk.add_task(self.conn, gm, "area", "Lobby")
+        zone_id = self.conn.execute(
+            "SELECT id FROM hk_tasks WHERE hotel_id=? AND name='Lobby'",
+            (self.ids["hotel"],)).fetchone()["id"]
+        del zone
+        maria = self.a("maria")
+        hk.start_shift(self.conn, maria, "areas")
+        fom = self.a("fom")
+        teams, _people = remarks.recipients(self.conn, fom)
+        keys = [t[0] for t in teams]
+        for k in ("team:public_areas", "team:stock", "team:guestservice",
+                  "team:management", "team:maintenance"):
+            self.assertIn(k, keys)
+        self.assertNotIn("team:laundry", keys)     # nobody on laundry now
+        room_id, place = remarks.resolve_where(
+            self.conn, self.ids["hotel"], "zone:%d" % zone_id, "by the lift")
+        self.assertEqual((room_id, place), (None, "Lobby · by the lift"))
+        rid = remarks.create(self.conn, fom, self.storage, "Sofa stained",
+                             _photo(self.storage), "team:public_areas",
+                             room_id, place=place)
+        self.assertEqual(remarks.get_row(self.conn, rid)["place"],
+                         "Lobby · by the lift")
+        # the housekeeper doing public areas sees it in her app and fixes
+        mine = [r["id"] for r in remarks.open_for_housekeeper(self.conn,
+                                                              maria)]
+        self.assertIn(rid, mine)
+        remarks.fix(self.conn, maria, rid, _photo(self.storage, "f.jpg"))
+        self.assertEqual(remarks.get_row(self.conn, rid)["status"], "fixed")
+        # stock: no room, a fixed place
+        _r, place = remarks.resolve_where(self.conn, self.ids["hotel"],
+                                          "place:storage", "")
+        rid2 = remarks.create(self.conn, fom, self.storage,
+                              "Out of bath towels", _photo(self.storage),
+                              "team:stock", None, place=place)
+        self.assertIn(rid2, [r["id"] for r in remarks.listing(
+            self.conn, self.a("ehk"), "mine")])
+        # another hotel's zone is refused
+        gm_b = self.a("gm_b")
+        hk.add_task(self.conn, gm_b, "area", "Pool")
+        pool = self.conn.execute("SELECT id FROM hk_tasks WHERE name='Pool'"
+                                 ).fetchone()["id"]
+        with self.assertRaises(LookupError):
+            remarks.resolve_where(self.conn, self.ids["hotel"],
+                                  "zone:%d" % pool)
+
+
 class PhoneScreensTest(unittest.TestCase):
     def setUp(self):
         self.conn, self.ids = make_fixture()

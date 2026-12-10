@@ -159,7 +159,9 @@ def _remark_cards(req):
             'name="photo" accept="image/*" capture="environment" required '
             'aria-label="%s"></label><button class="btn sm" type="submit" '
             'style="margin-top:8px;width:100%%">%s</button></form></div>'
-            % (esc(_("Remark from %s:") % r["sender"]), esc(r["text"]),
+            % (esc(_("Remark from %s:") % r["sender"]), esc(
+                r["text"] + ((" (%s)" % (r["room_number"] or r["place"]))
+                             if (r["room_number"] or r["place"]) else "")),
                ('<a href="/m/remarks/%d/photo/remark/%d"><img src="/m/remarks'
                 '/%d/photo/remark/%d" alt="%s" style="width:100%%;border-'
                 'radius:10px"></a>' % (r["id"], photo["id"], r["id"],

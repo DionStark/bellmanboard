@@ -123,8 +123,9 @@ CREATE TABLE IF NOT EXISTS remarks (
     created_at TEXT NOT NULL,
     text TEXT NOT NULL,
     room_id INTEGER REFERENCES rooms(id),
-    team TEXT NOT NULL DEFAULT '',             -- '' | maintenance |
-                                               -- housekeeping | frontdesk
+    place TEXT NOT NULL DEFAULT '',            -- not a room: public area,
+                                               -- laundry, stock room ...
+    team TEXT NOT NULL DEFAULT '',             -- '' or remarks.TEAMS key
     assignee_id INTEGER REFERENCES accounts(id),
     ticket_id INTEGER REFERENCES tickets(id),
     day_room_id INTEGER REFERENCES day_rooms(id),
@@ -1188,13 +1189,20 @@ def _m12_day_reports(conn):
                      "NOT NULL DEFAULT '23:30'")
 
 
-SCHEMA_VERSION = 12
+def _m13_remark_place(conn):
+    if "place" not in _columns(conn, "remarks"):
+        conn.execute("ALTER TABLE remarks ADD COLUMN place TEXT NOT NULL "
+                     "DEFAULT ''")
+
+
+SCHEMA_VERSION = 13
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
               (10, [_m10_ooo_history]),
               (11, [_m11_mail_delivery]),
-              (12, [_m12_day_reports])]
+              (12, [_m12_day_reports]),
+              (13, [_m13_remark_place])]
 
 
 def _columns(conn, table):

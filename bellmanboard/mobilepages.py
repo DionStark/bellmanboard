@@ -392,31 +392,63 @@ def page_remark_new(req):
         ' data-photos="1" data-step="%s" data-label="%s" style="display:flex;'
         'flex-direction:column;gap:14px">%s%s'
         '<div class="card pad" style="display:flex;flex-direction:column;'
-        'gap:12px">%s%s%s</div><button class="btn gold" type="submit">%s%s'
-        '</button></form><p class="muted small">%s</p>'
+        'gap:12px">%s%s%s%s</div><button class="btn gold" type="submit">%s'
+        '%s</button></form><p class="muted small">%s</p>'
         % (esc(_("Photo remark")), esc(_("Photo remark")), csrf_field(acc),
            _photo_label("photo", _("Take photo")),
            field(_("Comment"), '<textarea name="text" maxlength="500" '
                  'required placeholder="%s"></textarea>'
                  % esc(_("What is wrong, what to do"))),
-           field(_("Room"), '<select name="room">%s</select>'
-                 % _rooms_options(conn, acc, req.query.get("room"))),
+           field(_("Where"), '<select name="where">%s</select>'
+                 % _where_options(conn, acc, req.query.get("room"))),
+           field(_("Where exactly (optional)"), '<input type="text" name='
+                 '"where_text" maxlength="120" placeholder="%s">'
+                 % esc(_("e.g. 2nd floor corridor, shelf of towels"))),
            field(_("Send to"), '<select name="target" required>%s</select>'
                  % groups),
            mi("send", 20), esc(_("Send")),
-           esc(_("Maintenance gets a repair ticket with the photo. A "
-                 "housekeeper with a room gets the room back first in her "
-                 "list. The person and their manager are notified; you see "
-                 "when it is fixed."))))
+           esc(_("Any place, any department: a room, a public area, the "
+                 "laundry, the stock room... Maintenance gets a repair "
+                 "ticket with the photo. A housekeeper with a room gets the "
+                 "room back first in her list. Everybody else marks it "
+                 "fixed with a photo. The person or the department and "
+                 "their manager are notified; you see when it is fixed."))))
     return _screen(req, body, _("Photo remark"))
+
+
+def _where_options(conn, acc, room=None):
+    rooms = conn.execute("SELECT id, number FROM rooms WHERE hotel_id=? "
+                         "ORDER BY building, floor, number",
+                         (acc["hotel_id"],)).fetchall()
+    sel = ("room:%s" % room) if room else ""
+    groups = {}
+    for v, label, group in remarks.places(conn, acc["hotel_id"]):
+        groups.setdefault(group, []).append((v, label))
+
+    def opt(v, label):
+        return '<option value="%s"%s>%s</option>' % (
+            esc(v), " selected" if v == sel else "", esc(_(label)))
+    out = '<option value="">%s</option>' % esc(_("Not set"))
+    for group in ("Public areas", "Other places"):
+        if groups.get(group):
+            out += '<optgroup label="%s">%s</optgroup>' % (
+                esc(_(group)), "".join(opt(v, l) for v, l in groups[group]))
+    out += '<optgroup label="%s">%s</optgroup>' % (esc(_("Rooms")), "".join(
+        opt("room:%d" % r["id"], r["number"]) for r in rooms))
+    return out
 
 
 def act_remark(req):
     stored = req.save_uploads("photo", limit=1)
+    where = req.f("where") or (("room:%s" % req.f("room"))
+                               if req.f("room") else "")
+    room_id, place = remarks.resolve_where(
+        req.conn, req.account["hotel_id"], where, req.f("where_text"))
     rid = remarks.create(req.conn, req.account, req.h.server.app.storage_dir,
                          req.f("text"), stored[0] if stored else None,
-                         req.f("target"), req.f("room") or None,
-                         (req.f("client_id") or "")[:64] or None)
+                         req.f("target"), room_id,
+                         (req.f("client_id") or "")[:64] or None,
+                         place=place)
     raise Redirect("/m/remarks/%d" % rid, ("ok", _("Remark sent.")))
 
 
@@ -450,7 +482,9 @@ def page_remarks(req):
         "/m/remarks/%d" % r["id"], "%s %s" % (_remark_chip(r), esc(
             r["text"][:80])), esc("%s%s → %s · %s" % (
                 ("%s %s · " % (_("Room"), r["room_number"]))
-                if r["room_number"] else "", r["sender"], _to_label(r),
+                if r["room_number"] else (("%s · " % r["place"])
+                                          if r["place"] else ""),
+                r["sender"], _to_label(r),
                 _hm(conn, acc, r["created_at"])))) for r in rows)
     body = ('<div class="tabs">%s</div><div class="card list">%s</div>'
             % (tabs, items or _empty(_("No remarks here."))))
@@ -476,6 +510,8 @@ def page_remark(req):
           (_("Sent"), esc(_hm(conn, acc, r["created_at"])))]
     if d["room_number"]:
         kv.append((_("Room"), esc(d["room_number"])))
+    elif d["place"]:
+        kv.append((_("Where"), esc(d["place"])))
     if r["ticket_id"]:
         kv.append((_("Repair ticket"), esc(_({
             "open": "Open", "in_progress": "In progress",
@@ -498,7 +534,7 @@ def page_remark(req):
             _can(acc, "tickets.work") or _can(acc, "tickets.manage")):
         foot += '<a class="btn" href="/fix/%d">%s%s</a>' % (
             r["ticket_id"], ic("wrench", 20), esc(_("Open the repair")))
-    if remarks.can_fix(acc, r) and not (r["ticket_id"] and
+    if remarks.can_fix(acc, r, conn) and not (r["ticket_id"] and
                                         _can(acc, "tickets.work")):
         foot += (
             '<form method="post" action="/m/remarks/fix" enctype="multipart/'
@@ -1005,13 +1041,15 @@ def panel_remarks(req):
             pill(_("Fixed"), "green") if r["status"] == "fixed" else
             pill(_("Not fixed"), "gold"),
             '<a href="/m/remarks/%d">%s</a>' % (r["id"], esc(r["text"][:100])),
-            esc(r["room_number"] or ""), esc(r["sender"]),
+            esc(r["room_number"] or r["place"] or ""), esc(r["sender"]),
             esc(_to_label(r))] for r in rows]
     return req.page(_("Photo remarks"), card(table(
-        [_("Sent"), _("Status"), _("Remark"), _("Room"), _("From"), _("To")],
+        [_("Sent"), _("Status"), _("Remark"), _("Where"), _("From"),
+         _("To")],
         trs, _("No remarks yet.")), _("Photo remarks"), _(
-            "A remark to Maintenance is also a repair ticket; to a "
-            "housekeeper with a room, the room goes back to her list.")),
+            "Any place, any department. A remark to Maintenance is also a "
+            "repair ticket; to a housekeeper with a room, the room goes back "
+            "to her list; everybody else marks it fixed with a photo.")),
         active="/remarks", head_actions='<a class="btn gold" href='
         '"/m/remark">%s</a>' % esc(_("New photo remark")))
 
