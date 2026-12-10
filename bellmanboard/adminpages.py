@@ -463,7 +463,8 @@ def page_settings(req):
                                'required>'), esc(_("Set vacation"))),
             _("Vacation")))
     if roles_mod.has_cap(acc, "settings.manage"):
-        blocks.append(_pms_block(req, acc["hotel_id"], "/settings"))
+        # The PMS connection is owner-only since 09.12 (evening): its
+        # form lives on the hotel card, not in the hotel's Settings.
         blocks.append(_integrations_block(req, hotel))
     return req.page(_("Settings"), "".join(blocks))
 
@@ -754,8 +755,7 @@ def _safe_back(back):
 
 def act_pms_preview(req):
     hotel_id = int(req.f("hotel") or 0)
-    if not (roles_mod.has_cap(req.account, "pms.manage") or
-            req.account["hotel_id"] == hotel_id):
+    if not roles_mod.has_cap(req.account, "hotels.manage"):
         raise PermissionError("not allowed")
     c = pms.get_connection(req.conn, hotel_id)
     if "file" not in req.files:
@@ -782,8 +782,7 @@ def act_pms_preview(req):
 
 def act_pms_sync(req):
     hotel_id = int(req.f("hotel") or 0)
-    if not (roles_mod.has_cap(req.account, "pms.manage") or
-            req.account["hotel_id"] == hotel_id):
+    if not roles_mod.has_cap(req.account, "hotels.manage"):
         raise PermissionError("not allowed")
     res = pms.sync(req.conn, hotel_id, "manual")
     if res is None:
@@ -820,22 +819,21 @@ def act_webhook_toggle(req):
 
 # ------------------------------------------------------------ room stock
 #
-# One builder serves both the Owner (setting up a hotel at onboarding,
-# /admin/rooms?hotel=N) and the hotel's own GM contour (/room-stock).
-# Nothing about any particular hotel is built in.
+# The builder lives on the Owner's contour only (/admin/rooms?hotel=N,
+# linked from the hotel card): since 09.12 (evening) the room stock is
+# set up by the platform Owner, never by the hotel's managers.  Nothing
+# about any particular hotel is built in.
 
 def _stock_ctx(req):
     """(hotel_id, base path) for the current page or action."""
-    if req.path.startswith("/admin/rooms"):
-        try:
-            hid = int(req.query.get("hotel") or req.f("hotel"))
-        except (TypeError, ValueError):
-            raise LookupError("hotel")
-        if not req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
-                                (hid,)).fetchone():
-            raise LookupError("hotel")
-        return hid, "/admin/rooms"
-    return req.account["hotel_id"], "/room-stock"
+    try:
+        hid = int(req.query.get("hotel") or req.f("hotel"))
+    except (TypeError, ValueError):
+        raise LookupError("hotel")
+    if not req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                            (hid,)).fetchone():
+        raise LookupError("hotel")
+    return hid, "/admin/rooms"
 
 
 def _stock_back(base, hid):
@@ -1876,12 +1874,10 @@ def register(app):
             act_vacation)
     app.add(P, "/settings/vacation-cancel",
             ("vacation.manage", "hotels.manage"), act_vacation_cancel)
-    app.add(P, "/pms/save", ("pms.manage", "settings.manage"), act_pms_save)
-    app.add(P, "/pms/writeback", ("pms.manage", "settings.manage"),
-            act_pms_writeback)
-    app.add(P, "/pms/preview", ("pms.manage", "settings.manage"),
-            act_pms_preview)
-    app.add(P, "/pms/sync", ("pms.manage", "settings.manage"), act_pms_sync)
+    app.add(P, "/pms/save", "hotels.manage", act_pms_save)
+    app.add(P, "/pms/writeback", "hotels.manage", act_pms_writeback)
+    app.add(P, "/pms/preview", "hotels.manage", act_pms_preview)
+    app.add(P, "/pms/sync", "hotels.manage", act_pms_sync)
     app.add(P, "/integrations/token", "HOTEL:integrations.manage",
             act_token_create)
     app.add(P, "/integrations/token-revoke", "HOTEL:integrations.manage",
@@ -1890,12 +1886,9 @@ def register(app):
             act_webhook_create)
     app.add(P, "/integrations/webhook-toggle", "HOTEL:integrations.manage",
             act_webhook_toggle)
-    app.add(G, "/room-stock", "HOTEL:roomstock.manage", page_room_stock)
-    app.add(P, "/room-stock/add", "HOTEL:roomstock.manage", act_room_add)
-    app.add(P, "/room-stock/build", "HOTEL:roomstock.manage",
-            act_room_build)
-    app.add(P, "/room-stock/delete", "HOTEL:roomstock.manage",
-            act_room_delete)
+    # The old GM-contour address stays registered under the Owner's
+    # cap, so hotel staff get a clear refusal instead of a dead link.
+    app.add(G, "/room-stock", "hotels.manage", page_room_stock)
     app.add(G, "/admin/rooms", "hotels.manage", page_room_stock)
     app.add(P, "/admin/rooms/build", "hotels.manage", act_room_build)
     app.add(P, "/admin/rooms/add", "hotels.manage", act_room_add)
@@ -1904,8 +1897,6 @@ def register(app):
     app.add(P, "/admin/rooms/planned", "hotels.manage", act_rooms_planned)
     app.add(G, "/admin/hotels/delete", "hotels.manage", page_hotel_delete)
     app.add(P, "/admin/hotels/delete", "hotels.manage", act_hotel_delete)
-    app.add(P, "/room-stock/toggle", "HOTEL:roomstock.manage",
-            act_room_toggle)
     from . import hotelcard
     app.add(G, "/admin/hotels", "hotels.manage", hotelcard.page_list)
     hotelcard.register(app)

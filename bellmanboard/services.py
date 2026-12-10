@@ -444,8 +444,10 @@ def list_vacations(conn, hotel_id):
 # ------------------------------------------------------------ room stock
 
 def _room_hotel(account, hotel_id):
-    """Room stock is set up by the platform Owner at onboarding (any
-    hotel) and kept by the hotel's GM contour (own hotel only)."""
+    """Room stock belongs to the platform Owner (any hotel, through
+    `hotels.manage`).  A hotel account would need `roomstock.manage`
+    for its own hotel; no role holds that cap since 09.12 (evening),
+    so in practice only the Owner passes."""
     if hotel_id is not None and roles_mod.has_cap(account, "hotels.manage"):
         return int(hotel_id)
     require_cap(account, "roomstock.manage")

@@ -11,7 +11,7 @@ from bellmanboard import modules, services
 # role -> (pages that must open, pages that must be refused)
 ACCESS = {
     "gm": (["/staff", "/payroll", "/settings", "/stats", "/history",
-            "/reports", "/room-stock"], ["/admin/hotels", "/operator"]),
+            "/reports"], ["/admin/hotels", "/operator", "/room-stock"]),
     "agm": (["/stats", "/payroll", "/settings", "/staff"],
             ["/admin/hotels"]),
     "rdm": (["/stats", "/history", "/settings", "/staff"],

@@ -70,10 +70,11 @@ def make_fixture(path=None):
     ids["operator"] = auth.create_account(
         conn, email="operator@test.example", full_name="Oscar Operator",
         role="OPERATOR", password=PASSWORD)
-    gm = acct(conn, ids["gm"])
-    services.add_room_range(conn, gm, "", 101, 106, "Main", "1")
-    gm_b = acct(conn, ids["gm_b"])
-    services.add_room_range(conn, gm_b, "B", 1, 3, "Main", "1")
+    # the room stock is built by the Owner (09.12, evening)
+    services.add_room_range(conn, owner, "", 101, 106, "Main", "1",
+                            hotel_id=ha)
+    services.add_room_range(conn, owner, "B", 1, 3, "Main", "1",
+                            hotel_id=hb)
     return conn, ids
 
 

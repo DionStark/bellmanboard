@@ -99,7 +99,10 @@ class OooHistoryTest(unittest.TestCase):
     def test_manual_ooo_survives_ticket_close(self):
         self.start = datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc)
         self.at(0)
-        services.set_room_out_of_order(self.conn, self.gm, self.other, True,
+        # the manual flag is set from the room stock -- the Owner's
+        # page since 09.12 (evening)
+        owner = acct(self.conn, self.ids["owner"])
+        services.set_room_out_of_order(self.conn, owner, self.other, True,
                                        hotel_id=self.hid)
         tid = self.ticket(self.other)
         self.at(1)

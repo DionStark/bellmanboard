@@ -98,9 +98,13 @@ def cmd_seed_test(args):
     gm_row = dict(conn.execute("SELECT * FROM accounts WHERE id=?",
                                (gm,)).fetchone())
     gm_row["_caps"] = services.effective_caps(conn, gm_row)
-    services.add_room_range(conn, gm_row, "", 101, 110, "Main", "1")
-    services.add_room_range(conn, gm_row, "", 201, 206, "Main", "2")
-    services.add_room_range(conn, gm_row, "WW-", 1, 4, "West Wing", "1")
+    # the room stock is the Owner's job (09.12, evening)
+    services.add_room_range(conn, owner, "", 101, 110, "Main", "1",
+                            hotel_id=hotel_id)
+    services.add_room_range(conn, owner, "", 201, 206, "Main", "2",
+                            hotel_id=hotel_id)
+    services.add_room_range(conn, owner, "WW-", 1, 4, "West Wing", "1",
+                            hotel_id=hotel_id)
     services.add_standard(conn, gm_row, "Check-out clean", 30, "checkout")
     services.add_standard(conn, gm_row, "Stayover clean", 15, "stayover")
     day = clock.hotel_today(conn, hotel_id)

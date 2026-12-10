@@ -474,7 +474,19 @@ its own two-factor applies. Lockout after failed passwords stays.
    "Address or folder" field too, and the "Authorization header"
    password field uses `autocomplete="new-password"`, so browsers no
    longer drop the sign-in into the PMS fields. Covered by
-   `tests/test_owner_0912b.py`.
+   `tests/test_owner_0912b.py`. **Owner-only part built (Miko,
+   09.12):** `roomstock.manage` and `pms.manage` are gone from the
+   GM-derived roles (GM/AGM/OM, vacation deputy included); the Owner
+   reaches the room stock and the PMS connection through
+   `hotels.manage` on the hotel card (`/admin/rooms`, the PMS block in
+   the card's Settings). The PMS block left the hotel's Settings page,
+   the `/room-stock` POST routes are gone (the GET address stays
+   registered under the Owner's cap so hotel staff get a refusal), and
+   `pms.save_connection`/`save_writeback` check `hotels.manage` in the
+   service layer. Managers still upload the day file on Day
+   (`pms.upload` needs only `day.manage`). Covered by
+   `tests/test_owner_0912b.py`; the connect wizard itself is still
+   TO DO (road map item 4).
 2. **Audit log readable**: one line per event in plain words ("20:13 ·
    Rodion (Owner) ran the check of Audit Test Hotel"), owner's local time,
    grouped by day, icon/colour per kind (sign-in, staff, settings, checks,

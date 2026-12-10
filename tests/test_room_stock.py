@@ -1,5 +1,6 @@
-"""Room stock per hotel: numbering builder, Owner onboarding path, GM
-own-hotel path, safe room deletion, and erasing a whole hotel."""
+"""Room stock per hotel: numbering builder, Owner onboarding path
+(owner-only since 09.12 evening), safe room deletion, and erasing a
+whole hotel."""
 import os
 import unittest
 
@@ -55,15 +56,15 @@ class RoomStockTest(unittest.TestCase):
                                            "", 4, 5, 8, "floor2"))
         self.assertEqual(len(self.numbers(hid)), 30)
 
-    def test_gm_only_own_hotel_and_others_denied(self):
+    def test_stock_is_owner_only(self):
+        # since 09.12 (evening) no hotel role builds the room stock,
+        # not even the GM for the GM's own hotel
         planned = services.plan_room_numbers("", 3, 3, 2, "floor2")
-        services.add_planned_rooms(self.conn, self.gm, None, planned)
+        services.add_planned_rooms(self.conn, self.owner,
+                                   self.ids["hotel"], planned)
         self.assertIn("301", self.numbers(self.ids["hotel"]))
-        with self.assertRaises(PermissionError):
-            services.add_planned_rooms(self.conn, self.gm,
-                                       self.ids["hotel_b"], planned)
-        for key in ("fom", "ehk", "operator"):
-            with self.assertRaises(PermissionError):
+        for key in ("gm", "agm", "om", "fom", "ehk", "operator"):
+            with self.assertRaises(PermissionError, msg=key):
                 services.add_planned_rooms(self.conn, acct(
                     self.conn, self.ids[key]), self.ids["hotel"], planned)
 
@@ -72,16 +73,20 @@ class RoomStockTest(unittest.TestCase):
         used = self.conn.execute(
             "SELECT id FROM rooms WHERE hotel_id=? AND number='101'",
             (self.ids["hotel"],)).fetchone()[0]
-        free = services.add_room(self.conn, self.gm, "199", "", "1")
+        free = services.add_room(self.conn, self.owner, "199", "", "1",
+                                 hotel_id=self.ids["hotel"])
         with self.assertRaises(ValueError):
-            services.delete_room(self.conn, self.gm, used)
-        services.delete_room(self.conn, self.gm, free)
+            services.delete_room(self.conn, self.owner, used,
+                                 hotel_id=self.ids["hotel"])
+        services.delete_room(self.conn, self.owner, free,
+                             hotel_id=self.ids["hotel"])
         self.assertNotIn("199", self.numbers(self.ids["hotel"]))
         b_room = self.conn.execute(
             "SELECT id FROM rooms WHERE hotel_id=?",
             (self.ids["hotel_b"],)).fetchone()[0]
         with self.assertRaises(LookupError):
-            services.delete_room(self.conn, self.gm, b_room)
+            services.delete_room(self.conn, self.owner, b_room,
+                                 hotel_id=self.ids["hotel"])
 
     def test_delete_hotel_erases_everything_and_spares_others(self):
         load_board(self.conn, self.ids)
@@ -200,10 +205,12 @@ class RoomStockHttpTest(unittest.TestCase):
             "SELECT 1 FROM hotels WHERE id=?",
             (self.ids["hotel_b"],)).fetchone())
 
-    def test_gm_page_has_no_hotel_specific_defaults(self):
+    def test_stock_page_has_no_hotel_specific_defaults(self):
+        # the room stock is the Owner's page since 09.12 (evening)
         c = Client(self.port)
-        c.login("gm@test.example")
-        st, page, _h, _d = c.request("GET", "/room-stock")
+        c.login("owner@test.example")
+        st, page, _h, _d = c.request(
+            "GET", "/admin/rooms?hotel=%d" % self.ids["hotel"])
         self.assertEqual(st, 200)
         self.assertNotIn('value="Main"', page)
         self.assertNotIn("WW-", page)

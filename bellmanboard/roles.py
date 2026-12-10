@@ -94,7 +94,12 @@ CAPS = [
 
 PLATFORM_CAPS = {"hotels.manage", "platform.tech", "platform.view_hotels"}
 
-_GM = set(CAPS) - PLATFORM_CAPS - {"hk.work"}   # the phone app is HK only
+# The phone app is HK only.  Room stock and the PMS connection are set
+# up by the platform Owner alone (owner decision, 09.12 evening): the
+# GM contour reaches them through the hotel card under `hotels.manage`,
+# never through its own caps.
+_GM = set(CAPS) - PLATFORM_CAPS - {"hk.work", "roomstock.manage",
+                                   "pms.manage"}
 _STAFF_MGMT = {"staff.manage"}
 
 _FOM = {
@@ -138,8 +143,7 @@ _EHK = {
 }
 
 ROLE_CAPS = {
-    "OWNER": {"hotels.manage", "platform.tech", "pms.manage",
-              "integrations.manage"},
+    "OWNER": {"hotels.manage", "platform.tech", "integrations.manage"},
     "OPERATOR": {"platform.tech", "platform.view_hotels"},
     "GM": set(_GM),
     "AGM": set(_GM) - _STAFF_MGMT,

@@ -102,12 +102,10 @@ def profile_of(connection):
 
 def save_connection(conn, account, hotel_id, *, system, source, location,
                     secret, fmt, interval_minutes, active, profile):
-    """Owner (pms.manage) or the hotel's GM contour (settings.manage for
-    its own hotel) configures the connection."""
-    allowed = services.roles_mod.has_cap(account, "pms.manage") or (
-        services.roles_mod.has_cap(account, "settings.manage")
-        and account["hotel_id"] == int(hotel_id))
-    if not allowed:
+    """The platform Owner alone configures the connection (owner
+    decision, 09.12 evening): the check is `hotels.manage`, the contour
+    of the hotel card.  Hotel managers only upload the day file."""
+    if not services.roles_mod.has_cap(account, "hotels.manage"):
         raise PermissionError("not allowed")
     if source not in ("upload", "url", "folder"):
         raise ValueError("bad source")
@@ -405,10 +403,7 @@ _RETRY_MINUTES = (1, 5, 15, 60, 180)
 
 
 def save_writeback(conn, account, hotel_id, enabled, url, method, body):
-    allowed = services.roles_mod.has_cap(account, "pms.manage") or (
-        services.roles_mod.has_cap(account, "settings.manage")
-        and account["hotel_id"] == int(hotel_id))
-    if not allowed:
+    if not services.roles_mod.has_cap(account, "hotels.manage"):
         raise PermissionError("not allowed")
     url = (url or "").strip()
     if enabled and not url.startswith("https://"):

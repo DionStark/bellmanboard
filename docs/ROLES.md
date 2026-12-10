@@ -49,8 +49,8 @@ Housekeepers (HK) sign in with a login and password to the phone app only (`hk.w
 | `settings.view` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `settings.manage` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `standards.manage` | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `roomstock.manage` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| `pms.manage` | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |
+| `roomstock.manage` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| `pms.manage` |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `announcements.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `announcements.create` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |  |  |  |  |  |
 | `lostfound.view` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |

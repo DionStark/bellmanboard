@@ -256,8 +256,6 @@ NAV = [
      "Management"),
     ("/payroll", "Timesheet & payroll", "payroll.view", "gm-people",
      "Management"),
-    ("/room-stock", "Room stock", "roomstock.manage", "fom-rooms",
-     "Management"),
     ("/settings", "Settings", "settings.view", "gm-settings", "Management"),
     ("/settings", "Settings", "standards.manage", "gm-settings",
      "Management"),
