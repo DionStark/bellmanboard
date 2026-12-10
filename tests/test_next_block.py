@@ -5,8 +5,10 @@ Night Auditor rights and checklist, photo remarks (maintenance ->
 ticket, housekeeper -> redo, fixed with a photo, other hotel refused),
 and that the phone screens open for the roles that need them."""
 import os
+import sys
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import JPEG, PASSWORD, Client, acct, load_board, make_fixture, \
     start_server
 
