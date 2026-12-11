@@ -2098,3 +2098,47 @@ FR_EXTRA.update({
 })
 
 FR_EXTRA.update({"Overview": "Aperçu"})
+
+# The team score without spaghetti (owner, 10.12 late)
+FR_EXTRA.update({
+    "%s of %s rooms cleaned": "%s chambres nettoyées sur %s",
+    "no rooms to clean": "aucune chambre à nettoyer",
+    "actual %s h · standard %s h": "réel %s h · norme %s h",
+    "no timed cleans": "aucun nettoyage chronométré",
+    "%d sent back by checks": "%d renvoyées par les contrôles",
+    "%d late of %d rooms due":
+        "%d en retard sur %d chambres attendues",
+    "%d of %d tickets closed the same day":
+        "%d tickets sur %d fermés le jour même",
+    "no tickets opened": "aucun ticket ouvert",
+    "%d room-days out of order": "%d chambres-jours hors service",
+    "%d DND left of %d stayovers":
+        "%d Ne pas déranger restantes sur %d séjours",
+    "%s h overtime · %s h worked":
+        "%s h supplémentaires · %s h travaillées",
+    "%d of %d rooms": "%d chambres sur %d",
+    "%d min · standard %d min": "%d min · norme %d min",
+    "%d out of order": "%d hors service",
+    "%s h overtime": "%s h supplémentaires",
+    "the overall score by day, %": "le score global par jour, %",
+    "the overall score by day, % · the dashed line is the period "
+    "average":
+        "le score global par jour, % · le trait en pointillés est la "
+        "moyenne de la période",
+    "average %s%%": "moyenne %s %%",
+    "period average": "moyenne de la période",
+    "What makes the score": "Ce qui fait le score",
+    "weakest first · each small line is 0-100%":
+        "la plus faible d'abord · chaque petite ligne va de 0 à 100 %",
+    "minutes of cleaning a day, all rooms":
+        "minutes de ménage par jour, toutes les chambres",
+    "Closed the same day": "Fermés le jour même",
+    "opened and closed the same day": "ouverts et fermés le jour même",
+    "each part on its own, all on the same 0-100% scale":
+        "chaque composante seule, toutes sur la même échelle 0-100 %",
+})
+
+FR_EXTRA.update({
+    "No earlier period with work in it to compare with yet.":
+        "Pas encore de période précédente avec du travail à comparer.",
+})

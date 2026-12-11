@@ -13,8 +13,9 @@ from datetime import timedelta, date as date_cls
 
 from . import clock, insights, services, stats
 from . import roles as roles_mod
-from .charts import (bar_chart, day_bar, day_short, donut, kpi_strip,
-                     line_chart, multi_line_chart, swatches)
+from .charts import (bar_chart, day_bar, day_short, donut, fmt,
+                     kpi_strip, line_chart, multi_line_chart,
+                     score_tiles, swatches)
 from .i18n import _
 from .web import (Redirect, card, csrf_field, esc, field, table)
 
@@ -328,6 +329,9 @@ def page_stats(req):
                  esc(_("Each employee keeps their own colour."))))
     body = (_period_form("/stats", d_from, d_to, req) + attn_html +
             _kpis_html(kpis) +
+            ('<div class="bb-kpi-note">%s</div>' % esc(_(
+                "No earlier period with work in it to compare with "
+                "yet.")) if not base and v["cleans_total"] else "") +
             _team_chart(t_days, t_tot) +
             '<div class="bb-grid-21">%s%s</div>' % (
                 card(line_chart(
@@ -351,83 +355,176 @@ def page_stats(req):
                      subtitle="%s — %s" % (d_from, d_to))
 
 
-TEAM_COLOURS = ["#2f5aa8", "#a67c22", "#177a45", "#64449b", "#a8322a",
-                "#c2622b", "#0f7c8c", "#8a5a44"]
-TEAM_DASHES = ["", "6 4", "", "2 4", "6 4", "", "2 4", "6 4"]
+def _tone(pct):
+    """The state of a percent, the product's colour system: green
+    good, amber attention, red action, none when nothing was
+    measured -- the same cut _pct_class paints figures by."""
+    if pct is None:
+        return "none"
+    return "good" if pct >= 90 else ("warn" if pct >= 75 else "bad")
 
 
-def _team_chart(days, tot):
-    """The team score a person can read in two seconds (owner's check,
-    10.12 evening: nine lines, most of them glued to 85-100 % and a
-    binary Repairs jumping 0-100 over the whole card, is spaghetti).
+def _part_context(key, tot):
+    """What a part's percent for the period is of, in one short line
+    -- a percent of a few tickets must never read like a percent of
+    a thousand rooms."""
+    g = tot.get
+    if key == "completion":
+        return (_("%s of %s rooms cleaned") % (fmt(g("cleaned", 0)),
+                                               fmt(g("rooms", 0)))
+                if g("rooms") else _("no rooms to clean"))
+    if key == "speed":
+        return (_("actual %s h · standard %s h")
+                % (round(g("minutes", 0) / 60.0, 1),
+                   round(g("standard", 0) / 60.0, 1))
+                if g("minutes") else _("no timed cleans"))
+    if key == "quality":
+        return _("%d sent back by checks") % g("returned", 0)
+    if key == "on_time":
+        return _("%d late of %d rooms due") % (g("late", 0), g("due", 0))
+    if key == "repairs":
+        return (_("%d of %d tickets closed the same day")
+                % (g("tickets_closed", 0), g("tickets_opened", 0))
+                if g("tickets_opened") else _("no tickets opened"))
+    if key == "in_service":
+        return _("%d room-days out of order") % g("ooo_room_days", 0)
+    if key == "service":
+        return _("%d DND left of %d stayovers") % (g("dnd_left", 0),
+                                                   g("stayovers", 0))
+    return _("%s h overtime · %s h worked") % (
+        round(g("overtime", 0) / 60.0, 1),
+        fmt(round(g("worked", 0) / 60.0, 1)))
 
-    By default: the dark overall score and the three parts that really
-    move -- rooms cleaned, quality, service given -- zoomed to where
-    they live, each tooltip figure carrying what it is out of.  The
-    flat parts (speed, ready by check-in, rooms in service, hours,
-    all near 100) and Repairs (a percent of one to five tickets, so
-    0 or 100) are not hidden for good: one click opens all eight on
-    their honest 0-100 scale, Repairs thin and dashed with its ticket
-    count in the tooltip, every legend name still a switch; the team
-    page also gives each part its own small chart and bar."""
-    notes = {
-        "completion": {d["date"]: "%d/%d" % (d["cleaned"], d["rooms"])
-                       for d in days if d["rooms"]},
-        "quality": {d["date"]: _("%d sent back") % d["returned"]
-                    for d in days},
-        "service": {d["date"]: _("%d DND left") % d["dnd_left"]
-                    for d in days if d["stayovers"]},
-        "repairs": {d["date"]: _("%d of %d tickets")
-                    % (d["tickets_closed"], d["tickets_opened"])
-                    for d in days if d["tickets_opened"]},
-    }
-    score = (_("Team efficiency"), "#1f2a44",
-             [(d["date"], d["score"]) for d in days
-              if d["score"] is not None],
-             {"width": 3.2, "area": True,
-              "note": "%s%%" % tot["score"]
-              if tot["score"] is not None else ""})
-    parts = {}
-    for i, (key, label, _h) in enumerate(stats.SCORE_PARTS):
-        pts = [(d["date"], d["parts"][key]) for d in days
-               if key in d["parts"]]
-        if pts:
-            avg = tot["parts"].get(key)
-            parts[key] = (_(label), TEAM_COLOURS[i], pts,
-                          {"width": 1.3 if key == "repairs" else 1.9,
-                           "dash": TEAM_DASHES[i],
-                           "notes": notes.get(key, {}),
-                           "note": "%s%%" % avg
-                           if avg is not None else ""})
-    if not score[2] and not parts:
-        main = multi_line_chart([], _("Score"))
-        every = ""
-    else:
-        shown = [score] + [parts[k] for k in
-                           ("completion", "quality", "service")
-                           if k in parts]
-        values = [v for _n, _c, pts, _s in shown for _d, v in pts]
-        low = min(values) if values else 0
-        floor = (int(low) // 10) * 10 if low > 20 else 0
-        if floor and low - floor < 3:
-            floor -= 10
-        main = multi_line_chart(shown, _("Score"), "%", reference=100,
-                                floor=floor, tall=True)
-        every = (
-            '<details class="bb-more"><summary>%s</summary>'
-            '<div class="sub" style="margin:4px 0 2px">%s</div>%s'
-            '</details>'
-            % (esc(_("All eight parts on one chart")),
-               esc(_("the honest 0-100 scale; Repairs is a percent of "
-                     "a few tickets a day, so it jumps -- its tooltip "
-                     "says how many")),
-               multi_line_chart(
-                   [score] + [parts[k] for k, _l, _h in stats.SCORE_PARTS
-                              if k in parts],
-                   _("Score"), "%", reference=100, floor=0)))
-    sub = _("the overall score (dark) with the parts that move, % · a "
-            "legend name switches its line off and on")
-    return card(main + every, _("Team efficiency by day"), sub)
+
+def _part_notes(key, days):
+    """What one day's percent is of, for its tooltip: "1 of 3
+    tickets" is why Repairs jumps, and it says so where it jumps."""
+    notes = {}
+    for d in days:
+        if key == "completion" and d.get("rooms"):
+            note = _("%d of %d rooms") % (d["cleaned"], d["rooms"])
+        elif key == "speed" and d.get("minutes"):
+            note = _("%d min · standard %d min") % (d["minutes"],
+                                                    d["standard"])
+        elif key == "quality":
+            note = _("%d sent back") % d.get("returned", 0)
+        elif key == "on_time" and d.get("due"):
+            note = _("%d late of %d rooms due") % (d["late"], d["due"])
+        elif key == "repairs" and d.get("tickets_opened"):
+            note = _("%d of %d tickets") % (d["tickets_closed"],
+                                            d["tickets_opened"])
+        elif key == "in_service":
+            note = _("%d out of order") % d.get("ooo", 0)
+        elif key == "service" and d.get("stayovers"):
+            note = _("%d DND left") % d["dnd_left"]
+        elif key == "hours" and d.get("hours"):
+            note = _("%s h overtime") % d.get("overtime", 0)
+        else:
+            continue
+        notes[d["date"]] = note
+    return notes
+
+
+def _team_parts(days, tot):
+    """The eight parts of the score as chart items, in the score's
+    own order, every part present even when the period gave it
+    nothing to measure (a period without repairs says so in the
+    Repairs tile, it does not lose the tile)."""
+    return [{"key": key, "name": _(label),
+             "value": tot["parts"].get(key),
+             "tone": _tone(tot["parts"].get(key)),
+             "context": _part_context(key, tot),
+             "points": [(d["date"], d["parts"].get(key)) for d in days],
+             "notes": _part_notes(key, days)}
+            for key, label, _h in stats.SCORE_PARTS]
+
+
+def _team_chart(days, tot, parts=True):
+    """The team score (owner, 10.12 late, looking at the first
+    redesign: "not the clearest and hard to read").  No lines are
+    laid over lines here at all, not even behind a click: the chart
+    is the one overall score by day, a confident dark line with a
+    soft fill and the period average dashed, and the eight parts
+    stand under it as tiles -- figure, state bar, dynamics, what
+    the percent is of -- weakest first.  Two seconds for the trend,
+    five for the weak part and its percent; there is no legend to
+    untangle.
+
+    The scale is calm and says so: 100 % always on top, at least
+    forty points of it on the card (the floor never above 60), so a
+    month living at 84-99 % is plainly visible without a zoom
+    dressing its noise up as a catastrophe, and a bad month still
+    gets the room below it that it earned.  On the
+    team page `parts` is off -- there each part gets its own small
+    chart instead of a tile."""
+    points = [(d["date"], d["score"]) for d in days]
+    measured = [v for _d, v in points if v is not None]
+    items = _team_parts(days, tot)
+    if not measured and not any(i["value"] is not None for i in items):
+        return card(multi_line_chart([], _("Score")),
+                    _("Team efficiency by day"),
+                    _("the overall score by day, %"))
+    average = tot["score"]
+    floor = min(60, max(0, (int(min(measured)) - 10) // 10 * 10)) \
+        if measured else 0
+    main = multi_line_chart(
+        [(_("Team efficiency"), "#1f2a44", points,
+          {"width": 3.0, "area": True})],
+        _("Team efficiency"), "%", reference=average,
+        reference_label=_("average %s%%") % average
+        if average is not None else "",
+        floor=floor, ceiling=100, tall=True) if measured else \
+        multi_line_chart([], _("Score"))
+    head = ('<div class="bb-team-h"><div><h3>%s</h3>'
+            '<div class="sub">%s</div></div>%s</div>'
+            % (esc(_("Team efficiency by day")),
+               esc(_("the overall score by day, % · the dashed line is "
+                     "the period average")),
+               ('<div class="bb-team-v"><b class="%s">%s%%</b>'
+                '<span>%s</span></div>'
+                % (_pct_class(average), average,
+                   esc(_("period average"))))
+               if average is not None else ""))
+    tiles = ""
+    if parts:
+        weakest = sorted(items, key=lambda i: (i["value"] is None,
+                                               i["value"] or 0))
+        tiles = ('<div class="bb-parts-h"><b>%s</b><span>%s</span></div>%s'
+                 % (esc(_("What makes the score")),
+                    esc(_("weakest first · each small line is 0-100%")),
+                    score_tiles(weakest)))
+    return ('<div class="card card-pad mt">%s%s%s</div>'
+            % (head, main, tiles))
+
+
+def _team_multiples(days, tot):
+    """Small multiples for the team page (owner, 10.12 late): each
+    part its own little chart, all eight on the same 0-100 % scale
+    to the figure, the period's percent and what it is of in the
+    head, the day's percent and its n in the tooltip.  Nothing is
+    laid over anything; the only charts with two lines on the page
+    are the two counts under these that really are a comparison,
+    the context line grey and dashed."""
+    smalls = []
+    for item in _team_parts(days, tot):
+        chart = multi_line_chart(
+            [(item["name"], "#2f5aa8", item["points"],
+              {"width": 2.0, "notes": item["notes"]})],
+            item["name"], "%", small=True, ends=True,
+            ticks=(0, 50, 100)) \
+            if any(v is not None for _d, v in item["points"]) else \
+            multi_line_chart([], item["name"])
+        smalls.append(
+            '<div class="card card-pad mt bb-part" data-part="%s">'
+            '<div class="bb-tile-h"><span>%s</span>'
+            '<b class="%s">%s</b></div>'
+            '<div class="bb-part-n">%s</div>%s</div>'
+            % (esc(item["key"]), esc(item["name"]),
+               _pct_class(item["value"]),
+               esc("%s%%" % item["value"]
+                   if item["value"] is not None else "—"),
+               esc(item["context"]), chart))
+    return "".join(smalls)
 
 
 def page_stats_team(req):
@@ -453,8 +550,6 @@ def page_stats_team(req):
         d = score - prev["score"]
         delta = _("%s%s points vs previous %s days") % (
             "+" if d >= 0 else "", d, span)
-    colours = TEAM_COLOURS
-    names = {k: _(label) for k, label, _h in stats.SCORE_PARTS}
     worked = round(tot["worked"] / 60.0, 1)
     kpis = [
         (_("Team efficiency"),
@@ -486,60 +581,28 @@ def page_stats_team(req):
          esc(_("standard: %s h") % round(tot["standard"] / 60.0, 1))),
     ]
     kpi_html = _kpis_html(kpis)
-    navy, gold, green, purple, red, orange, teal, brown = colours
 
     def line(key):
         return [(d["date"], d[key]) for d in days]
 
-    def part_line(key):
-        return [(d["date"], d["parts"][key]) for d in days
-                if key in d["parts"]]
-
-    def small(key, title, note, series, unit=""):
-        sc = tot["parts"].get(key)
-        head = _("score %s%%") % sc if sc is not None else _("no data yet")
-        return card(multi_line_chart(
-            series, title, unit), title, "%s · %s" % (head, note))
-    smalls = [
-        small("completion", _("Cleaning"), _("rooms to clean, cleaned and "
-                                            "ready for sale"),
-              [(_("To clean"), "#9aa6bb", line("rooms"), {"dash": "5 4", "width": 1.7}),
-               (_("Cleaned"), navy, line("cleaned")),
-               (_("Ready"), "#177a45", line("ready"))]),
-        small("speed", _("Time against standard"),
-              _("minutes of cleaning, all rooms"),
-              [(_("Standard, min"), "#9aa6bb", line("standard"),
-                {"dash": "5 4", "width": 1.7}),
-               (_("Actual, min"), gold, line("minutes"))]),
-        # the quality score itself rides the big chart above; here the
-        # rooms it is made of, on their own honest scale
-        small("quality", _("Quality"), _("rooms sent back by checks"),
-              [(_("Sent back"), red, line("returned"),
-                {"area": True})]),
-        # the problem itself on its own scale; what it is out of is
-        # in the note and the KPI strip, not a flat line at the bottom
-        small("on_time", _("Ready by check-in"),
-              _("rooms late, of %d departures and arrivals") % tot["due"],
-              [(_("Late"), purple, line("late"), {"area": True})]),
-        small("repairs", _("Repairs"), _("repair tickets by day"),
-              [(_("Opened"), "#9aa6bb", line("tickets_opened"),
-                {"dash": "5 4", "width": 1.7}),
-               (_("Closed"), orange, line("tickets_closed"))]),
-        small("in_service", _("Out of order"),
-              _("rooms out of order each day"),
-              [(_("Out of order"), red, line("ooo"), {"area": True})]),
-        small("service", _("Do Not Disturb"),
-              _("left behind DND, of %d stayovers") % tot["stayovers"],
-              [(_("DND left"), teal, line("dnd_left"), {"area": True})]),
-        small("hours", _("Time worked"),
-              _("hours a day · overtime %s h in the period, by day in "
-                "the table") % round(tot["overtime"] / 60.0, 1),
-              [(_("Hours"), brown, line("hours"),
-                {"unit": "h", "area": True})]),
-    ]
-    bars = [(names[k], tot["parts"][k], colours[i % len(colours)])
-            for i, (k, _l, _h) in enumerate(stats.SCORE_PARTS)
-            if k in tot["parts"]]
+    counts = '<div class="grid grid-2">%s%s</div>' % (
+        card(multi_line_chart(
+            [(_("Standard, min"), "#9aa6bb", line("standard"),
+              {"dash": "5 4", "width": 1.7}),
+             (_("Actual, min"), "#a67c22", line("minutes"),
+              {"width": 2.2})],
+            _("Time against standard")) if tot["minutes"] else
+            multi_line_chart([], _("Time against standard")),
+            _("Time against standard"),
+            _("minutes of cleaning a day, all rooms")),
+        card(multi_line_chart(
+            [(_("Opened"), "#9aa6bb", line("tickets_opened"),
+              {"dash": "5 4", "width": 1.7}),
+             (_("Closed the same day"), "#c2622b",
+              line("tickets_closed"), {"width": 2.2})],
+            _("Repair tickets")) if tot["tickets_opened"] else
+            multi_line_chart([], _("Repair tickets")),
+            _("Repair tickets"), _("opened and closed the same day")))
     legend = "".join("<li><b>%s</b> — %s</li>" % (esc(_(l)), esc(_(h)))
                      for _k, l, h in stats.SCORE_PARTS)
     rows = [[esc(day_short(d["date"])) + (' <span class="pill">%s</span>' % esc(
@@ -551,19 +614,20 @@ def page_stats_team(req):
              esc(d["hours"]), esc(d["overtime"])] for d in reversed(days)]
     body = (_period_form("/stats/team", d_from, d_to, req) +
             kpi_html +
-            _team_chart(days, tot) +
-            '<div class="bb-grid-3">%s</div>' % "".join(smalls) +
-            '<div class="grid grid-2">%s%s</div>' % (
-                card(bar_chart(bars, "%", top=100, measure=_("Score")),
-                     _("Parts of the score"),
-                     _("average over the period")),
-                card('<ul class="plain">%s</ul><p class="muted">%s</p>' % (
-                    legend, esc(_("The day's score is the average of the "
-                                  "parts that had something to measure. "
-                                  "Today counts only speed, quality, rooms "
-                                  "in service and hours until the day is "
-                                  "over."))),
-                     _("How it is counted"))) +
+            _team_chart(days, tot, parts=False) +
+            '<h2>%s</h2><div class="sub">%s</div>'
+            % (esc(_("Parts of the score")),
+               esc(_("each part on its own, all on the same 0-100% "
+                     "scale"))) +
+            '<div class="bb-grid-4">%s</div>' % _team_multiples(days, tot) +
+            counts +
+            card('<ul class="plain">%s</ul><p class="muted">%s</p>' % (
+                legend, esc(_("The day's score is the average of the "
+                              "parts that had something to measure. "
+                              "Today counts only speed, quality, rooms "
+                              "in service and hours until the day is "
+                              "over."))),
+                 _("How it is counted"), "", "bb-how") +
             card(table([_("Day"), _("Score"),
                         _("Cleaned / ready / to clean"), _("Sent back"),
                         _("Repairs"), _("Hours"), _("Overtime, h")], rows),
@@ -718,12 +782,14 @@ def _num(x):
 
 def _delta(cur, prev, good_up=True, unit="", compare=True):
     """▲/▼ against the previous period, coloured by whether the move
-    is good; a grey dash when there is nothing to compare.  A previous
+    is good; a grey dash when a figure itself is missing.  A previous
     period with no work in it is not a base (owner's check, 10.12
-    evening): 1,177 cleans after an empty month is not "▲ 1177"."""
+    evening): 1,177 cleans after an empty month is not "▲ 1177" --
+    and it is not six tiles repeating "nothing to compare with"
+    either (the same evening, later).  No base, no delta line; the
+    page says it once, quietly, under the strip."""
     if not compare:
-        return ('<span class="delta c-grey">%s</span>'
-                % esc(_("nothing to compare with")))
+        return ""
     if cur is None or prev is None:
         return '<span class="delta c-grey">—</span>'
     d = cur - prev

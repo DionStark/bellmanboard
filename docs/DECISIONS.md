@@ -1119,3 +1119,59 @@ Maintenance, the ordinary back button untouched.  Covered by
 `tests/test_charts.py`, the
 no-sideways walk, and screenshots of every page at 1440, 1024, 390
 and 320 with the tooltips open.
+
+## Owner check 10.12 late — the team chart, without spaghetti
+
+**Built (Miko, 10.12 late).** The owner looked at the redesigned
+"Team efficiency by day" and said it plainly: "not the clearest and
+hard to read". He was right: the dark score with three parts over it
+was still lines laid over lines, and the other five parts waited
+behind "All eight parts on one chart" -- a pot of spaghetti with a
+lid on it. That drawer is gone, and on the overview no part is laid
+over another at all.
+
+The chart is now the one overall score by day: a confident dark line
+with a soft fill, the period average dashed and named on the chart
+and in a big figure in the card's head, a tooltip per day with the
+exact percent. The scale is calm and says so in percent: 100 always
+on top, at least forty points on the card, so a month living at
+84-99 % is plainly visible without a zoom dressing its noise up as a
+catastrophe, and a bad month still gets the room below it that it
+earned. Under it, "What makes the score": the eight parts as tiles,
+weakest first -- the percent and a thin bar in the state colour
+(green good, amber attention, red action), a small line of the
+dynamics on the same 0-100 scale for every tile, and what the
+percent is of in words ("29 of 74 tickets closed the same day",
+"1,177 of 1,209 rooms cleaned"). Repairs jumps in its own tile,
+breaks nobody else's scale and does not shout: the sparkline is calm
+slate, its tooltip says "0 of 1 tickets" for the day it jumps on.
+Two seconds for the trend, five for the weak part and its percent;
+there is no legend to untangle, and no button under the card -- the
+section tabs already walk to the team page.
+
+The team page keeps the same one-line chart and gives each part its
+own small chart instead of a tile: eight small multiples in the
+score's own order, all on the same 0-100 % scale to the figure, the
+period's percent and its context in the head, the day's percent and
+its n in the tooltip. The only two-line charts left are the two
+counts that really are a comparison -- cleaning minutes against the
+standard, repair tickets opened against closed the same day -- the
+context line grey and dashed in both. A period without repairs keeps
+its Repairs tile and card saying "no tickets opened", one day is one
+honest point on an axis that still ends at 100, an empty period
+invents no tiles. And a previous period with no work in it is no
+longer six KPI tiles repeating "nothing to compare with": no base,
+no delta line, one quiet sentence under the strip; real deltas are
+untouched.
+
+`charts.py` grew the pieces and nothing else -- a sparkline, score
+tiles, a ceiling and a named reference line for the line chart,
+compact small multiples -- `statspages.py` still only asks
+`stats.py` for the figures and lays them out, no figure, right or
+calculation changed, panel pages still run no script, French for
+every new word. Covered by `tests/test_charts.py` (one series and
+eight tiles weakest first, no all-parts drawer, the ticket n for the
+period and the day, one scale for the multiples, empty / one day /
+no repairs, the quiet no-base note, rights, CSP, French), the
+no-sideways walk, and screenshots at 1440, 1024, 390 and 320 with
+the main and Repairs tooltips open.

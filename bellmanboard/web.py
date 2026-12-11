@@ -234,7 +234,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 /* line charts: HTML axes (real text at every width), SVG lines */
 .bb-chart{margin-top:6px}
 .bb-plot{position:relative;height:162px;margin-left:38px;container-type:inline-size}
-.bb-tall .bb-plot{height:216px}
+.bb-tall .bb-plot{height:198px}
 .bb-plot>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .bb-grid{position:absolute;left:0;right:0;border-top:1px solid #edf1f7;pointer-events:none}
 .bb-grid-0{border-top-color:#d7deea}
@@ -346,6 +346,75 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-more[open]>summary::before{transform:rotate(90deg)}
 .bb-more>summary::-webkit-details-marker{display:none}
 .bb-swatches i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+/* the parts of a score: one tile each, never lines laid over lines
+   (owner, 10.12 late).  The figure and its bar carry the state
+   colour, the sparkline stays calm slate on the same 0-100 scale
+   for every tile, so the weak part is found by scanning, not by
+   untangling a legend */
+.bb-kpi-note{font-size:11.5px;color:var(--faint);margin-top:5px;text-align:right}
+.bb-team-h{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:8px}
+.bb-team-v{text-align:right;flex:none;line-height:1.1}
+.bb-team-v b{display:block;font-size:27px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.bb-team-v span{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.bb-parts-h{display:flex;align-items:baseline;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:14px;border-top:1px solid var(--line-soft);padding-top:12px}
+.bb-parts-h b{font-size:13px;color:var(--navy)}
+.bb-parts-h span{font-size:11.5px;color:var(--muted)}
+.bb-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:9px}
+.bb-tile{position:relative;border:1px solid var(--line-soft);border-radius:12px;background:#fbfcfe;padding:10px 12px 9px;outline:none}
+.bb-tile:hover,.bb-tile:focus-within{z-index:30;border-color:#c9d4e6}
+.bb-tile:focus-visible{outline:2px solid var(--navy-2);outline-offset:1px}
+.bb-t-warn{background:#fdfaf1;border-color:#eee0bd}
+.bb-t-bad{background:#fdf5f4;border-color:#efcfca}
+.bb-tile-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:24px}
+.bb-tile-h span{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.25}
+.bb-tile-h b{font-size:20px;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;letter-spacing:-.3px;white-space:nowrap}
+.bb-t-good .bb-tile-h b,.bb-part .c-good{color:var(--green)}
+.bb-t-warn .bb-tile-h b{color:var(--amber)}
+.bb-t-bad .bb-tile-h b{color:var(--red)}
+.bb-t-none .bb-tile-h b{color:var(--faint)}
+.bb-tile-tr{height:6px;background:#e8edf4;border-radius:99px;overflow:hidden;margin:6px 0 8px}
+.bb-tile-tr span{display:block;height:100%;border-radius:99px;background:var(--gray)}
+.bb-t-good .bb-tile-tr span{background:var(--green)}
+.bb-t-warn .bb-tile-tr span{background:#c79a2e}
+.bb-t-bad .bb-tile-tr span{background:#c4554c}
+.bb-tile-n{font-size:11.5px;color:var(--muted);line-height:1.35;margin-top:7px}
+.bb-spark{position:relative;height:42px;container-type:inline-size;background:linear-gradient(#dfe7f1,#dfe7f1) 0 7%/100% 1px no-repeat,linear-gradient(#edf1f7,#edf1f7) 0 50%/100% 1px no-repeat,linear-gradient(#dfe7f1,#dfe7f1) 0 93%/100% 1px no-repeat}
+.bb-spark>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.bb-spark .bb-pt{width:6px;height:6px}
+.bb-spark-0{background:linear-gradient(#e3e9f2,#e3e9f2) 0 93%/100% 1px no-repeat}
+.bb-scol{position:absolute;top:0;bottom:0;outline:none;cursor:crosshair}
+.bb-scol:hover .bb-guide,.bb-scol:focus .bb-guide,.bb-scol:hover .bb-mark,.bb-scol:focus .bb-mark{opacity:1}
+.bb-scol:hover .bb-tip,.bb-scol:focus .bb-tip{opacity:1;visibility:visible;transform:none}
+.bb-scol .bb-tip{width:182px;bottom:calc(100% + 7px);left:calc(clamp(var(--tmin,0px),calc(var(--f)*100cqw - 91px),calc(100cqw - 182px + var(--troom,0px))) - var(--cl)*100cqw)}
+/* small multiples: each part its own chart, one shared percent scale */
+.bb-dash .bb-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px;align-items:start}
+.bb-dash .bb-grid-4>.card{margin-top:0}
+.bb-small .bb-plot{height:110px}
+.bb-part .bb-tile-h b{font-size:19px}
+.bb-tile-h b.c-good{color:var(--green)}.bb-tile-h b.c-warn{color:var(--amber)}
+.bb-tile-h b.c-bad{color:var(--red)}.bb-tile-h b.c-grey{color:var(--faint)}
+.bb-dash h2+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.bb-dash .bb-how ul.plain{grid-template-columns:1fr 1fr;gap:5px 28px}
+.bb-part-n{font-size:11.5px;color:var(--muted);line-height:1.35;min-height:16px;margin:1px 0 2px}
+@media (max-width:1180px){
+.bb-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bb-dash .bb-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:860px){
+/* a tile tooltip may lean over its neighbour, never off the phone */
+.bb-tile:nth-child(odd){--troom:42vw}
+.bb-tile:nth-child(even){--tmin:-42vw}
+.bb-spark{height:40px}
+}
+@media (max-width:640px){
+.bb-dash .bb-grid-4{grid-template-columns:minmax(0,1fr)}
+.bb-tile{padding:9px 10px 8px}
+.bb-tile-h b{font-size:18px}
+.bb-tile-h span{font-size:12px}
+.bb-dash .bb-how ul.plain{grid-template-columns:minmax(0,1fr)}
+/* a phone axis keeps the ends and the middle, not a crowd */
+.bb-xaxis span:nth-child(2):not(.bb-xn),.bb-xaxis span:nth-child(4):not(.bb-xn){display:none}
+}
 @media (max-width:1320px){
 .bb-kpis[data-n="6"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .bb-kpis[data-n="12"]{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -361,7 +430,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-kpi{padding:10px 12px 9px}
 .bb-kpi-v{font-size:19px}
 .bb-plot{height:150px;margin-left:34px}
-.bb-tall .bb-plot{height:182px}
+.bb-tall .bb-plot{height:178px}
 .bb-xaxis{margin-left:34px}
 .bb-legend{margin-left:0}
 .bb-dash .card-pad{padding:13px 14px}

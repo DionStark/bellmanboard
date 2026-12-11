@@ -66,6 +66,11 @@ class ComponentsTest(unittest.TestCase):
         self.assertEqual(charts._scale([0, 0])[:2], (0.0, 1.0))
         low, high, ticks = charts._scale([0, 30])
         self.assertEqual((low, high), (0.0, 30.0))  # no empty headroom
+        # a ceiling stays the top: one day at 89 %, a part glued to
+        # 97-99 and a part at zero all keep the 100 % axis
+        for values, floor in (([89], 60), ([97, 99], 0), ([0, 0], 0)):
+            self.assertEqual(
+                charts._scale(values, floor=floor, ceiling=100)[1], 100.0)
 
     def test_one_day_is_one_honest_point_and_gaps_break_the_line(self):
         one = charts.line_chart([("2026-12-08", 42)], "Rooms")
@@ -134,51 +139,149 @@ class TeamChartAndDeltasTest(unittest.TestCase):
         i18n.set_lang("en")
 
     def test_an_empty_previous_period_is_not_a_base(self):
-        # 1,177 cleans after an empty month is not "▲ 1177"
-        empty = statspages._delta(1177, 0, compare=False)
-        self.assertIn("nothing to compare with", empty)
-        self.assertNotIn("▲", empty)
-        self.assertNotIn("1177", empty)
+        # 1,177 cleans after an empty month is not "▲ 1177", and not
+        # six tiles repeating "nothing to compare with" either
+        # (owner, 10.12 late): no base, no delta line at all, the
+        # page says it once under the strip
+        self.assertEqual(statspages._delta(1177, 0, compare=False), "")
+        self.assertEqual(statspages._delta(158, 0, good_up=False,
+                                           compare=False), "")
         i18n.set_lang("fr")
-        self.assertIn("rien à comparer",
-                      statspages._delta(158, 0, good_up=False,
-                                        compare=False))
+        self.assertEqual(statspages._delta(1177, 0, compare=False), "")
+        self.assertIn("Pas encore de période", i18n._(
+            "No earlier period with work in it to compare with yet."))
         i18n.set_lang("en")
         # a real base still compares, zero returns included
         self.assertIn("▲ 177", statspages._delta(1177, 1000))
         self.assertIn("c-bad", statspages._delta(158, 0, good_up=False))
         self.assertIn("— 0", statspages._delta(5, 5))
 
-    def test_the_team_chart_reads_by_default_and_hides_nothing(self):
+    def _team_days(self, scores=(84, 94, 85, 90, 86, 97, 84, 98, 85, 89),
+                   repairs=True):
         days = []
-        for i in range(1, 11):
+        for i, score in enumerate(scores, 1):
+            parts = {"completion": 97, "speed": 100, "quality": 87,
+                     "on_time": 100, "in_service": 99, "service": 94,
+                     "hours": 98}
+            if repairs:
+                parts["repairs"] = 100 if i % 2 else 0
             days.append({
-                "date": "2026-12-%02d" % i, "score": 85 + i % 5,
-                "parts": {"completion": 95, "speed": 100, "quality": 88,
-                          "on_time": 100, "repairs": 100 if i % 2 else 0,
-                          "in_service": 99, "service": 92, "hours": 98},
-                "rooms": 40, "cleaned": 38, "returned": 4,
-                "dnd_left": 2, "stayovers": 20,
-                "tickets_opened": 2, "tickets_closed": i % 2 * 2})
-        tot = {"score": 87, "parts": {k: 90 for k in days[0]["parts"]}}
-        html = statspages._team_chart(days, tot)
-        main, _sep, every = html.partition('<details class="bb-more">')
-        # by default: the score and the three parts that move, no
-        # binary Repairs shouting over the card, no flat 100 % lines
-        for name in ("Team efficiency", "Rooms cleaned", "Quality",
-                     "Service given"):
-            self.assertIn(name, main)
-        for name in ("Repairs", "Speed", "Rooms in service",
-                     "Hours without overtime"):
-            self.assertNotIn(name, main)
-        self.assertEqual(main.count('type="checkbox"'), 4)
-        self.assertIn("38/40", main)             # what a percent is of
-        # one click away: all eight, Repairs with its ticket count
-        self.assertIn("All eight parts on one chart", html)
-        self.assertEqual(every.count('type="checkbox"'), 9)
-        self.assertIn("2 of 2 tickets", every)
-        self.assertIn("0 of 2 tickets", every)
+                "date": "2026-12-%02d" % i, "score": score,
+                "parts": parts, "rooms": 40, "cleaned": 38,
+                "returned": 4, "dnd_left": 2, "stayovers": 20,
+                "tickets_opened": 2 if repairs else 0,
+                "tickets_closed": (i % 2 * 2) if repairs else 0,
+                "minutes": 720, "standard": 800, "late": 0, "due": 21,
+                "ooo": 1, "hours": 130.0, "overtime": 2.0})
+        tot = {"score": round(sum(scores) / len(scores)) if scores
+               else None,
+               "parts": {"completion": 97, "speed": 100, "quality": 87,
+                         "on_time": 100, "in_service": 99,
+                         "service": 94, "hours": 98},
+               "cleaned": 1177, "rooms": 1209, "minutes": 23370.0,
+               "standard": 25278.0, "returned": 158, "late": 2,
+               "due": 627, "tickets_opened": 74 if repairs else 0,
+               "tickets_closed": 29 if repairs else 0,
+               "ooo_room_days": 20, "dnd_left": 32, "stayovers": 582,
+               "overtime": 3912.0, "worked": 238776.0}
+        if repairs:
+            tot["parts"]["repairs"] = 39
+        return days, tot
 
+    def test_the_team_chart_is_one_line_and_eight_tiles(self):
+        # owner, 10.12 late, on the first redesign: "not the clearest
+        # and hard to read".  No parts laid over the score at all --
+        # not four lines, not nine behind a click
+        import re
+        days, tot = self._team_days()
+        html = statspages._team_chart(days, tot)
+        self.assertNotIn("All eight parts on one chart", html)
+        self.assertNotIn("bb-more", html)
+        self.assertEqual(html.count("bb-tall"), 1)
+        self.assertNotIn("bb-s-1", html)         # one series, full stop
+        self.assertEqual(html.count('type="checkbox"'), 0)  # no legend
+        self.assertIn("average 89%", html)       # the dashed average
+        self.assertIn(">100%<", html)            # the axis says percent
+        self.assertIn(">60<", html)              # 84-98 on a calm scale,
+        # eight tiles, weakest first, the weak one found by scanning
+        self.assertEqual(re.findall(r'bb-tile [^"]*" data-part="(\w+)"',
+                                    html),
+                         ["repairs", "quality", "service", "completion",
+                          "hours", "in_service", "speed", "on_time"])
+        self.assertIn("bb-t-bad", html)          # state colours
+        self.assertIn("bb-t-warn", html)
+        # a percent of a few tickets says so, for the period and a day
+        self.assertIn("29 of 74 tickets closed the same day", html)
+        self.assertIn("2 of 2 tickets", html)
+        self.assertIn("0 of 2 tickets", html)
+        self.assertIn("1,177 of 1,209 rooms cleaned", html)
+        self.assertIn("What makes the score", html)
+        # the main chart alone on the team page, tiles off
+        alone = statspages._team_chart(days, tot, parts=False)
+        self.assertNotIn("bb-tile", alone)
+        self.assertIn("average 89%", alone)
+        # a bad month gets the room below it that it earned
+        bad_days, bad_tot = self._team_days(scores=(32, 45, 38, 60))
+        self.assertIn(">20<", statspages._team_chart(bad_days, bad_tot))
+
+    def test_sparklines_share_one_scale_and_survive_gaps(self):
+        top = charts.sparkline([("2026-12-01", 100),
+                                ("2026-12-02", 100)], "Speed")
+        low = charts.sparkline([("2026-12-01", 0),
+                                ("2026-12-02", 0)], "Repairs")
+        self.assertIn("top:7.00%", top)          # 100 is the top line
+        self.assertIn("top:93.00%", low)         # 0 the bottom, always
+        gapped = charts.sparkline(
+            [("2026-12-01", 0), ("2026-12-02", None),
+             ("2026-12-03", 100)], "Repairs",
+            {"2026-12-03": "1 of 1 tickets"})
+        self.assertEqual(gapped.count("bb-scol"), 2)   # no invented day
+        self.assertIn("1 of 1 tickets", gapped)
+        self.assertEqual(gapped.count('class="bb-pt"'), 2)  # lone days seen
+        self.assertIn("bb-spark-0", charts.sparkline(
+            [("2026-12-01", None)], "Repairs"))
+        self.assertNotIn("<script>alert", charts.sparkline(
+            [("2026-12-01", 5)], EVIL))
+
+    def test_the_team_page_parts_are_small_multiples(self):
+        import re
+        days, tot = self._team_days()
+        html = statspages._team_multiples(days, tot)
+        self.assertEqual(html.count('class="card card-pad mt bb-part"'), 8)
+        self.assertEqual(
+            re.findall(r'bb-part" data-part="(\w+)"', html),
+            ["completion", "speed", "quality", "on_time", "repairs",
+             "in_service", "service", "hours"])   # the score's own order
+        # one scale to the figure for every percent part, Repairs too
+        for tick in ("0", "50", "100%"):
+            self.assertEqual(html.count("<span>%s</span>" % tick), 8)
+        self.assertNotIn("bb-s-1", html)         # never two parts together
+        self.assertIn("29 of 74 tickets closed the same day", html)
+        self.assertIn("0 of 2 tickets", html)    # the day's n, in the tip
+        self.assertIn('b class="c-bad">39%', html)
+
+    def test_an_empty_one_day_and_repairless_period(self):
+        days, tot = self._team_days()
+        empty_days = [dict(d, score=None, parts={}) for d in days]
+        empty_tot = dict(tot, score=None, parts={})
+        html = statspages._team_chart(empty_days, empty_tot)
+        self.assertIn("bb-empty", html)
+        self.assertNotIn("bb-tile", html)        # no fake tiles
+        self.assertEqual(statspages._team_multiples(
+            empty_days, empty_tot).count("bb-part\""), 8)
+        one_days, one_tot = self._team_days(scores=(89,))
+        html = statspages._team_chart(one_days, one_tot)
+        self.assertIn("1 December 2026", html)   # one honest point
+        self.assertIn("average 89%", html)
+        self.assertEqual(html.count('data-part='), 8)
+        self.assertIn(">100%<", html)            # axis still ends at 100
+        quiet_days, quiet_tot = self._team_days(repairs=False)
+        html = statspages._team_chart(quiet_days, quiet_tot)
+        self.assertEqual(html.count('data-part='), 8)  # the tile stays
+        self.assertIn("no tickets opened", html)
+        self.assertIn("bb-t-none", html)
+        self.assertTrue(html.rindex('data-part="repairs"') >
+                        html.rindex('data-part="quality"'))  # no data last
 
 class StatisticsPagesTest(unittest.TestCase):
     def setUp(self):
@@ -212,6 +315,10 @@ class StatisticsPagesTest(unittest.TestCase):
             self.assertIn("script-src 'none'",
                           headers["Content-Security-Policy"], path)
             self.assertNotIn("<script", body, path)
+        # no earlier work in the fixture: said once, never six times
+        _st, body, _h, _d = c.request("GET", "/stats" + period)
+        self.assertEqual(body.count("bb-kpi-note"), 1)
+        self.assertNotIn("nothing to compare with", body)
         st, body, headers, _d = c.request("GET", "/reports/daily")
         self.assertEqual(st, 200)
         self.assertIn("script-src 'none'",
@@ -282,8 +389,15 @@ class StatisticsPagesTest(unittest.TestCase):
         st, body, _h, _d = c.request(
             "GET", "/stats/team?from=2026-11-08&to=2026-12-08")
         self.assertEqual(st, 200)
-        self.assertIn("légende", body)
-        self.assertNotIn("a legend name switches", body)
+        self.assertIn("moyenne de la période", body)
+        self.assertIn("chaque composante seule", body)
+        self.assertNotIn("each part on its own", body)
+        self.assertNotIn("All eight parts", body)
+        st, body, _h, _d = c.request(
+            "GET", "/stats?from=2026-11-08&to=2026-12-08")
+        self.assertEqual(st, 200)
+        self.assertNotIn("What makes the score", body)
+        self.assertNotIn("weakest first", body)
 
 
 if __name__ == "__main__":

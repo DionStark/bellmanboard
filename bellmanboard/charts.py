@@ -165,13 +165,15 @@ def _nice_step(raw):
     return 10 * power
 
 
-def _scale(values, floor=None, reference=None):
+def _scale(values, floor=None, reference=None, ceiling=None):
     """(low, high, ticks): a calm axis of four to six round ticks.
     Counts start at zero; a measure that lives far from zero (a useful
     time of 62-78 %) is zoomed to where it lives, with the axis saying
-    so in plain figures.  A reference line is always on the chart."""
+    so in plain figures.  A reference line is always on the chart, and
+    a ceiling (100 for a score) stays the top even on a quiet day, so
+    one day at 89 % never gets an axis that ends at 89."""
     lo_data, hi_data = float(min(values)), float(max(values))
-    if lo_data == hi_data == 0 and reference is None:
+    if lo_data == hi_data == 0 and reference is None and ceiling is None:
         return 0.0, 1.0, [0.0, 1.0]
     if reference is not None:
         hi_data = max(hi_data, reference)
@@ -185,7 +187,8 @@ def _scale(values, floor=None, reference=None):
         hi_data - lo_data < 0.6 * hi_data
     low = float(floor) if floor is not None else \
         lo_data if (zoomed or lo_data < 0) else 0.0
-    high = hi_data
+    high = float(ceiling) if ceiling is not None and \
+        max(values) <= ceiling else hi_data
     if all(float(v) == int(v) for v in values) and high - low <= 6 \
             and floor is None:
         low, high = math.floor(low), math.ceil(high)
@@ -262,7 +265,8 @@ def _legend(series):
 
 
 def multi_line_chart(series, label, unit="", reference=None, floor=None,
-                     tall=False):
+                     tall=False, ceiling=None, reference_label="",
+                     small=False, ends=False, ticks=None):
     """Several measures over the same days.  series: [(name, colour,
     [(day, value), ...])] with an optional 4th item, a style dict
     {"width": 3.2, "dash": "6 4", "note": "88%", "unit": "min",
@@ -279,7 +283,11 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
         return empty()
     values = [v for _n, _c, pts, _s in series for v in pts.values()
               if v is not None]
-    low, high, ticks = _scale(values, floor, reference)
+    if ticks:
+        ticks = [float(t) for t in ticks]
+        low, high = ticks[0], ticks[-1]
+    else:
+        low, high, ticks = _scale(values, floor, reference, ceiling)
     n = len(days)
 
     def x(i):
@@ -293,12 +301,14 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
     grid = "".join(
         '<div class="bb-grid%s" style="top:%.2f%%"><span>%s</span></div>'
         % (" bb-grid-0" if tick == ticks[0] else "", 100 * y(tick),
-           esc(fmt(tick))) for tick in ticks)
+           esc(fmt(tick) + ("%" if unit == "%" and tick == ticks[-1]
+                            else ""))) for tick in ticks)
     ref = ""
     if reference is not None and low <= reference <= high:
         ref = ('<div class="bb-ref" style="top:%.2f%%"><span>%s</span>'
                '</div>' % (100 * y(reference),
-                           esc(_with_unit(reference, unit))))
+                           esc(reference_label or
+                               _with_unit(reference, unit))))
     uid = next(_UID)
     svg, dots = [], []
     for i, (name, dot, pts, style) in enumerate(series):
@@ -361,7 +371,7 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
                esc("%s: %s" % (day_long(day), ", ".join(said))),
                "".join(marks), tooltip(day_long(day), rows)))
     step = max(1, math.ceil((n - 1) / 5.0))
-    shown = list(range(0, n, step))
+    shown = [0] if ends and n > 1 else list(range(0, n, step))
     if shown[-1] != n - 1:
         shown = shown[:-1] + [n - 1] if n - 1 - shown[-1] < step * 0.85 \
             else shown + [n - 1]
@@ -375,7 +385,8 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
         '<div class="bb-plot">%s%s<svg viewBox="0 0 1000 1000" '
         'preserveAspectRatio="none" aria-hidden="true">%s</svg>%s%s</div>'
         '<div class="bb-xaxis">%s</div>%s</div>'
-        % (" bb-tall" if tall else "", esc(label), grid, ref,
+        % ((" bb-tall" if tall else "") +
+           (" bb-small" if small else ""), esc(label), grid, ref,
            "".join(svg), "".join(dots), "".join(columns), axis, legend))
 
 
@@ -388,6 +399,112 @@ def line_chart(points, label, unit="", dot=BLUE, tall=False):
     return multi_line_chart([(label, dot, points, {"area": True})],
                             label, unit=unit, tall=tall)
 
+
+# ------------------------------------------ sparklines and score tiles
+
+def sparkline(points, label, notes=None, unit="%", low=0.0, high=100.0,
+              dot="#5b7fb8"):
+    """The dynamics of one part in a tile: a thin honest line on a
+    fixed scale (0-100 for a percent, the same for every tile, so a
+    flat line at the top and a jumping one are the truth and not two
+    zooms), the last measured day dotted, a missing day a break.
+    points: [(day, value or None), ...] for the whole period;
+    `notes` is {day: "1 of 3 tickets"}, what a day's percent is of,
+    said in its tooltip.  The day columns answer hover and tap but
+    stay out of the keyboard's way -- the tile itself is the tab
+    stop, and it says the period's figure in words."""
+    points = list(points)
+    notes = notes or {}
+    measured = [(j, d, v) for j, (d, v) in enumerate(points)
+                if v is not None]
+    if not measured:
+        return '<div class="bb-spark bb-spark-0" aria-hidden="true"></div>'
+    n = len(points)
+
+    def x(j):
+        return 0.5 if n == 1 else j / (n - 1.0)
+
+    def y(v):
+        return 0.07 + 0.86 * (1.0 - (max(low, min(high, v)) - low)
+                              / (high - low or 1))
+    coords = [(1000 * x(j), 1000 * y(v)) if v is not None else None
+              for j, (_d, v) in enumerate(points)]
+    svg = ""
+    if _path(coords):
+        svg = ('<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" '
+               'aria-hidden="true"><path d="%s" fill="none" stroke="%s" '
+               'stroke-width="1.8" stroke-linejoin="round" '
+               'stroke-linecap="round" '
+               'vector-effect="non-scaling-stroke"/></svg>'
+               % (_path(coords), colour(dot)))
+    # the last measured day, and any day standing alone between
+    # gaps -- a lone point has no segment to be seen by
+    dotted = {measured[-1][0]} | {
+        j for j, _d, _v in measured
+        if (j == 0 or points[j - 1][1] is None)
+        and (j == n - 1 or points[j + 1][1] is None)}
+    last = "".join(
+        '<span class="bb-pt" style="left:%.2f%%;top:%.2f%%;'
+        'background:%s"></span>' % (100 * x(j), 100 * y(points[j][1]),
+                                    colour(dot)) for j in sorted(dotted))
+    columns = []
+    for j, day, value in measured:
+        left = 0.0 if j == 0 else (x(j - 1) + x(j)) / 2
+        right = 1.0 if j == n - 1 else (x(j) + x(j + 1)) / 2
+        columns.append(
+            '<span class="bb-scol" tabindex="-1" style="left:%.3f%%;'
+            'width:%.3f%%;--f:%.4f;--cl:%.4f;--cx:%.2f%%" '
+            'aria-label="%s"><span class="bb-guide"></span>'
+            '<span class="bb-mark" style="top:%.2f%%;border-color:%s">'
+            '</span>%s</span>'
+            % (100 * left, 100 * (right - left), x(j), left,
+               100 * (x(j) - left) / (right - left) if right > left
+               else 50,
+               esc("%s: %s %s" % (day_long(day), label,
+                                  _with_unit(value, unit))),
+               100 * y(value), colour(dot),
+               tooltip(day_long(day),
+                       [(dot, label, _with_unit(value, unit))],
+                       notes.get(day, ""))))
+    return ('<div class="bb-spark">%s%s%s</div>'
+            % (svg, last, "".join(columns)))
+
+
+def score_tiles(items):
+    """The parts of a score, one tile each, scannable in five seconds
+    (owner, 10.12 late: the parts laid over one another are "not the
+    clearest and hard to read" -- so they are never laid over one
+    another).  items: dicts with name, value (a percent or None),
+    tone ("good" / "warn" / "bad" / "none", the state colour of the
+    figure and its bar), context (what the percent is of, in words),
+    points and notes for the sparkline, and a key.  The caller sorts
+    -- weakest first on the overview -- and every sparkline keeps
+    the same 0-100 scale, so a part made of a few tickets a day
+    jumps in its own tile and breaks nobody else's scale."""
+    tiles = []
+    for item in items:
+        value = item.get("value")
+        tone = item.get("tone") or "none"
+        width = 0.0 if value is None else max(0.0, min(100.0, value))
+        said = ("%s: %s" % (item["name"], _with_unit(value, "%"))
+                if value is not None else
+                "%s: %s" % (item["name"], _("no data yet")))
+        if item.get("context"):
+            said += " · " + item["context"]
+        tiles.append(
+            '<div class="bb-tile bb-t-%s" data-part="%s" tabindex="0" '
+            'aria-label="%s"><div class="bb-tile-h"><span>%s</span>'
+            '<b>%s</b></div><div class="bb-tile-tr"><span '
+            'style="width:%.1f%%"></span></div>%s'
+            '<div class="bb-tile-n">%s</div></div>'
+            % (esc(tone), esc(item.get("key", "")), esc(said),
+               esc(item["name"]),
+               esc(_with_unit(value, "%") if value is not None else "—"),
+               width,
+               sparkline(item.get("points") or [], item["name"],
+                         item.get("notes")),
+               esc(item.get("context", ""))))
+    return '<div class="bb-tiles">%s</div>' % "".join(tiles)
 
 # ------------------------------------------------------------------ donut
 
