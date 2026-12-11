@@ -29,7 +29,9 @@ class DiskCareTest(unittest.TestCase):
         path = os.path.join(self.storage, name)
         with open(path, "wb") as fh:
             fh.write(b"\xff\xd8\xff\xe0" + name.encode() * 30)
-        t = time.time() - age_h * 3600
+        # relative to the test clock, not the wall clock: the suite runs at
+        # a fixed moment, so wall-clock ages stopped matching after 08.12
+        t = clock.now_utc().timestamp() - age_h * 3600
         os.utime(path, (t, t))
         return path
 
