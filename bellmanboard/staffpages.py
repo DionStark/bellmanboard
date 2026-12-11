@@ -6,8 +6,9 @@ from datetime import date, timedelta
 from . import clock, services, staffing, xlsxio
 from . import roles as roles_mod
 from .i18n import _
-from .web import (Redirect, Response, bar_chart, card, csrf_field, donut,
-                  post_button,
+from .charts import bar_chart, donut, kpi_strip
+from .statspages import dash_page
+from .web import (Redirect, Response, card, csrf_field, post_button,
                   esc, field, pill, table)
 
 G, P = "GET", "POST"
@@ -29,10 +30,7 @@ def page_staffing(req):
          _("%s h of cleaning each") % f["per_person_hours"]),
         (_("Approved"), chosen, _("housekeepers on the plan")),
     ]
-    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
-                       '<div class="k-value">%s</div><div class="k-note">%s'
-                       '</div></div>' % (esc(a), esc(b), esc(c))
-                       for a, b, c in kpis)
+    kpi_html = kpi_strip(kpis)
 
     def rows(people, suggest):
         out = []
@@ -71,8 +69,7 @@ def page_staffing(req):
               '%s</button></form>' % (field(_("Day"), '<input type="date" '
                                             'name="date" value="%s">'
                                             % esc(day)), esc(_("Show"))))
-    return req.page(_("Staffing"), card(picker) + '<div class="grid grid-4 '
-                    'mt">%s</div>' % kpi_html + form, subtitle=_(
+    return req.page(_("Staffing"), card(picker) + kpi_html + form, subtitle=_(
                         "The system recommends, the General Manager "
                         "approves. Approved people see the shift in the "
                         "app."))
@@ -111,10 +108,7 @@ def page_daily(req):
         (_("Shifts closed by the system"), len(s["auto_closed"]),
          _("forgot End Shift")),
     ]
-    kpi_html = "".join('<div class="card kpi"><div class="k-label">%s</div>'
-                       '<div class="k-value">%s</div><div class="k-note">%s'
-                       '</div></div>' % (esc(a), esc(b), esc(c))
-                       for a, b, c in kpis)
+    kpi_html = kpi_strip(kpis)
     lists = table([_("What"), _("Rooms / people")], [
         [esc(_("Not ready")), esc(", ".join(s["not_ready"]) or "—")],
         [esc(_("Waiting for a check")),
@@ -155,16 +149,18 @@ def page_daily(req):
         + '<div class="mt" style="display:flex;gap:12px;align-items:center;'
         'flex-wrap:wrap"><span class="sub">%s</span>%s</div>' % (
             esc(sent_line), send_btn)
-        + '<div class="grid grid-4 mt">%s</div>' % kpi_html +
+        + kpi_html +
         '<div class="grid grid-2">%s%s</div>' % (
             card(donut([(_("Ready"), s["done"], "#177a45"),
                         (_("Waiting for a check"), len(s["waiting_check"]),
                          "#b98c2e"),
-                        (_("Not ready"), len(s["not_ready"]), "#a8322a")]),
+                        (_("Not ready"), len(s["not_ready"]), "#a8322a")],
+                       _("rooms")),
                  _("Rooms today")),
-            card(bar_chart(s["per_person"], _("rooms")),
+            card(bar_chart(s["per_person"], _("rooms"), share=True,
+                           measure=_("Rooms cleaned")),
                  _("Rooms per housekeeper"))) + card(lists, _("Details")))
-    return req.page(_("Daily summary"), body, active="/reports",
+    return dash_page(req, _("Daily summary"), body, active="/reports",
                     subtitle=day)
 
 

@@ -558,7 +558,7 @@ class Owner0912bTest(unittest.TestCase):
 
     # --------------------- item 8: statistics redesign
     def test_stats_page_rating_deltas_and_colours(self):
-        from bellmanboard import pages
+        from bellmanboard import statspages as pages
         self.assertIn("▲", pages._delta(5, 3))
         self.assertIn("c-bad", pages._delta(5, 3, good_up=False))
         self.assertIn("—", pages._delta(None, 3))

@@ -1049,3 +1049,73 @@ only the simulation's own still-pending gated rooms, only earlier;
 a time set by hand, a DND door and anything started stay as they
 are. Covered by `tests/test_logo_home.py`, `tests/test_back_buttons.py`
 and `tests/test_demo_sim.py`.
+
+## Owner decision 10.12 evening — statistics that look like a product
+
+**Built (Miko, 10.12 evening).** "I looked at your charts in the
+statistics. It is a complete disgrace. Making it that ugly took an
+effort. Everything must be compact, tooltips, neat and stylish bars
+and charts. Compact blocks, not that disgrace you have there." And,
+the same evening, the architecture: "I will be extremely upset if the
+code is monolithic like in the previous version of the product. Claude
+gave instructions how to write and I hope you keep to that logic, those
+rules and that method."
+
+So the drawing left the HTTP layer and the pages left the monolith.
+`bellmanboard/charts.py` is rendering only -- bars, lines, a donut,
+shift bars, KPI strips, no database and no routes; a page hands in the
+figures `stats.py` / `insights.py` already counted. The statistics
+pages and the period picker moved out of `pages.py` into
+`bellmanboard/statspages.py` with their routes, capabilities, forms
+and links unchanged; `insightpages.py` and the daily summary use the
+same components, never a copy. The styles live where the panel's
+styles already lived. Claude's rule stands untouched: **panel pages
+run no script** (CSP `script-src 'none'` on every statistics page, a
+test says so), so the whole interaction is CSS. A line chart carries
+one invisible column per day: hovering, tapping or tabbing to it
+lights the vertical guide, the point of every series that day and one
+dark tooltip with the date in words and every exact figure with its
+unit; the tooltip is clamped inside its chart with container units, so
+it never leaves the card or a phone screen. Legend names are real
+checkboxes -- unchecking one hides its line, its points and its
+tooltip rows with the mouse, a tap or the keyboard. Axes are HTML and
+only the lines are SVG, so tick labels stay real text instead of
+shrinking with a viewBox on a phone; scales are round ticks, counts
+stay whole, a measure far from zero is zoomed with the axis saying so,
+a missing day breaks the line, one day is one honest point, and no
+smoothing invents a peak.
+
+Every statistics page is one compact dashboard: a KPI strip of even
+rows with hairline dividers, small chart cards two or three to a row,
+thin rounded bars in each employee's own colour (a percent bar is
+measured against 100, not against the best person), a donut with the
+total in the middle and shares beside it, shift bars whose every piece
+says what it was, compact tables with the figures on the right. The
+housekeepers and the technicians got their people charts; a small
+chart shows the problem itself on its own scale (rooms late, not a
+flat line under the departures) with what it is out of in the note.
+The team chart reads in two seconds by default -- the dark overall
+score and the three parts that really move (rooms cleaned, quality,
+service given), each tooltip figure carrying what it is out of; the
+flat parts and the binary Repairs (a percent of one to five tickets)
+wait one click away on their honest 0-100 scale, Repairs thin, dashed
+and saying its ticket count, and each part keeps its own small chart
+and bar on the team page.  A previous period with no work in it is
+not a base: the KPI strip says "nothing to compare with", never
+"▲ 1177" after an empty month.  No figure, period, form, sorting or
+right changed: the Housekeeping
+Supervisor and the Front Office Manager still have no statistics, the
+Rooms Division Manager still never opens a person, a housekeeper
+never reaches the panel's numbers, and a forged name or account
+colour cannot break out of a tooltip. French for every new word,
+dates and figures included. The section walks the site's own tabs, not buttons glued to the page
+head (owner, the same evening: "this sticks out of the style; it must
+be integrated in the style of the site"): Overview, Team efficiency,
+Housekeepers, Rooms, Operations, Maintenance, Reports and History are
+one row of the existing section tabs under Reports in the sidebar,
+each tab only for the roles that may open it, the chosen dates riding
+every statistics tab, a person lighting Housekeepers and a technician
+Maintenance, the ordinary back button untouched.  Covered by
+`tests/test_charts.py`, the
+no-sideways walk, and screenshots of every page at 1440, 1024, 390
+and 320 with the tooltips open.

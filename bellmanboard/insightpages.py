@@ -1,25 +1,18 @@
 """Statistics -> Operations (owner decisions 09.12, item 8): readiness of
 rooms, quality, repairs, people and money, stock use, tomorrow."""
-from . import insights
+from . import insights, services
 from . import roles as roles_mod
+from .charts import bar_chart, day_bar, day_short, line_chart, swatches
 from .i18n import _
-from .web import Redirect, bar_chart, card, csrf_field, esc, line_chart, table
+from .statspages import (_hm, _kpis, _kpis_html, _n, _pct_class, _period,
+                         _period_form, _person_tabs, _remember_view,
+                         dash_page)
+from .web import Redirect, card, csrf_field, esc, table
 
 G, P = "GET", "POST"
 
 
-def _kpis(items):
-    from .pages import _kpis as k
-    return '<div class="grid grid-4 mt">%s</div>' % k(items)
-
-
-def _kpis_html(items):
-    from .pages import _kpis_html as k
-    return '<div class="grid grid-4 mt">%s</div>' % k(items)
-
-
 def page_ops(req):
-    from .pages import _period, _period_form, _remember_view
     _remember_view(req, "/stats/ops")
     acc, conn = req.account, req.conn
     hid = acc["hotel_id"]
@@ -38,10 +31,9 @@ def page_ops(req):
                   "guestservice": _("Guest service"),
                   "management": _("Management")}
 
-    from .pages import _pct_class
     from .web import esc as _esc
     ready = (
-        '<h2 class="mt">%s</h2>' % esc(_("Readiness of rooms"))
+        '<h2>%s</h2>' % esc(_("Readiness of rooms"))
         + _kpis_html([
             (_("Ready by check-in"),
              '<span class="%s">%s</span>' % (
@@ -59,14 +51,14 @@ def page_ops(req):
                     "cleaning") % rd["turn_from_guest"])),
             (_("Rooms counted"), _esc(rd["rooms"]),
              _esc(_("check-outs and arrivals")))])
-        + (card('<div class="chart-wrap">%s</div>' % line_chart(
-            rd["per_day"], _("Ready by check-in, %")),
+        + (card(line_chart(rd["per_day"], _("Ready by check-in"),
+                           unit="%", dot="#177a45"),
             _("Ready by check-in, by day"),
             _("share of rooms ready by check-in, by day"))
            if rd["per_day"] else ""))
 
     qual = (
-        '<h2 class="mt">%s</h2>' % esc(_("Quality")) + _kpis_html([
+        '<h2>%s</h2>' % esc(_("Quality")) + _kpis_html([
             (_("Passed the check first time"),
              '<span class="%s">%s</span>' % (
                  _pct_class(q["first_pass_pct"]),
@@ -83,14 +75,21 @@ def page_ops(req):
                  _esc(len(q["repeat_rooms"]))),
              _esc(_("2+ remarks or repairs")))])
         + '<div class="grid grid-2">%s%s</div>' % (
-            card(bar_chart([(team_names.get(k, k or _("Person")), n,
+            card(bar_chart([(team_names.get(k) or (roles_mod.title(k)
+                             if k in roles_mod.ROLES else k or _("Person")), n,
                              "#2f5aa8") for k, n in sorted(
                                  q["by_team"].items(), key=lambda x: -x[1])],
-                           _("remarks")), _("Remarks by department")),
-            card(table([_("Room"), _("Remarks and repairs")],
-                       [[esc(n), str(c)] for n, c in q["repeat_rooms"]],
-                       _("No repeat problems.")),
-                 _("Rooms with repeat problems"))))
+                           _("remarks"), share=True,
+                           measure=_("Remarks")),
+                 _("Remarks by department")),
+            card(bar_chart([(_("Room %s") % n, c, "#a8322a")
+                            for n, c in q["repeat_rooms"]],
+                           measure=_("Remarks and repairs"))
+                 if q["repeat_rooms"] else
+                 '<div class="bb-empty">%s</div>'
+                 % esc(_("No repeat problems.")),
+                 _("Rooms with repeat problems"),
+                 _("remarks and repairs together"))))
 
     rate_form = ""
     if roles_mod.has_cap(acc, "settings.manage"):
@@ -101,7 +100,7 @@ def page_ops(req):
                          csrf_field(acc), rp["rate"],
                          esc(_("Save the average room rate"))))
     rep = (
-        '<h2 class="mt">%s</h2>' % esc(_("Repairs")) + _kpis([
+        '<h2>%s</h2>' % esc(_("Repairs")) + _kpis([
             (_("Room-nights out of order"), rp["ooo_nights"],
              _("rooms not for sale, by day")),
             (_("Lost revenue"), ("%s" % rp["lost"]) if rp["rate"] else "—",
@@ -117,15 +116,15 @@ def page_ops(req):
                        [[esc(n), str(c), str(h)] for n, c, h in rp["techs"]],
                        _("No repairs closed.")) + rate_form,
                  _("Time to close a repair")),
-            card(table([_("Room"), _("Repairs")],
-                       [[esc(n), str(c)] for n, c in rp["top_rooms"]],
-                       _("No repairs.")), _("Rooms that break most often")))
-        + '<div class="mt"><a class="btn" href="/stats/maintenance?from=%s'
-          '&to=%s">%s</a></div>' % (esc(d_from), esc(d_to),
-                                    esc(_("Maintenance statistics"))))
+            card(bar_chart([(_("Room %s") % n, c, "#64449b")
+                            for n, c in rp["top_rooms"]], _("tickets"),
+                           measure=_("Repairs"))
+                 if rp["top_rooms"] else
+                 '<div class="bb-empty">%s</div>' % esc(_("No repairs.")),
+                 _("Rooms that break most often"))))
 
     people = (
-        '<h2 class="mt">%s</h2>' % esc(_("People and money")) + _kpis([
+        '<h2>%s</h2>' % esc(_("People and money")) + _kpis([
             (_("Rooms per hour worked"), pm["rooms_per_hour"] or "—",
              _("%d rooms in %s hours") % (pm["cleans"], pm["hours"])),
             (_("Cleaning cost per occupied room"), pm["cost_per_room"] or "—",
@@ -133,13 +132,15 @@ def page_ops(req):
             (_("Overtime"), "%s h" % pm["overtime"], _("housekeepers")),
             (_("DND rooms not serviced"), pm["dnd_unserved"],
              _("past days"))])
-        + card(table([_("Person"), _("Day"), _("Late, min")],
-                     [[esc(n), esc(d), str(m)] for n, d, m in pm["late"]],
-                     _("Nobody came more than 10 minutes late to a "
-                       "planned shift.")), _("Late to the planned shift")))
+        )
+    late = card(table([_("Person"), _("Day"), _("Late, min")],
+                      [[esc(n), esc(day_short(d)), str(m)]
+                       for n, d, m in pm["late"]],
+                      _("Nobody came more than 10 minutes late to a "
+                        "planned shift.")), _("Late to the planned shift"))
 
     stk = (
-        '<h2 class="mt">%s</h2>' % esc(_("Stock")) + _kpis([
+        '<h2>%s</h2>' % esc(_("Stock")) + _kpis([
             (_("Items below par"), st["low"], _("now")),
             (_("Occupied rooms cleaned"), st["occupied"], _("in the period")),
             (_("Tomorrow"), _("%d housekeepers") % tm["needed"],
@@ -148,15 +149,17 @@ def page_ops(req):
                  if tm["source"] == "pms" else _("estimate from last week"))),
             (_("Productive hours per person"), tm["per_person_hours"],
              _("hotel setting"))])
-        + card(table([_("Item"), _("Used"), _("Per occupied room")],
-                     [[esc(n), "%d %s" % (u, esc(un)), str(per)]
-                      for n, un, u, per in st["items"]],
-                     _("Nothing taken from stock in the period.")),
-               _("Use of supplies")))
+        )
+    supplies = card(table([_("Item"), _("Used"), _("Per occupied room")],
+                          [[esc(n), "%d %s" % (u, esc(un)), str(per)]
+                           for n, un, u, per in st["items"]],
+                          _("Nothing taken from stock in the period.")),
+                    _("Use of supplies"))
 
     body = (_period_form("/stats/ops", d_from, d_to, req) + ready + qual +
-            rep + people + stk)
-    return req.page(_("Operations"), body, active="/stats/ops",
+            rep + people + stk +
+            '<div class="grid grid-2">%s%s</div>' % (late, supplies))
+    return dash_page(req, _("Operations"), body, active="/stats/ops",
                     subtitle="%s — %s" % (d_from, d_to))
 
 
@@ -172,8 +175,6 @@ def act_gap_alert(req):
 
 def page_maintenance(req):
     """Maintenance statistics, the team page (item 10)."""
-    from .pages import _hm, _kpis_html, _n, _period, _period_form, \
-        _person_tabs, _remember_view
     _remember_view(req, "/stats/maintenance")
     acc, conn = req.account, req.conn
     hid = acc["hotel_id"]
@@ -196,6 +197,19 @@ def page_maintenance(req):
                          esc(p["no_photo"]))),
                      esc(p["remarks"]),
                      _n(p["pm_ok_pct"], "%")])
+    charts = '<div class="grid grid-2">%s%s</div>' % (
+        card(bar_chart([(p["name"], p["closed"], p["color"])
+                        for p in sorted(people,
+                                        key=lambda p: -p["closed"])],
+                       share=True, measure=_("Repairs closed")),
+             _("Repairs closed"), _("each technician in his own colour")),
+        card(bar_chart([(p["name"], p["close_avg"], p["color"])
+                        for p in sorted(
+                            (p for p in people
+                             if p["close_avg"] is not None),
+                            key=lambda p: p["close_avg"])],
+                       "h", measure=_("Time to close")),
+             _("Time to close"), _("average, fastest first")))
     body = (_period_form("/stats/maintenance", d_from, d_to, req)
             + _person_tabs(people, None, d_from, d_to)
             + _kpis_html([
@@ -211,7 +225,7 @@ def page_maintenance(req):
                 (_("Repeat failures"), ('<span class="%s">%s</span>' % (
                     "c-warn" if team["repeats"] else "c-good",
                     esc(team["repeats"]))),
-                 esc(_("same room again within 30 days")))])
+                 esc(_("same room again within 30 days")))]) + charts
             + card(table([_("Technician"), _("Closed"), _("In progress"),
                           _("Time to take"), _("Time to close"),
                           _("Closed without a photo"), _("Remarks"),
@@ -219,20 +233,14 @@ def page_maintenance(req):
                    _("Technicians"),
                    _("the shift bars and the detail are in the personal "
                      "tabs")))
-    return req.page(_("Maintenance statistics"), body,
+    return dash_page(req, _("Maintenance statistics"), body,
                     active="/stats/maintenance",
-                    subtitle="%s — %s" % (d_from, d_to),
-                    head_actions='<a class="btn" href="/stats/ops?from=%s'
-                    '&to=%s">%s</a>' % (esc(d_from), esc(d_to),
-                                        esc(_("Operations"))))
+                    subtitle="%s — %s" % (d_from, d_to))
 
 
 def page_tech(req):
     """One technician's tab (item 10): his numbers, his shift bars,
     his repeat failures and remarks."""
-    from . import services
-    from .pages import _hm, _kpis_html, _n, _period, _period_form, \
-        _person_tabs
     acc, conn = req.account, req.conn
     hid = acc["hotel_id"]
     person = services._row(conn, "accounts", req.int_param("id"), hid)
@@ -247,24 +255,20 @@ def page_tech(req):
     bars = insights.tech_day_bars(conn, hid, person["id"], d_from, d_to)
     bar_html = ""
     for d in bars:
-        segs = []
-        for label, minutes, colour in (
-                (_("repairs"), d["tickets"], "var(--blue)"),
-                (_("planned maintenance"), d["pm"], "var(--violet)"),
-                (_("idle"), d["idle"], "var(--gray)")):
-            if minutes:
-                segs.append('<div style="width:%.1f%%;background:%s" '
-                            'title="%s · %s"></div>'
-                            % (100.0 * minutes / d["worked"], colour,
-                               esc(label), esc(_hm(minutes))))
+        segs = [(label, minutes, colour, _hm(minutes))
+                for label, minutes, colour in (
+                    (_("repairs"), d["tickets"], "#2f5aa8"),
+                    (_("planned maintenance"), d["pm"], "#7d5fb0"),
+                    (_("idle"), d["idle"], "#c3cedf"))]
         bar_html += (
-            '<div class="mt"><div class="sub"><b>%s</b></div>'
-            '<div class="daybar">%s</div><div class="sub">%s</div></div>'
-            % (esc(d["date"]), "".join(segs), esc(
+            '<div class="bb-day"><div class="bb-day-h"><b>%s</b>'
+            '<span>%s</span></div>%s</div>'
+            % (esc(day_short(d["date"])), esc(
                 _("of %s: repairs %s, planned maintenance %s, rounds "
                   "%d, idle %s") % (_hm(d["worked"]), _hm(d["tickets"]),
                                     _hm(d["pm"]), d["rounds"],
-                                    _hm(d["idle"])))))
+                                    _hm(d["idle"]))),
+               day_bar(segs, d["worked"])))
     kpis = _kpis_html([
         (_("Repairs closed"), esc(p["closed"]), esc(_("in the period"))),
         (_("Time to take"), esc(_n(p["take_avg"], " min")),
@@ -289,16 +293,18 @@ def page_tech(req):
     body = (_period_form("/stats/tech/%d" % person["id"], d_from, d_to,
                          req)
             + _person_tabs(all_people, person["id"], d_from, d_to)
-            + '<div class="grid grid-4 mt">%s</div>' % kpis
-            + (card(bar_html, _("The shift, day by day"),
-                    _("blue repairs · violet planned maintenance · grey "
-                      "idle; rounds are counted, they have no time of "
-                      "their own")) if bars else ""))
-    return req.page(person["full_name"], body, active="/stats/maintenance",
-                    subtitle=roles_mod.title(person["role"]),
-                    head_actions='<a class="btn" href="/stats/maintenance?'
-                    'from=%s&to=%s">%s</a>' % (esc(d_from), esc(d_to),
-                                               esc(_("All technicians"))))
+            + kpis
+            + (card(swatches([("#2f5aa8", _("repairs")),
+                              ("#7d5fb0", _("planned maintenance")),
+                              ("#c3cedf", _("idle"))])
+                    + '<div class="bb-days">%s</div>' % bar_html,
+                    _("The shift, day by day"),
+                    _("rounds are counted in the line above each bar; "
+                      "they have no time of their own"))
+               if bars else ""))
+    return dash_page(req, person["full_name"], body,
+                     active="/stats/maintenance",
+                    subtitle=roles_mod.title(person["role"]))
 
 
 def register(app):

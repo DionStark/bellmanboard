@@ -55,7 +55,9 @@ python3 -m unittest discover -s tests
 | `remarks.py`, `nightaudit.py` | photo remarks (task with control), night-audit checklist |
 | `guestreq.py` | guest requests sent to a department or person, deadline and late alert |
 | `stock.py`, `stockpages.py` | below-par alerts, purchase list, suppliers and orders, stock count, floor requests |
-| `insights.py`, `insightpages.py` | housekeeper useful time and pauses, Reports → Operations |
+| `insights.py`, `insightpages.py` | housekeeper useful time and pauses, Reports → Operations, maintenance statistics |
+| `charts.py` | chart components only: bars, lines with a tooltip per day, donut, shift bars, KPI strips -- server-rendered HTML/SVG, CSS hover and focus, no database, no routes |
+| `statspages.py` | the statistics pages (team, rooms, housekeepers, one person, history) and the period picker the photos and payroll pages share |
 | `clock.py`, `i18n.py` | hotel-local time, English/French |
 
 Documents: `docs/DECISIONS.md` (owner decisions), `docs/ROLES.md`

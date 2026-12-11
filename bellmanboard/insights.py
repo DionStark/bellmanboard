@@ -297,7 +297,7 @@ def readiness(conn, hotel_id, d_from, d_to):
         total += n
         ready_in_time += ok
         if n:
-            per_day.append((day[5:], round(100.0 * ok / n)))
+            per_day.append((day, round(100.0 * ok / n)))
     return {"rooms": total, "ready_pct": round(100.0 * ready_in_time / total)
             if total else 0, "not_ready": total - ready_in_time,
             "checkin": checkin, "turn_avg": round(sum(turn) / len(turn))

@@ -2012,3 +2012,89 @@ FR_EXTRA.update({
     "Night audit problems": "Problèmes de l'audit de nuit",
     "Night audits closed": "Audits de nuit fermés",
 })
+
+# Statistics dashboard and chart tooltips (10.12 evening)
+FR_EXTRA.update({
+    "%s%% of the total": "%s %% du total",
+    "Show or hide: %s": "Afficher ou masquer : %s",
+    "Share": "Part",
+    "%s of %s": "%s sur %s",
+    "total": "total",
+    "Duration": "Durée",
+    "%s%% of the shift": "%s %% du service",
+    "events": "événements",
+    "overall score (dark line) and each part, % · a legend name "
+    "switches its line off and on":
+        "score global (ligne foncée) et chaque partie, % · un nom de "
+        "la légende affiche ou masque sa ligne",
+    "each housekeeper in her own colour":
+        "chaque femme de chambre dans sa propre couleur",
+    "share of cleans inside the standard":
+        "part des ménages dans la norme",
+    "cleaning and other work, of the shift":
+        "ménage et autre travail, du service",
+    "help, laundry and areas": "aide, buanderie et espaces communs",
+    "long pauses": "longues pauses",
+    "an interrupted clean": "un ménage interrompu",
+    "breaks": "pauses",
+    "every piece of a bar says what it was":
+        "chaque morceau d'une barre dit ce que c'était",
+    "Useful time by day": "Temps utile par jour",
+    "each technician in his own colour":
+        "chaque technicien dans sa propre couleur",
+    "average, fastest first": "moyenne, le plus rapide d'abord",
+    "rounds are counted in the line above each bar; they have no "
+    "time of their own":
+        "les rondes sont comptées dans la ligne au-dessus de chaque "
+        "barre ; elles n'ont pas de temps à elles",
+    "January": "janvier", "February": "février", "March": "mars",
+    "April": "avril", "May": "mai", "June": "juin", "July": "juillet",
+    "August": "août", "September": "septembre", "October": "octobre",
+    "November": "novembre", "December": "décembre",
+    "Jan": "janv.", "Feb": "févr.", "Mar": "mars", "Apr": "avr.",
+    "Jun": "juin", "Jul": "juil.", "Aug": "août", "Sep": "sept.",
+    "Oct": "oct.", "Nov": "nov.", "Dec": "déc.",
+})
+
+FR_EXTRA.update({
+    "rooms late, of %d departures and arrivals":
+        "chambres en retard, sur %d départs et arrivées",
+    "left behind DND, of %d stayovers":
+        "laissées derrière le Ne pas déranger, sur %d séjours",
+    "hours a day · overtime %s h in the period, by day in the table":
+        "heures par jour · %s h supplémentaires sur la période, "
+        "par jour dans le tableau",
+    "remarks and repairs together": "remarques et réparations ensemble",
+    "Remarks and repairs": "Remarques et réparations",
+})
+
+# The period picker spoke half English in French (seen 10.12 evening)
+FR_EXTRA.update({
+    "Last week": "Semaine dernière", "Last month": "Mois dernier",
+    "Calendar": "Calendrier",
+    "Mo": "lu", "Tu": "ma", "We": "me", "Th": "je", "Fr": "ve",
+    "Sa": "sa", "Su": "di",
+    "Tap the first day, then the last day.":
+        "Touchez le premier jour, puis le dernier.",
+    "Now tap the last day.": "Touchez maintenant le dernier jour.",
+})
+
+FR_EXTRA.update({
+    "nothing to compare with": "rien à comparer",
+    "%d sent back": "%d renvoyées",
+    "%d DND left": "%d Ne pas déranger restantes",
+    "%d of %d tickets": "%d tickets sur %d",
+    "All eight parts on one chart":
+        "Les huit composantes sur un seul graphique",
+    "the honest 0-100 scale; Repairs is a percent of a few tickets "
+    "a day, so it jumps -- its tooltip says how many":
+        "l'échelle honnête 0-100 ; les Réparations sont un pourcentage "
+        "de quelques tickets par jour, donc elles sautent -- "
+        "l'infobulle dit combien",
+    "the overall score (dark) with the parts that move, % · a legend "
+    "name switches its line off and on":
+        "le score global (foncé) avec les composantes qui bougent, % · "
+        "un nom de la légende affiche ou masque sa ligne",
+})
+
+FR_EXTRA.update({"Overview": "Aperçu"})

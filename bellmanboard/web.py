@@ -52,8 +52,6 @@ _EXTRA_CSS = """
 .attn b{color:#7a5406}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin-top:10px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.daybar{display:flex;height:18px;border-radius:6px;overflow:hidden;background:var(--gray-bg);margin:4px 0 2px}
-.daybar>div{min-width:2px;height:100%}
 .ptabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
 
 /* Room tiles in their status colour everywhere (board, floor plan, TV) */
@@ -95,11 +93,6 @@ a.room:hover{outline:2px solid var(--navy-2,#2f5aa8)}
 .lvl-ok{color:var(--green)}.lvl-warn{color:var(--amber)}.lvl-bad{color:var(--red)}
 pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px solid var(--line);border-radius:8px;padding:12px;max-height:420px;overflow:auto}
 .photo-grid img{width:100%;border-radius:8px;display:block}
-.bar-row{display:flex;align-items:center;gap:10px;margin:6px 0}
-.bar-row .nm{width:150px;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar-row .tr{flex:1;background:var(--gray-bg);border-radius:6px;height:16px;overflow:hidden}
-.bar-row .fl{height:100%;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(0,0,0,.08)),var(--c,#2f5aa8)}
-.bar-row .vl{width:90px;text-align:right;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .fp-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(86px,1fr))}
 .tv-body{background:#0d2149;min-height:100vh;padding:24px;color:#fff}
 .tv-body .room{background:#fff}
@@ -145,7 +138,7 @@ form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-wi
 .view-head h1{font-size:21px !important}
 .view-head>div:last-child{display:flex;flex-wrap:wrap;gap:6px}
 .subtabs{gap:6px !important;margin:0 0 12px !important}
-.subtabs a:not(.btn){border:1px solid var(--line);background:#fff}
+.subtabs a:not(.btn){border:1px solid var(--line);background:#fff;padding:8px 12px;min-height:36px;display:inline-flex;align-items:center}
 .subtabs .spacer{display:none}
 .grid,.grid-2,.grid-3,.grid-4,.grid-6,.tile-grid,.compare-hero{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:10px !important}
 .grid-2,.grid-3{grid-template-columns:minmax(0,1fr) !important}
@@ -177,6 +170,211 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .login-card input,.login-card button{min-height:50px;font-size:17px}
 .login-card{margin:0 !important;border:0;box-shadow:none;max-width:none !important}
 }
+/* ---- Statistics dashboard and charts (owner, 10.12 evening: compact
+   blocks, real tooltips, neat bars and lines).  Everything is CSS:
+   panel pages run no script.  A line chart's day columns, the bars,
+   the donut segments and the shift-bar pieces answer hover, tap and
+   keyboard focus; legend checkboxes switch series off and on. ---- */
+.bb-dash .card-pad{padding:14px 16px}
+.bb-dash .card h3{font-size:14px;letter-spacing:-.1px}
+.bb-dash .card .sub{font-size:12px}
+.bb-dash .mt{margin-top:12px}
+.bb-dash .grid{gap:12px;margin-top:12px;align-items:start}
+.bb-dash .grid>.card{margin-top:0}
+.bb-dash .bb-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px;align-items:start}
+.bb-dash .bb-grid-3>.card{margin-top:0}
+.bb-dash .bb-grid-21{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.bb-dash .bb-grid-21>.card{margin-top:0}
+.bb-dash h2{font-size:15px;color:var(--navy);margin:22px 0 0;display:flex;align-items:center;gap:9px;letter-spacing:-.1px}
+.bb-dash h2::before{content:"";width:3px;height:15px;border-radius:2px;background:var(--gold)}
+.bb-dash h2+.bb-kpis{margin-top:10px}
+.bb-dash .attn{margin-top:12px;padding:9px 13px;font-size:13px;border-radius:10px}
+.bb-dash table{font-size:13px;font-variant-numeric:tabular-nums}
+.bb-dash th{padding:6px 10px;font-size:10.5px;line-height:1.3}
+.bb-dash td{padding:7px 10px}
+.bb-dash th:not(:first-child),.bb-dash td:not(:first-child){text-align:right}
+.bb-dash tbody tr:hover td{background:#f7f9fc}
+.bb-dash ul.plain{margin:0;padding-left:17px;font-size:12.5px;color:var(--muted);display:grid;gap:5px}
+.bb-dash ul.plain b{color:var(--ink)}
+.bb-dash .ptabs{margin-top:12px}
+.bb-empty{border:1px dashed #c3cedf;border-radius:10px;padding:18px 14px;text-align:center;color:var(--muted);font-size:13px;background:#fbfcfe}
+
+/* period picker: one calm strip, the calendar opens under it */
+.bb-period{display:flex;flex-direction:column;gap:9px;padding:11px 13px}
+.bb-period .bb-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.bb-dates{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.bb-dates .field{margin:0;display:flex;align-items:center;gap:7px}
+.bb-dates .field label{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.bb-period input[type=date]{padding:6px 8px;font-size:13px}
+.bb-period details>summary{display:inline-flex;list-style:none;cursor:pointer}
+.bb-period details>summary::-webkit-details-marker{display:none}
+
+/* KPI strip: one card, hairline dividers, even rows for 4/6/8/12 */
+.bb-kpis{display:grid;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.bb-kpis[data-n="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bb-kpis[data-n="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
+.bb-kpis[data-n="6"],.bb-kpis[data-n="12"]{grid-template-columns:repeat(6,minmax(0,1fr))}
+.bb-kpis[data-n="8"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bb-kpis[data-n="9"]{grid-template-columns:repeat(5,minmax(0,1fr))}
+.bb-kpi{background:var(--panel);padding:11px 13px 10px;min-width:0;box-shadow:0 0 0 1px var(--line-soft)}
+.bb-kpi-l{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);line-height:1.3}
+.bb-kpi-v{font-size:21px;font-weight:700;color:var(--navy);line-height:1.2;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.3px;overflow-wrap:anywhere}
+.bb-kpi-n{font-size:11.5px;color:var(--muted);margin-top:1px;line-height:1.35}
+
+/* the tooltip: dark navy, exact figures, never in the way of a click */
+.bb-tip{position:absolute;z-index:40;width:232px;max-width:80vw;background:#12264d;color:#fff;border-radius:10px;padding:10px 12px;box-shadow:0 10px 28px rgba(13,33,73,.32),0 2px 6px rgba(13,33,73,.22);font-size:12.5px;line-height:1.35;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(3px);transition:opacity .12s ease,transform .12s ease,visibility .12s}
+.bb-tip-t{display:block;font-weight:700;font-size:12px;letter-spacing:.02em;color:#e8edf7;margin-bottom:6px;overflow-wrap:anywhere}
+.bb-tip-row{display:flex;align-items:center;gap:7px;padding:1.5px 0}
+.bb-tip-row i{width:8px;height:8px;border-radius:3px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.4)}
+.bb-tip-nm{flex:1;min-width:0;color:#c3cee2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb-tip-row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bb-tip-note{display:block;border-top:1px solid rgba(255,255,255,.16);margin-top:7px;padding-top:6px;color:#9fb0cc;font-size:11.5px}
+.bb-col:hover .bb-tip,.bb-col:focus .bb-tip,.bb-bar:hover .bb-tip,.bb-bar:focus .bb-tip,.bb-segbar:hover .bb-tip,.bb-segbar:focus .bb-tip{opacity:1;visibility:visible;transform:none}
+
+/* line charts: HTML axes (real text at every width), SVG lines */
+.bb-chart{margin-top:6px}
+.bb-plot{position:relative;height:162px;margin-left:38px;container-type:inline-size}
+.bb-tall .bb-plot{height:216px}
+.bb-plot>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.bb-grid{position:absolute;left:0;right:0;border-top:1px solid #edf1f7;pointer-events:none}
+.bb-grid-0{border-top-color:#d7deea}
+.bb-grid span{position:absolute;right:calc(100% + 8px);top:-7px;width:30px;text-align:right;font-size:10.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.bb-ref{position:absolute;left:0;right:0;border-top:1px dashed #aebbd2;pointer-events:none}
+.bb-ref span{position:absolute;right:0;top:-17px;font-size:10.5px;font-weight:600;color:var(--muted);background:var(--panel);padding:0 4px}
+.bb-pt{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 2px #fff;pointer-events:none}
+.bb-col{position:absolute;top:0;bottom:0;outline:none;cursor:crosshair}
+.bb-guide{position:absolute;left:var(--cx);top:1%;bottom:1%;border-left:1px dashed #93a3bd;opacity:0;pointer-events:none}
+.bb-mark{position:absolute;left:var(--cx);width:10px;height:10px;border-radius:50%;background:#fff;border:2.5px solid;transform:translate(-50%,-50%);box-shadow:0 1px 4px rgba(13,33,73,.3);opacity:0;pointer-events:none;z-index:5}
+.bb-col:hover .bb-guide,.bb-col:focus .bb-guide,.bb-col:hover .bb-mark,.bb-col:focus .bb-mark{opacity:1}
+.bb-col .bb-tip{top:6px;left:calc(clamp(0px,calc(var(--f)*100cqw + var(--to,14px)),calc(100cqw - 232px)) - var(--cl)*100cqw)}
+.bb-xaxis{position:relative;height:20px;margin-left:38px}
+.bb-xaxis span{position:absolute;top:4px;transform:translateX(-50%);font-size:10.5px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
+.bb-xaxis .bb-x0{transform:none}
+.bb-xaxis .bb-xn{transform:translateX(-100%)}
+.bb-legend{display:flex;flex-wrap:wrap;gap:2px 8px;margin:6px 0 0 34px}
+.bb-leg{position:relative;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;padding:3px 6px;border-radius:7px;user-select:none}
+.bb-leg:hover{background:#f2f5fa}
+.bb-leg i{width:14px;height:3px;border-radius:2px;flex:none}
+.bb-leg b{color:var(--navy);font-variant-numeric:tabular-nums}
+.bb-leg input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.bb-leg:has(input:not(:checked)){opacity:.36}
+.bb-leg:has(input:focus-visible){outline:2px solid var(--navy-2);outline-offset:1px}
+.bb-chart:has(.bb-tgl-0:not(:checked)) .bb-s-0{display:none!important}
+.bb-chart:has(.bb-tgl-1:not(:checked)) .bb-s-1{display:none!important}
+.bb-chart:has(.bb-tgl-2:not(:checked)) .bb-s-2{display:none!important}
+.bb-chart:has(.bb-tgl-3:not(:checked)) .bb-s-3{display:none!important}
+.bb-chart:has(.bb-tgl-4:not(:checked)) .bb-s-4{display:none!important}
+.bb-chart:has(.bb-tgl-5:not(:checked)) .bb-s-5{display:none!important}
+.bb-chart:has(.bb-tgl-6:not(:checked)) .bb-s-6{display:none!important}
+.bb-chart:has(.bb-tgl-7:not(:checked)) .bb-s-7{display:none!important}
+.bb-chart:has(.bb-tgl-8:not(:checked)) .bb-s-8{display:none!important}
+.bb-chart:has(.bb-tgl-9:not(:checked)) .bb-s-9{display:none!important}
+.bb-chart:has(.bb-tgl-10:not(:checked)) .bb-s-10{display:none!important}
+.bb-chart:has(.bb-tgl-11:not(:checked)) .bb-s-11{display:none!important}
+
+/* bars */
+.bb-bars{container-type:inline-size;display:flex;flex-direction:column;gap:1px;margin-top:2px}
+.bb-bar{position:relative;display:grid;grid-template-columns:minmax(80px,36%) minmax(0,1fr) auto;gap:10px;align-items:center;padding:4.5px 6px;margin:0 -6px;border-radius:7px;outline:none}
+.bb-bar:hover,.bb-bar:focus{background:#f4f7fb}
+.bb-bar-nm{font-size:12.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb-bar-tr{height:8px;background:#edf0f5;border-radius:99px;overflow:hidden}
+.bb-bar-fl{display:block;height:100%;border-radius:99px;box-shadow:inset 0 1px 0 rgba(255,255,255,.38);min-width:0}
+.bb-bar-vl{font-size:12.5px;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;min-width:46px;text-align:right;white-space:nowrap}
+.bb-bar .bb-tip{width:205px;bottom:calc(100% + 4px);left:clamp(0px,calc(var(--f)*100cqw - 102px),calc(100cqw - 205px))}
+.bb-bar:first-child .bb-tip{bottom:auto;top:calc(100% + 4px)}
+
+/* donut */
+.bb-donut{display:flex;gap:18px;align-items:center;margin-top:4px}
+.bb-donut-fig{position:relative;flex:none;line-height:0}
+.bb-donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;line-height:1.15}
+.bb-donut-c b{font-size:22px;color:var(--navy);font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.bb-donut-c span{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.bb-seg{transition:opacity .15s;cursor:pointer;outline:none}
+.bb-donut-rows{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.bb-drow{display:grid;grid-template-columns:auto minmax(0,1fr) auto 40px;gap:8px;align-items:center;padding:6px 8px;border-radius:7px;font-size:13px;outline:none}
+.bb-drow i{width:9px;height:9px;border-radius:3px}
+.bb-drow-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:500}
+.bb-drow b{font-variant-numeric:tabular-nums;color:var(--navy)}
+.bb-drow-pc{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.bb-dtip{position:absolute;left:50%;top:-6px;transform:translate(-50%,-100%);z-index:40;opacity:0;visibility:hidden;transition:opacity .12s,visibility .12s;pointer-events:none}
+.bb-dtip .bb-tip{position:static;width:195px;opacity:1;visibility:visible;transform:none}
+.bb-donut:has(.bb-seg:hover) .bb-seg,.bb-donut:has(.bb-seg:focus) .bb-seg,.bb-donut:has(.bb-drow:hover) .bb-seg,.bb-donut:has(.bb-drow:focus) .bb-seg{opacity:.22}
+.bb-donut:has(.bb-seg-0:hover) .bb-seg-0,.bb-donut:has(.bb-seg-0:focus) .bb-seg-0,.bb-donut:has(.bb-drow-0:hover) .bb-seg-0,.bb-donut:has(.bb-drow-0:focus) .bb-seg-0{opacity:1}
+.bb-donut:has(.bb-seg-0:hover) .bb-drow-0,.bb-donut:has(.bb-seg-0:focus) .bb-drow-0,.bb-drow-0:hover,.bb-drow-0:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-0:hover) .bb-dtip-0,.bb-donut:has(.bb-seg-0:focus) .bb-dtip-0,.bb-donut:has(.bb-drow-0:hover) .bb-dtip-0,.bb-donut:has(.bb-drow-0:focus) .bb-dtip-0{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-1:hover) .bb-seg-1,.bb-donut:has(.bb-seg-1:focus) .bb-seg-1,.bb-donut:has(.bb-drow-1:hover) .bb-seg-1,.bb-donut:has(.bb-drow-1:focus) .bb-seg-1{opacity:1}
+.bb-donut:has(.bb-seg-1:hover) .bb-drow-1,.bb-donut:has(.bb-seg-1:focus) .bb-drow-1,.bb-drow-1:hover,.bb-drow-1:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-1:hover) .bb-dtip-1,.bb-donut:has(.bb-seg-1:focus) .bb-dtip-1,.bb-donut:has(.bb-drow-1:hover) .bb-dtip-1,.bb-donut:has(.bb-drow-1:focus) .bb-dtip-1{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-2:hover) .bb-seg-2,.bb-donut:has(.bb-seg-2:focus) .bb-seg-2,.bb-donut:has(.bb-drow-2:hover) .bb-seg-2,.bb-donut:has(.bb-drow-2:focus) .bb-seg-2{opacity:1}
+.bb-donut:has(.bb-seg-2:hover) .bb-drow-2,.bb-donut:has(.bb-seg-2:focus) .bb-drow-2,.bb-drow-2:hover,.bb-drow-2:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-2:hover) .bb-dtip-2,.bb-donut:has(.bb-seg-2:focus) .bb-dtip-2,.bb-donut:has(.bb-drow-2:hover) .bb-dtip-2,.bb-donut:has(.bb-drow-2:focus) .bb-dtip-2{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-3:hover) .bb-seg-3,.bb-donut:has(.bb-seg-3:focus) .bb-seg-3,.bb-donut:has(.bb-drow-3:hover) .bb-seg-3,.bb-donut:has(.bb-drow-3:focus) .bb-seg-3{opacity:1}
+.bb-donut:has(.bb-seg-3:hover) .bb-drow-3,.bb-donut:has(.bb-seg-3:focus) .bb-drow-3,.bb-drow-3:hover,.bb-drow-3:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-3:hover) .bb-dtip-3,.bb-donut:has(.bb-seg-3:focus) .bb-dtip-3,.bb-donut:has(.bb-drow-3:hover) .bb-dtip-3,.bb-donut:has(.bb-drow-3:focus) .bb-dtip-3{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-4:hover) .bb-seg-4,.bb-donut:has(.bb-seg-4:focus) .bb-seg-4,.bb-donut:has(.bb-drow-4:hover) .bb-seg-4,.bb-donut:has(.bb-drow-4:focus) .bb-seg-4{opacity:1}
+.bb-donut:has(.bb-seg-4:hover) .bb-drow-4,.bb-donut:has(.bb-seg-4:focus) .bb-drow-4,.bb-drow-4:hover,.bb-drow-4:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-4:hover) .bb-dtip-4,.bb-donut:has(.bb-seg-4:focus) .bb-dtip-4,.bb-donut:has(.bb-drow-4:hover) .bb-dtip-4,.bb-donut:has(.bb-drow-4:focus) .bb-dtip-4{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-5:hover) .bb-seg-5,.bb-donut:has(.bb-seg-5:focus) .bb-seg-5,.bb-donut:has(.bb-drow-5:hover) .bb-seg-5,.bb-donut:has(.bb-drow-5:focus) .bb-seg-5{opacity:1}
+.bb-donut:has(.bb-seg-5:hover) .bb-drow-5,.bb-donut:has(.bb-seg-5:focus) .bb-drow-5,.bb-drow-5:hover,.bb-drow-5:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-5:hover) .bb-dtip-5,.bb-donut:has(.bb-seg-5:focus) .bb-dtip-5,.bb-donut:has(.bb-drow-5:hover) .bb-dtip-5,.bb-donut:has(.bb-drow-5:focus) .bb-dtip-5{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-6:hover) .bb-seg-6,.bb-donut:has(.bb-seg-6:focus) .bb-seg-6,.bb-donut:has(.bb-drow-6:hover) .bb-seg-6,.bb-donut:has(.bb-drow-6:focus) .bb-seg-6{opacity:1}
+.bb-donut:has(.bb-seg-6:hover) .bb-drow-6,.bb-donut:has(.bb-seg-6:focus) .bb-drow-6,.bb-drow-6:hover,.bb-drow-6:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-6:hover) .bb-dtip-6,.bb-donut:has(.bb-seg-6:focus) .bb-dtip-6,.bb-donut:has(.bb-drow-6:hover) .bb-dtip-6,.bb-donut:has(.bb-drow-6:focus) .bb-dtip-6{opacity:1;visibility:visible}
+.bb-donut:has(.bb-seg-7:hover) .bb-seg-7,.bb-donut:has(.bb-seg-7:focus) .bb-seg-7,.bb-donut:has(.bb-drow-7:hover) .bb-seg-7,.bb-donut:has(.bb-drow-7:focus) .bb-seg-7{opacity:1}
+.bb-donut:has(.bb-seg-7:hover) .bb-drow-7,.bb-donut:has(.bb-seg-7:focus) .bb-drow-7,.bb-drow-7:hover,.bb-drow-7:focus{background:#f4f7fb}
+.bb-donut:has(.bb-seg-7:hover) .bb-dtip-7,.bb-donut:has(.bb-seg-7:focus) .bb-dtip-7,.bb-donut:has(.bb-drow-7:hover) .bb-dtip-7,.bb-donut:has(.bb-drow-7:focus) .bb-dtip-7{opacity:1;visibility:visible}
+
+/* one worked day, one slim bar */
+.bb-days{display:flex;flex-direction:column}
+.bb-day{padding:7px 0 6px;border-bottom:1px solid var(--line-soft)}
+.bb-day:last-child{border-bottom:0}
+.bb-day-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
+.bb-day-h b{font-size:12.5px;color:var(--navy);white-space:nowrap;font-variant-numeric:tabular-nums}
+.bb-day-h span{font-size:11.5px;color:var(--muted)}
+.bb-daybar{display:flex;gap:1px;height:12px;border-radius:4px;background:#e2e8f1;container-type:inline-size}
+.bb-segbar{position:relative;min-width:2px;height:100%;outline:none;cursor:pointer}
+.bb-segbar:first-child{border-radius:4px 0 0 4px}
+.bb-segbar:last-child{border-radius:0 4px 4px 0}
+.bb-segbar:hover,.bb-segbar:focus{filter:brightness(1.14);z-index:6}
+.bb-segbar .bb-tip{width:215px;bottom:calc(100% + 6px);left:calc(clamp(0px,calc(var(--f)*100cqw - 107px),calc(100cqw - 215px)) - var(--cl)*100cqw)}
+.bb-day:first-child .bb-segbar .bb-tip{bottom:auto;top:calc(100% + 6px)}
+.bb-swatches{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:11.5px;color:var(--muted);margin:2px 0 8px}
+.bb-more{margin-top:10px;border-top:1px solid var(--line-soft);padding-top:9px}
+.bb-more>summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--navy-2);list-style:none;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin-left:-6px;border-radius:7px}
+.bb-more>summary:hover{background:#f2f5fa}
+.bb-more>summary::before{content:"›";font-size:15px;line-height:1;color:var(--faint);transition:transform .15s}
+.bb-more[open]>summary::before{transform:rotate(90deg)}
+.bb-more>summary::-webkit-details-marker{display:none}
+.bb-swatches i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+@media (max-width:1320px){
+.bb-kpis[data-n="6"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.bb-kpis[data-n="12"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bb-dash .bb-grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:1100px){
+.bb-kpis[data-n="5"],.bb-kpis[data-n="9"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.bb-dash .bb-grid-21{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+@media (max-width:860px){
+.bb-dash .bb-grid-3,.bb-dash .bb-grid-21{grid-template-columns:minmax(0,1fr)}
+.bb-kpis,.bb-kpis[data-n="4"],.bb-kpis[data-n="5"],.bb-kpis[data-n="6"],.bb-kpis[data-n="8"],.bb-kpis[data-n="9"],.bb-kpis[data-n="12"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bb-kpi{padding:10px 12px 9px}
+.bb-kpi-v{font-size:19px}
+.bb-plot{height:150px;margin-left:34px}
+.bb-tall .bb-plot{height:182px}
+.bb-xaxis{margin-left:34px}
+.bb-legend{margin-left:0}
+.bb-dash .card-pad{padding:13px 14px}
+.bb-donut{gap:13px}
+.bb-donut-fig svg{width:116px;height:116px}
+.bb-bar{grid-template-columns:minmax(72px,34%) minmax(0,1fr) auto;gap:8px}
+.bb-dash table:not(.keep-table)>tbody>tr{display:grid !important;grid-template-columns:1fr 1fr;gap:2px 14px;padding:9px 12px;margin:0 0 8px}
+.bb-dash table:not(.keep-table)>tbody>tr>td{display:block !important;text-align:left;padding:2px 0 !important;font-size:13px}
+.bb-dash table:not(.keep-table)>tbody>tr>td[data-label]::before{display:block;margin-bottom:1px}
+.bb-dash table:not(.keep-table)>tbody>tr>td:first-child{grid-column:1/-1;font-size:14.5px}
+.bb-dash tbody tr:hover td{background:none}
+}
+
 """
 
 
@@ -260,10 +458,17 @@ NAV = [
      "fom-handover", "Operations"),
     ("/reports", "Reports", "reports.archive", "gm-reports",
      "Management"),
-    ("/stats", "Statistics", "stats.view", "gm-analytics", "Management"),
+    # the whole statistics row lives in the section tabs (owner,
+    # 10.12 evening: no floating buttons in the page head)
+    ("/stats", "Overview", "stats.view", "gm-analytics", "Management"),
+    ("/stats/team", "Team efficiency", "stats.view", "gm-analytics",
+     "Management"),
     ("/stats/housekeepers", "Housekeepers", "stats.person", "gm-analytics",
      "Management"),
+    ("/stats/rooms", "Rooms", "stats.view", "gm-analytics", "Management"),
     ("/stats/ops", "Operations", "stats.view", "gm-analytics",
+     "Management"),
+    ("/stats/maintenance", "Maintenance", "stats.view", "gm-analytics",
      "Management"),
     ("/history", "History", "history.view", "gm-reports", "Management"),
     ("/staff", "Staff", "staff.view", "gm-people", "Management"),
@@ -327,8 +532,10 @@ NAV_GROUPS = [
                              "/room-stock"]),
     ("People", "gm-people", ["/staff", "/staffing", "/training",
                              "/timesheets", "/payroll"]),
-    ("Reports", "gm-analytics", ["/stats", "/stats/housekeepers",
-                                 "/stats/ops", "/reports", "/history"]),
+    ("Reports", "gm-analytics", ["/stats", "/stats/team",
+                                 "/stats/housekeepers", "/stats/rooms",
+                                 "/stats/ops", "/stats/maintenance",
+                                 "/reports", "/history"]),
     ("Settings", "gm-settings", ["/settings"]),
     ("Chain", "owner-hotels", ["/admin/hotels", "/admin/connect",
                                "/admin/operators"]),
@@ -363,14 +570,19 @@ def current_group(groups, path):
     return best[0], best[1]
 
 
-def section_tabs(account, groups, group, page):
+def section_tabs(account, groups, group, page, period=""):
+    """The section's pages as one quiet row of tabs.  `period` is the
+    from/to the page is looking at: the statistics and history tabs
+    carry it, so walking the section never loses the dates."""
     if group is None:
         return ""
     tabs = []
     if len(group[3]) > 1:
         for path, label in group[3]:
+            href = path + period if period and (
+                path.startswith("/stats") or path == "/history") else path
             tabs.append('<a class="%s" href="%s">%s</a>' % (
-                "on" if path == page else "", path, esc(_(label))))
+                "on" if path == page else "", esc(href), esc(_(label))))
     if not tabs:
         return ""
     return ('<nav class="subtabs" aria-label="%s">%s</nav>'
@@ -537,7 +749,7 @@ def back_target(account, path, query=None):
 # ------------------------------------------------------------------ frame
 
 def layout(account, title, body, active="", subtitle="", flash=None,
-           head_actions="", back="auto"):
+           head_actions="", back="auto", period=""):
     lang = i18n.get_lang()
     links, mobile = [], []
     groups = nav_groups(account) if account else []
@@ -556,7 +768,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         mobile.append('<a class="%s" href="/menu">%s<span>%s</span></a>' % (
             "active" if more_on else "", icon("owner-defs"),
             esc(_("More"))))
-    tabs = section_tabs(account, groups, group, page)
+    tabs = section_tabs(account, groups, group, page, period)
     if back == "auto":
         back = back_target(account, active or "")
     back_html = back_button(back)
@@ -727,144 +939,6 @@ def seg(action, name, choices, current, keep=None):
             % (esc(action), hidden, buttons))
 
 
-def bar_chart(rows, unit=""):
-    """Horizontal bars (one measure), each person in their own colour."""
-    if not rows:
-        return '<div class="empty-note">%s</div>' % esc(_("Nothing found."))
-    top = max(v for _n, v, _c in rows) or 1
-    return "".join(
-        '<div class="bar-row" title="%s: %s %s"><div class="nm">%s</div>'
-        '<div class="tr"><div class="fl" style="width:%.1f%%;--c:%s"></div>'
-        '</div><div class="vl">%s %s</div></div>'
-        % (esc(name), esc(value), esc(unit), esc(name),
-           100.0 * value / top, esc(colour or "#2f5aa8"), esc(value),
-           esc(unit)) for name, value, colour in rows)
-
-
-def line_chart(points, label):
-    """Small SVG line of one measure over dates."""
-    if len(points) < 2:
-        return '<div class="empty-note">%s</div>' % esc(
-            _("Not enough days for a trend yet.") if points else
-            _("Nothing found."))
-    w, h, pad = 640, 200, 34
-    vals = [v for _d, v in points]
-    top = max(vals) or 1
-    step = (w - 2 * pad) / (len(points) - 1)
-    coords = [(pad + i * step, h - pad - (v / top) * (h - 2 * pad))
-              for i, (_d, v) in enumerate(points)]
-    path = " ".join("%s%.1f,%.1f" % ("M" if i == 0 else "L", x, y)
-                    for i, (x, y) in enumerate(coords))
-    dots = "".join('<circle cx="%.1f" cy="%.1f" r="3.5" fill="#2f5aa8">'
-                   '<title>%s: %s</title></circle>'
-                   % (x, y, esc(points[i][0]), esc(points[i][1]))
-                   for i, (x, y) in enumerate(coords))
-    return ('<svg class="chart-fig" viewBox="0 0 %d %d" role="img" '
-            'aria-label="%s"><line x1="%d" y1="%d" x2="%d" y2="%d" '
-            'stroke="#dbe1ec"/><text x="%d" y="%d" font-size="11" '
-            'fill="#8494ad">%s</text><text x="%d" y="%d" font-size="11" '
-            'fill="#8494ad" text-anchor="end">%s</text><text x="4" y="%d" '
-            'font-size="11" fill="#8494ad">%s</text><path d="%s" fill="none"'
-            ' stroke="#2f5aa8" stroke-width="2.5"/>%s</svg>'
-            % (w, h, esc(label), pad, h - pad, w - pad, h - pad, pad,
-               h - 10, esc(points[0][0]), w - pad, h - 10,
-               esc(points[-1][0]), pad - 8, esc(top), path, dots))
-
-
-def multi_line_chart(series, label, unit="", reference=None, floor=None):
-    """Several measures over the same days on one SVG, with a legend.
-    series: [(name, colour, [(day, value), ...]) or with a 4th item, a
-    dict {"width": 4, "dash": "6 4", "note": "88%"}]; `reference` draws a
-    dashed line (e.g. 100% = the standard); `floor` starts the scale
-    above zero so lines close together stay apart."""
-    points = [p for item in series for p in item[2]]
-    days = sorted({d for d, _v in points})
-    if len(days) < 2:
-        return '<div class="empty-note">%s</div>' % esc(
-            _("Not enough days for a trend yet.") if days else
-            _("Nothing found."))
-    w, h, pad = 640, 220, 38
-    low = floor or 0
-    top = max([v for _d, v in points] + [reference or 0]) or 1
-    top = low + (top - low) * 1.1 if top > low else low + 1
-    step = (w - 2 * pad) / (len(days) - 1)
-    x = {d: pad + i * step for i, d in enumerate(days)}
-
-    def y(v):
-        return h - pad - ((max(v, low) - low) / (top - low)) * (h - 2 * pad)
-    peak = max(v for _d, v in points)
-    parts = ['<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#dbe1ec"/>'
-             % (pad, h - pad, w - pad, h - pad),
-             '<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#eef1f6"/>'
-             '<text x="%d" y="%.1f" font-size="11" fill="#8494ad" text-anchor'
-             '="end">%s</text><text x="%d" y="%d" font-size="11" fill="#8494'
-             'ad" text-anchor="end">%s</text>'
-             % (pad, y(peak), w - pad, y(peak), pad - 6, y(peak) + 4,
-                esc(round(peak, 1) if isinstance(peak, float) else peak),
-                pad - 6, h - pad + 4, esc(low))]
-    if reference:
-        parts.append('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#8494'
-                     'ad" stroke-dasharray="5 4"/><text x="%d" y="%.1f" font-'
-                     'size="11" fill="#5d6d88" text-anchor="end">%s%s</text>'
-                     % (pad, y(reference), w - pad, y(reference), w - pad,
-                        y(reference) - 4, esc(reference), esc(unit)))
-    legend = []
-    for item in series:
-        name, colour, pts = item[0], item[1], sorted(item[2])
-        style = item[3] if len(item) > 3 else {}
-        if not pts:
-            continue
-        width = style.get("width", 2.5)
-        dash = (' stroke-dasharray="%s"' % style["dash"]
-                if style.get("dash") else "")
-        path = " ".join("%s%.1f,%.1f" % ("M" if i == 0 else "L", x[d], y(v))
-                        for i, (d, v) in enumerate(pts))
-        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="%s"'
-                     '%s stroke-linejoin="round"/>' % (path, colour, width,
-                                                      dash))
-        parts.extend('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"><title>'
-                     '%s %s: %s%s</title></circle>'
-                     % (x[d], y(v), max(2.5, width + 1), colour, esc(name),
-                        esc(d), esc(v), esc(unit)) for d, v in pts)
-        note = (' <b>%s</b>' % esc(style["note"])) if style.get("note") \
-            else ""
-        legend.append('<span style="display:inline-flex;gap:6px;align-items:'
-                      'center;margin-right:14px"><span class="swatch" style="'
-                      'background:%s"></span>%s%s</span>' % (colour, esc(name),
-                                                             note))
-    parts.append('<text x="%d" y="%d" font-size="11" fill="#8494ad">%s</text>'
-                 '<text x="%d" y="%d" font-size="11" fill="#8494ad" text-'
-                 'anchor="end">%s</text>' % (pad, h - 12, esc(days[0][5:]),
-                                             w - pad, h - 12,
-                                             esc(days[-1][5:])))
-    return ('<svg class="chart-fig" viewBox="0 0 %d %d" role="img" aria-label'
-            '="%s">%s</svg><div class="sub" style="margin-top:6px">%s</div>'
-            % (w, h, esc(label), "".join(parts), "".join(legend)))
-
-
-def donut(parts):
-    total = sum(v for _l, v, _c in parts)
-    if not total:
-        return '<div class="empty-note">%s</div>' % esc(_("Nothing found."))
-    r, c = 60, 2 * 3.14159 * 60
-    offset, arcs, legend = 0.0, [], []
-    for label, value, colour in parts:
-        share = value / total
-        arcs.append(
-            '<circle r="%d" cx="80" cy="80" fill="none" stroke="%s" '
-            'stroke-width="26" stroke-dasharray="%.2f %.2f" '
-            'stroke-dashoffset="%.2f"><title>%s: %s</title></circle>'
-            % (r, colour, share * c, c, -offset * c, esc(label), value))
-        offset += share
-        legend.append('<div><span class="swatch" style="background:%s">'
-                      '</span>%s — <b>%s</b></div>'
-                      % (colour, esc(label), value))
-    return ('<div style="display:flex;gap:18px;align-items:center;'
-            'flex-wrap:wrap"><svg width="160" height="160" viewBox="0 0 160 '
-            '160" style="transform:rotate(-90deg)">%s</svg><div class="stack">'
-            '%s</div></div>' % ("".join(arcs), "".join(legend)))
-
-
 # ---------------------------------------------------------------- routing
 
 class Route:
@@ -948,7 +1022,8 @@ class App:
         hkpages.register(self)
         inspectpages.register(self)
         fixpages.register(self)
-        from . import insightpages, mobilepages, stockpages
+        from . import insightpages, mobilepages, statspages, stockpages
+        statspages.register(self)
         mobilepages.register(self)
         stockpages.register(self)
         insightpages.register(self)
@@ -1409,8 +1484,14 @@ class Request:
             body = (pushpages.first_card(self.account, desktop=True)
                     + body
                     + '<script src="/assets/push.js" defer></script>')
+        # the dates this page looks at, for the section tabs
+        dates = [self.query.get(k, "") for k in ("from", "to")]
+        period = ("?from=%s&to=%s" % tuple(dates)
+                  if all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d or "")
+                         for d in dates) else "")
         return layout(self.account, title, body, active or self.path,
-                      subtitle, self.flash(), head_actions, back=back)
+                      subtitle, self.flash(), head_actions, back=back,
+                      period=period)
 
     def int_param(self, name):
         try:
