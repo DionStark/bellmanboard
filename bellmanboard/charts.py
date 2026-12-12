@@ -606,3 +606,22 @@ def swatches(items):
     return '<div class="bb-swatches">%s</div>' % "".join(
         '<span><i style="background:%s"></i>%s</span>'
         % (colour(dot, "#c3cedf"), esc(name)) for dot, name in items)
+
+
+# ------------------------------------------------------------ folding card
+
+def fold_card(title, sub, meta, inner):
+    """A whole card that folds away, closed by default (owner, 11.12):
+    the header -- the title, the card's own note and one quiet line
+    saying what is inside -- is a native <summary>, so a mouse, a tap
+    and the keyboard all open and close it and no script runs (the
+    panel CSP forbids script anyway).  The chevron turns while the
+    card is open; the body keeps whatever the card always showed."""
+    head = ('<div class="bb-fold-t"><h3>%s</h3>%s</div>'
+            % (esc(title),
+               '<div class="sub">%s</div>' % esc(sub) if sub else ""))
+    return ('<div class="card card-pad mt"><details class="bb-fold">'
+            '<summary>%s<span class="bb-fold-m">%s</span>'
+            '<span class="bb-fold-c" aria-hidden="true">›</span>'
+            '</summary><div class="bb-fold-b">%s</div>'
+            '</details></div>' % (head, esc(meta), inner))

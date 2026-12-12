@@ -1175,3 +1175,20 @@ period and the day, one scale for the multiples, empty / one day /
 no repairs, the quiet no-base note, rights, CSP, French), the
 no-sideways walk, and screenshots at 1440, 1024, 390 and 320 with
 the main and Repairs tooltips open.
+
+## Owner ask 11.12 — the By day table folds away
+
+**Built (Miko, 11.12).** The owner, on the team page: "I want this
+part to be collapsible and expandable." The thirty-row By day table
+now starts folded: the card is one slim header -- the title, its own
+note and a quiet line saying what is inside ("31 days · 8 Nov —
+8 Dec") -- and a click, a tap or the keyboard opens the whole table,
+unchanged, and folds it back. No script: the header is a native
+`<summary>` in a small shared component (`charts.fold_card`), the
+chevron turns while the card is open, a closed card leaves no empty
+tail, and the panel CSP still says `script-src 'none'`. No figure,
+column, sorting or right changed. Covered by `tests/test_charts.py`
+(the component closed by default and escaping a forged title, the
+team page fold in English and French), the no-sideways walk, and
+Playwright screenshots of the folded and open card at 1440, 390
+and 320.

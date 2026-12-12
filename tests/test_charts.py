@@ -134,6 +134,23 @@ class ComponentsTest(unittest.TestCase):
             [("A", 1, "#2f5aa8")], share=True))
 
 
+    def test_a_fold_card_is_closed_and_says_what_is_inside(self):
+        html = charts.fold_card("By day", "a quiet note",
+                                "30 days · 8 Nov — 7 Dec", "<p>table</p>")
+        # closed by default: no open attribute, the table waits inside
+        self.assertIn('<details class="bb-fold">', html)
+        self.assertNotIn("open", html.split("<summary>")[0])
+        self.assertIn("<summary>", html)
+        self.assertIn("<h3>By day</h3>", html)
+        self.assertIn("a quiet note", html)
+        self.assertIn("30 days · 8 Nov — 7 Dec", html)
+        self.assertIn('<div class="bb-fold-b"><p>table</p></div>', html)
+        # a forged title or meta cannot break out of the summary
+        evil = charts.fold_card(EVIL, "", EVIL, "")
+        self.assertNotIn("<script>", evil)
+        self.assertNotIn('onmouseover="x"', evil)
+
+
 class TeamChartAndDeltasTest(unittest.TestCase):
     def tearDown(self):
         i18n.set_lang("en")
@@ -380,6 +397,38 @@ class StatisticsPagesTest(unittest.TestCase):
         tabs = body.split('<nav class="subtabs"')[1].split("</nav>")[0]
         self.assertNotIn("/stats/housekeepers", tabs)
         self.assertIn("/stats/maintenance", tabs)
+
+    def test_the_by_day_card_folds_away_on_the_team_page(self):
+        # owner, 11.12: the thirty-day table is detail, not the
+        # headline -- it starts folded, its header says what is inside
+        c = self.client("gm@test.example")
+        st, body, _h, _d = c.request(
+            "GET", "/stats/team?from=2026-11-08&to=2026-12-08")
+        self.assertEqual(st, 200)
+        self.assertIn('<details class="bb-fold">', body)
+        self.assertNotIn('<details class="bb-fold" open', body)
+        fold = body.split('<details class="bb-fold">')[1]
+        head = fold.split("</summary>")[0]
+        self.assertIn("By day", head)
+        self.assertIn("out of order and DND are in the charts above",
+                      head)
+        self.assertRegex(head, r"\d+ days · \d+ \w+ — \d+ \w+")
+        # the whole table is still there, unchanged, inside the fold
+        for col in ("Score", "Cleaned / ready / to clean", "Sent back",
+                    "Repairs", "Hours", "Overtime, h"):
+            self.assertIn(col, fold)
+        # and in French the fold speaks French too
+        self.conn.execute("UPDATE accounts SET lang='fr' WHERE id=?",
+                          (self.ids["gm"],))
+        self.conn.commit()
+        c = self.client("gm@test.example")
+        st, body, _h, _d = c.request(
+            "GET", "/stats/team?from=2026-11-08&to=2026-12-08")
+        self.assertEqual(st, 200)
+        head = body.split('<details class="bb-fold">')[1].split(
+            "</summary>")[0]
+        self.assertIn("Par jour", head)
+        self.assertRegex(head, r"\d+ jours · ")
 
     def test_french_statistics_speak_french(self):
         self.conn.execute("UPDATE accounts SET lang='fr' WHERE id=?",

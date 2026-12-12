@@ -2142,3 +2142,7 @@ FR_EXTRA.update({
     "No earlier period with work in it to compare with yet.":
         "Pas encore de période précédente avec du travail à comparer.",
 })
+
+FR_EXTRA.update({
+    "%d days · %s — %s": "%d jours · %s — %s",
+})

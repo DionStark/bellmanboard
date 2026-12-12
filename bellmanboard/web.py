@@ -345,6 +345,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-more>summary::before{content:"›";font-size:15px;line-height:1;color:var(--faint);transition:transform .15s}
 .bb-more[open]>summary::before{transform:rotate(90deg)}
 .bb-more>summary::-webkit-details-marker{display:none}
+/* a whole card folded away (owner, 11.12): the summary is the card
+   header itself, one quiet meta line says what is inside, the
+   chevron turns while it is open and a closed card leaves no tail */
+.bb-fold>summary{list-style:none;cursor:pointer;display:flex;align-items:flex-start;gap:12px;border-radius:8px}
+.bb-fold>summary::-webkit-details-marker{display:none}
+.bb-fold>summary:focus-visible{outline:2px solid var(--navy-2);outline-offset:3px}
+.bb-fold-t{flex:1 1 auto;min-width:0}
+.bb-fold-t h3{margin-bottom:2px}
+.bb-fold-m{flex:none;font-size:12px;color:var(--muted);padding-top:3px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bb-fold-c{flex:none;font-size:19px;line-height:1;color:var(--faint);padding-top:1px;transition:transform .15s}
+.bb-fold[open]>summary>.bb-fold-c{transform:rotate(90deg)}
+.bb-fold-b{margin-top:10px}
+@media (max-width:640px){.bb-fold-m{white-space:normal;text-align:right}}
 .bb-swatches i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 /* the parts of a score: one tile each, never lines laid over lines
    (owner, 10.12 late).  The figure and its bar carry the state

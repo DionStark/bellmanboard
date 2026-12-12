@@ -14,7 +14,7 @@ from datetime import timedelta, date as date_cls
 from . import clock, insights, services, stats
 from . import roles as roles_mod
 from .charts import (bar_chart, day_bar, day_short, donut, fmt,
-                     kpi_strip, line_chart, multi_line_chart,
+                     fold_card, kpi_strip, line_chart, multi_line_chart,
                      score_tiles, swatches)
 from .i18n import _
 from .web import (Redirect, card, csrf_field, esc, field, table)
@@ -628,11 +628,16 @@ def page_stats_team(req):
                               "in service and hours until the day is "
                               "over."))),
                  _("How it is counted"), "", "bb-how") +
-            card(table([_("Day"), _("Score"),
-                        _("Cleaned / ready / to clean"), _("Sent back"),
-                        _("Repairs"), _("Hours"), _("Overtime, h")], rows),
-                 _("By day"),
-                 _("out of order and DND are in the charts above")))
+            fold_card(
+                _("By day"),
+                _("out of order and DND are in the charts above"),
+                _("%d days · %s — %s") % (
+                    len(days), day_short(days[0]["date"]),
+                    day_short(days[-1]["date"])) if days else
+                "%s — %s" % (day_short(d_from), day_short(d_to)),
+                table([_("Day"), _("Score"),
+                       _("Cleaned / ready / to clean"), _("Sent back"),
+                       _("Repairs"), _("Hours"), _("Overtime, h")], rows)))
     return dash_page(req, _("Team efficiency"), body,
                     subtitle="%s — %s" % (d_from, d_to))
 
