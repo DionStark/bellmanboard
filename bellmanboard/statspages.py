@@ -11,7 +11,7 @@ server-rendered HTML/SVG with CSS hover and focus.
 """
 from datetime import timedelta, date as date_cls
 
-from . import clock, insights, services, stats
+from . import clock, helptips, insights, services, stats
 from . import roles as roles_mod
 from .charts import (_MONTHS, bar_chart, day_bar, day_short, donut, fmt,
                      fold_card, kpi_strip, line_chart, multi_line_chart,
@@ -214,9 +214,10 @@ def _period_form(action, d_from, d_to, req=None):
     # quick choices stay in sight, the picker no longer fills a phone
     # screen before the first number (review 12.12)
     return ('<div class="card bb-period"><div class="bb-chips">%s'
-            '<details%s><summary class="btn small">%s · %s — %s</summary>'
+            '<details%s><summary class="btn small"%s>%s · %s — %s</summary>'
             '<div style="margin-top:10px">%s%s</div></details></div></div>'
-            % (chips, open_cal, esc(_("Calendar")), esc(d_from), esc(d_to),
+            % (chips, open_cal, helptips.attr(helptips.top("calendar")),
+               esc(_("Calendar")), esc(d_from), esc(d_to),
                cal, fields))
 
 

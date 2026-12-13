@@ -2157,5 +2157,8 @@ FR_EXTRA.update({
     "Earlier days": "Jours précédents",
     "Show more": "Afficher plus",
     "Summary": "Résumé", "Details": "Détails",
+    "Shift log": "Journal du quart", "Work now": "Travail du jour",
+    "Supplies and people": "Stock et équipe", "Analysis": "Analyse",
+    "Setup": "Réglages",
     "newest first": "les plus récents d'abord",
 })

@@ -23,7 +23,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import imagemeta
+from . import helptips, imagemeta
 from . import auth, clock, db, i18n, opsconsole, roles as roles_mod
 from . import services
 from .i18n import _
@@ -98,6 +98,25 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
 .tabs-more{display:none}
+[data-tip]::after{display:none}
+.tip-i{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border-radius:50%;border:1px solid #b9c4d6;color:#7d8aa3;font:600 10px/1 Georgia,serif;font-style:italic;vertical-align:2px}
+@media (hover:hover) and (min-width:861px){
+[data-tip]{position:relative}
+.card-head[data-tip]{cursor:help}
+[data-tip]::after{display:block;content:attr(data-tip);position:absolute;z-index:60;top:calc(100% + 6px);left:0;width:max-content;max-width:280px;padding:8px 11px;border-radius:8px;background:#14234a;color:#fff;font:500 12.5px/1.45 inherit;font-family:inherit;letter-spacing:0;text-transform:none;text-align:left;white-space:normal;box-shadow:0 6px 20px rgba(13,33,73,.28);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease 0s,visibility 0s linear .12s}
+[data-tip]:hover::after{opacity:1;visibility:visible;transition:opacity .15s ease .4s,visibility 0s linear .4s}
+[data-tip-at="end"]::after{left:auto;right:0}
+[data-tip-at="block"]::after,.bb-kpi[data-tip]::after{max-width:min(320px,100%)}
+.sidebar [data-tip]::after{max-width:196px;left:8px}
+div.bb-kpis{overflow:visible}div.bb-kpi{background:transparent}
+.card-head[data-tip]:hover .tip-i{border-color:var(--navy);color:var(--navy)}
+}
+@media (hover:hover) and (min-width:861px) and (min-height:760px){
+.sidebar{overflow:visible;position:relative;z-index:20}
+.sidebar [data-tip]::after{top:50%;left:calc(100% + 10px);transform:translateY(-50%);max-width:260px}
+}
+.sidebar .side-label{margin-top:10px}
+.sidebar .side-label:first-child{margin-top:0}
 .bell .count{background:var(--red);color:#fff;border-radius:999px;padding:0 7px;font-size:12px}
 details.more{display:inline-block}
 details.more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
@@ -606,26 +625,32 @@ def nav_items(account):
 # at the top of the page (owner decision 08.12: forty menu lines were too
 # many). A path missing here still opens, it just has no menu line.
 NAV_GROUPS = [
-    ("Today", "fom-today", ["/day", "/plans", "/alerts", "/handover",
-                            "/night-audit", "/remarks",
-                            "/day-log", "/announcements",
-                            "/guest-requests"]),
+    # regrouped by purpose (client remark via the owner, 12.12): what
+    # happens today, the rooms, proof of the work, repairs, what a shift
+    # leaves for the next -- then stock and people, then the numbers,
+    # then the setup.  The first four stay the phone's bottom bar.
+    ("Today", "fom-today", ["/day", "/plans", "/guest-requests",
+                            "/alerts", "/announcements"]),
     ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/hk-setup",
                             "/lost-found"]),
-    # owner, 09.12: housekeepers' photos must be easy to find
-    ("Photos", "fom-evidence", ["/photos", "/room-inspections"]),
+    # owner, 09.12: housekeepers' photos must be easy to find; checks
+    # and photo remarks are the same kind of thing -- proof of the work
+    ("Photos", "fom-evidence", ["/photos", "/room-inspections",
+                                "/remarks"]),
     ("Repairs", "fom-maintenance", ["/tickets", "/maintenance-plan",
-                                    "/incidents", "/rounds"]),
+                                    "/rounds"]),
+    ("Shift log", "fom-handover", ["/handover", "/day-log", "/incidents",
+                                   "/night-audit"]),
     ("Stock", "owner-defs", ["/supplies", "/supplies/requests",
                              "/supplies/purchase", "/supplies/orders",
                              "/supplies/count", "/supplies/suppliers",
                              "/room-stock"]),
     ("People", "gm-people", ["/staff", "/staffing", "/training",
                              "/timesheets", "/payroll"]),
-    ("Reports", "gm-analytics", ["/stats", "/stats/team",
-                                 "/stats/housekeepers", "/stats/rooms",
-                                 "/stats/ops", "/stats/maintenance",
-                                 "/reports", "/history"]),
+    ("Statistics", "gm-analytics", ["/stats", "/stats/team",
+                                    "/stats/housekeepers", "/stats/rooms",
+                                    "/stats/ops", "/stats/maintenance"]),
+    ("Reports", "gm-reports", ["/reports", "/history"]),
     ("Settings", "gm-settings", ["/settings"]),
     ("Chain", "owner-hotels", ["/admin/hotels", "/admin/connect",
                                "/admin/operators"]),
@@ -634,6 +659,18 @@ NAV_GROUPS = [
                                 "/operator/audit"]),
     ("Profile", "gm-settings", ["/profile"]),
 ]
+
+# the sidebar's quiet headings: which zone each section sits in
+NAV_ZONES = {
+    "Today": "Work now", "Rooms": "Work now", "Photos": "Work now",
+    "Repairs": "Work now", "Shift log": "Work now",
+    "Stock": "Supplies and people", "People": "Supplies and people",
+    "Statistics": "Analysis", "Reports": "Analysis",
+    "Settings": "Setup", "Chain": "Setup", "System": "Setup",
+    "Profile": "Setup",
+}
+
+
 def nav_groups(account):
     """[(label, icon, first path, [(path, label), ...])] the account may
     open, in menu order; a section with no allowed page is left out."""
@@ -677,11 +714,14 @@ def section_tabs(account, groups, group, page, period=""):
         # screen before the first number: the first three and the open
         # one stay, the rest fold under More (owner remark, 12.12)
         far = i >= PHONE_TABS and not on and len(group[3]) > PHONE_TABS + 1
-        tabs.append('<a class="%s" href="%s">%s</a>' % (
+        tabs.append('<a class="%s" href="%s"%s>%s</a>' % (
             " ".join(c for c in ("on" if on else "", "far" if far else "")
-                     if c), esc(href), esc(_(label))))
+                     if c), esc(href), helptips.attr(helptips.tab(path)),
+            esc(_(label))))
         if far:
-            extra.append('<a href="%s">%s</a>' % (esc(href), esc(_(label))))
+            extra.append('<a href="%s"%s>%s</a>' % (
+                esc(href), helptips.attr(helptips.tab(path)),
+                esc(_(label))))
     more = ('<details class="tabs-more"><summary>%s</summary><div>%s</div>'
             '</details>' % (esc(_("More")), "".join(extra))) if extra else ""
     return ('<nav class="subtabs" aria-label="%s">%s%s</nav>'
@@ -763,8 +803,10 @@ def back_button(href):
     style: an arrow and the word Back."""
     if not href:
         return ""
-    return ('<div class="page-back"><a class="btn small back-button" href="%s">'
-            '<span aria-hidden="true">←</span> %s</a></div>' % (esc(href), esc(_("Back"))))
+    return ('<div class="page-back"%s><a class="btn small back-button" '
+            'href="%s"><span aria-hidden="true">←</span> %s</a></div>'
+            % (helptips.attr(helptips.top("back")), esc(href),
+               esc(_("Back"))))
 
 
 def back_target(account, path, query=None):
@@ -856,10 +898,15 @@ def layout(account, title, body, active="", subtitle="", flash=None,
     links, mobile = [], []
     groups = nav_groups(account) if account else []
     group, page = current_group(groups, active or "")
+    zone = None
     for n, (label, ico, first, _pages) in enumerate(groups):
         on = group is not None and group[0] == label
-        links.append('<a class="%s" href="%s">%s<span>%s</span></a>'
+        if NAV_ZONES.get(label) != zone and len(groups) > 4:
+            zone = NAV_ZONES.get(label)
+            links.append('<div class="side-label">%s</div>' % esc(_(zone)))
+        links.append('<a class="%s" href="%s"%s>%s<span>%s</span></a>'
                      % ("nav-item active" if on else "nav-item", first,
+                        helptips.attr(helptips.tip(label), "side"),
                         icon(ico), esc(_(label))))
         if n < 4:
             mobile.append('<a class="%s" href="%s">%s<span>%s</span></a>' % (
@@ -883,14 +930,16 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         # (review 12.12: a word-button among four other word-buttons
         # read as one more control, not as "you have messages")
         bell = ('<a class="btn small bell" href="/notifications" aria-label='
-                '"%s" title="%s"><span aria-hidden="true" style="display:'
+                '"%s"%s><span aria-hidden="true" style="display:'
                 'inline-flex">%s</span>%s</a>'
-                % (esc(_("Notifications")), esc(_("Notifications")),
+                % (esc(_("Notifications")),
+                   helptips.attr(helptips.top("bell"), "end"),
                    _BELL, (' <b class="count">%d</b>' % unread)
                    if unread else "")) \
             if account.get("hotel_id") else ""
-        phone_view = ('<a class="btn small desk-only" href="/m">%s</a>'
-                      % esc(_("Phone view")))
+        phone_view = ('<a class="btn small desk-only" href="/m"%s>%s</a>'
+                      % (helptips.attr(helptips.top("phone"), "end"),
+                         esc(_("Phone view"))))
         me = ('<a class="me-link mob-only" href="/me" aria-label="%s">%s</a>'
               % (esc(_("Account")), esc((account["full_name"] or "?")[:1]
                                         .upper())))
@@ -899,14 +948,15 @@ def layout(account, title, body, active="", subtitle="", flash=None,
             '<div class="person"><span class="avatar">%s</span>'
             '<span><span class="p-role">%s</span><br>%s</span></div>'
             '<form method="post" action="/logout" class="inline desk-only">%s'
-            '<button class="btn small" type="submit">%s</button></form>'
+            '<button class="btn small" type="submit"%s>%s</button></form>'
             % ('' if platform else
-               '<div class="hotel-chip"><span class="dot"></span>%s</div>'
-               % esc(hotel),
+               '<div class="hotel-chip"%s><span class="dot"></span>%s</div>'
+               % (helptips.attr(helptips.top("hotel"), "end"), esc(hotel)),
                esc(account.get("_today_label", "")),
                esc((account["full_name"] or "?")[:1]),
                esc(roles_mod.title(account["role"])),
                esc(account["full_name"]), csrf_field(account),
+               helptips.attr(helptips.top("signout"), "end"),
                esc(_("Sign out"))))
     flash_html = ""
     if flash:
@@ -923,7 +973,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<title>%s · BellmanBoard</title><style>%s</style></head>'
         '<body><div class="app">'
         '<header class="topbar"><a class="brand" href="/" aria-label="%s">'
-        '<div class="monogram" aria-hidden="true">BB</div>'
+        '<div class="monogram" aria-hidden="true"%s>BB</div>'
         '<div class="brand-text"><div class="brand-name">BellmanBoard</div>'
         '<div class="brand-sub">%s</div></div></a>'
         '<div class="spacer"></div>%s</header>'
@@ -933,7 +983,9 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
-        % (lang, esc(title), css(), esc(_("Home")), esc(brand_sub), who, "".join(mobile),
+        % (lang, esc(title), css(), esc(_("Home")),
+           helptips.attr(helptips.top("logo")), esc(brand_sub), who,
+           "".join(mobile),
            "".join(links), back_html, esc(title), sub, head_actions, tabs,
            flash_html, body))
 
@@ -1000,10 +1052,13 @@ def field(label, inner, help_text=""):
 def card(inner, title="", sub="", extra_cls=""):
     head = ""
     if title:
-        head = '<h3>%s</h3>' % esc(title)
+        help_text = helptips.tip(title)
+        head = '<h3>%s%s</h3>' % (esc(title), ' <i class="tip-i" aria-hidden'
+                                  '="true">i</i>' if help_text else "")
         if sub:
             head += '<div class="sub">%s</div>' % esc(sub)
-        head = '<div style="margin-bottom:10px">%s</div>' % head
+        head = '<div class="card-head" style="margin-bottom:10px"%s>%s</div>' \
+            % (helptips.attr(help_text, "block"), head)
     return '<div class="card card-pad mt %s">%s%s</div>' % (
         extra_cls, head, inner)
 

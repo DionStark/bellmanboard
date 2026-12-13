@@ -370,9 +370,15 @@ class StatisticsPagesTest(unittest.TestCase):
         self.assertEqual(st, 200)
         tabs = body.split('<nav class="subtabs"')[1].split("</nav>")[0]
         for path in ("/stats", "/stats/team", "/stats/housekeepers",
-                     "/stats/rooms", "/stats/ops", "/stats/maintenance",
-                     "/reports", "/history"):
+                     "/stats/rooms", "/stats/ops", "/stats/maintenance"):
             self.assertIn(path, tabs)
+        # 12.12: Reports and History are their own section now
+        self.assertNotIn('"/reports"', tabs)
+        st, body, _h, _d = c.request("GET", "/reports")
+        rtabs = body.split('<nav class="subtabs"')[1].split("</nav>")[0]
+        self.assertIn('href="/history"', rtabs)
+        st, body, _h, _d = c.request(
+            "GET", "/stats?from=2026-11-08&to=2026-12-08")
         # the dates walk with the statistics tabs, Reports keeps its own
         self.assertIn("/stats/team?from=2026-11-08&amp;to=2026-12-08",
                       tabs)

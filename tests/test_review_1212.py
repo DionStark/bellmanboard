@@ -80,3 +80,51 @@ class ReviewTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DesktopHelpTest(unittest.TestCase):
+    """12.12 evening: the menu grouped by purpose, and every menu
+    section, section tab and statistics figure explains itself on
+    hover -- in plain words, in both languages, without a script."""
+
+    def setUp(self):
+        self.conn, self.ids = make_fixture()
+        self.server, self.port = start_server(self.ids["_db"])
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.conn.close()
+
+    def test_menu_zones_and_tips(self):
+        import re
+        from bellmanboard import helptips, web
+        c = Client(self.port)
+        c.login("gm@test.example")
+        st, body, _h, _d = c.request("GET", "/stats")
+        self.assertEqual(st, 200)
+        side = body.split('<aside class="sidebar">')[1].split("</aside>")[0]
+        for zone in ("Work now", "Analysis", "Setup"):
+            self.assertIn('<div class="side-label">%s</div>' % zone, side)
+        # every section the GM sees has a tip
+        for label in re.findall(r"<span>([^<]+)</span></a>", side):
+            self.assertIn(label, helptips.SECTIONS, label)
+        self.assertEqual(side.count("data-tip="),
+                         side.count('class="nav-item'))
+        # every page in a menu section has a tab tip
+        for _label, _ico, paths in web.NAV_GROUPS:
+            for path in paths:
+                if not path.startswith("/operator"):
+                    self.assertIn(path, helptips.TABS, path)
+        tabs = body.split('<nav class="subtabs"')[1].split("</nav>")[0]
+        self.assertEqual(tabs.count("data-tip="), tabs.count("<a "))
+        self.assertIn('class="bb-kpi" data-tip=', body)
+        self.assertIn('class="tip-i"', body)
+        self.assertNotIn("<script", body)
+        # French
+        from bellmanboard import i18n
+        i18n.set_lang("fr")
+        try:
+            self.assertEqual(helptips.tip(i18n._("Rooms cleaned")),
+                             helptips.LABELS["Rooms cleaned"][1])
+        finally:
+            i18n.set_lang("en")

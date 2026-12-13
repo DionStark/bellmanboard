@@ -196,3 +196,12 @@ hotel, docs/TASK-MIKO-DEMO.md.
       line; dashboard labels one size larger on the desktop. Push and
       watch GitHub Actions: the new Lint step must pass before Tests.
       Locally: `sh tools/check.sh --install` once.
+- [ ] 12.12 late (Claude, client remark: desktop not clear): on a
+      desktop with a mouse -- the sidebar is grouped Work now / Supplies
+      and people / Analysis / Setup; Shift log (handover, day log,
+      incidents, night audit) and Statistics vs Reports are separate
+      sections; hovering a section, a tab, a figure, a card title (the
+      small "i"), the bell, Phone view, Back or Calendar shows a short
+      dark bubble after ~0.4 s. Same in French. On a phone no bubbles and
+      the bottom bar is unchanged (Today, Rooms, Photos, Repairs, More).
+      Missing text for a label = add it to bellmanboard/helptips.py.

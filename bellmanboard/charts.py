@@ -26,7 +26,7 @@ import itertools
 import math
 import re
 
-from . import i18n
+from . import helptips, i18n
 from .i18n import _
 from .web import esc
 
@@ -590,10 +590,11 @@ def kpi_strip(items, html=False):
     cells = []
     for label, value, note in items:
         cells.append(
-            '<div class="bb-kpi"><div class="bb-kpi-l">%s</div>'
+            '<div class="bb-kpi"%s><div class="bb-kpi-l">%s</div>'
             '<div class="bb-kpi-v">%s</div>'
             '<div class="bb-kpi-n">%s</div></div>'
-            % (esc(label), value if html else esc(value),
+            % (helptips.attr(helptips.tip(label)), esc(label),
+               value if html else esc(value),
                note if html else esc(note)))
     return ('<div class="bb-kpis" data-n="%d">%s</div>'
             % (len(items), "".join(cells)))
