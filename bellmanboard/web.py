@@ -858,9 +858,12 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         hotel = account.get("hotel_name") or ""
         platform = not account["hotel_id"]
         unread = account.get("_unread") or 0
+        # one bell with its count, on the desktop as on the phone
+        # (review 12.12: a word-button among four other word-buttons
+        # read as one more control, not as "you have messages")
         bell = ('<a class="btn small bell" href="/notifications" aria-label='
-                '"%s"><span class="desk-only">%s</span><span class="mob-only"'
-                ' aria-hidden="true">%s</span>%s</a>'
+                '"%s" title="%s"><span aria-hidden="true" style="display:'
+                'inline-flex">%s</span>%s</a>'
                 % (esc(_("Notifications")), esc(_("Notifications")),
                    _BELL, (' <b class="count">%d</b>' % unread)
                    if unread else "")) \

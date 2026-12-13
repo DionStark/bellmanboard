@@ -175,3 +175,9 @@ Mark a line done with the test name.
       an environment loss, not a board failure. qa_tv_soak.py now
       takes [minutes]; a 3-minute run passed. Rerun the 8 h with the
       database outside /tmp.
+- [ ] Review 12.12 (docs/REVIEW-MIKO-1212.md): on a real phone open a
+      housekeeper's personal tab for Last 30 days -- newest week of bars,
+      "Earlier days (N)" opens the rest; "Day by day" newest first with
+      "Show more"; period card shows the date fields only under Calendar;
+      desktop bell is an icon with a count. Open Photos with photos taken
+      (crashed before the fix).

@@ -2153,4 +2153,8 @@ FR_EXTRA.update({
     "Rooms per hour worked": "Chambres par heure travaillée",
     "No rooms on this day yet.": "Pas encore de chambres ce jour-là.",
     "Load the day": "Charger la journée",
+    "of %s worked": "sur %s travaillées",
+    "Earlier days": "Jours précédents",
+    "Show more": "Afficher plus",
+    "newest first": "les plus récents d'abord",
 })

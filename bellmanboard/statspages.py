@@ -210,9 +210,12 @@ def _period_form(action, d_from, d_to, req=None):
                  field(_("To"), '<input type="date" name="to" value="%s">'
                        % esc(d_to)), esc(_("Show"))))
     open_cal = " open" if (q.get("cal") or picked) else ""
+    # the calendar and the two date fields fold under one chip: the
+    # quick choices stay in sight, the picker no longer fills a phone
+    # screen before the first number (review 12.12)
     return ('<div class="card bb-period"><div class="bb-chips">%s'
             '<details%s><summary class="btn small">%s · %s — %s</summary>'
-            '<div style="margin-top:10px">%s</div></details></div>%s</div>'
+            '<div style="margin-top:10px">%s%s</div></details></div></div>'
             % (chips, open_cal, esc(_("Calendar")), esc(d_from), esc(d_to),
                cal, fields))
 
@@ -950,6 +953,35 @@ _SEG_STYLE = {"clean": "#2e8b5e", "help": "#2f5aa8", "other": "#5b7fb8",
               "interrupted": "#7d5fb0", "break": "#c3cedf"}
 
 
+def _table_folded(headers, rows, shown=7, empty=None):
+    """A table with its first rows in sight and the rest under one
+    'Show more' line -- on a phone every row is a card (review 12.12)."""
+    if len(rows) <= shown + 2:
+        return table(headers, rows, empty)
+    return (table(headers, rows[:shown]) +
+            '<details style="margin-top:10px"><summary class="btn small">'
+            '%s (%d)</summary>%s</details>'
+            % (esc(_("Show more")), len(rows) - shown,
+               table(headers, rows[shown:])))
+
+
+def _days_folded(bars, shown=7):
+    """The newest week of day bars in sight, older days folded under one
+    'Earlier days' line (review 12.12: a month of bars made the person
+    tab some forty phone screens long)."""
+    bars = sorted(bars, key=lambda d: d["date"], reverse=True)
+    head = '<div class="bb-days">%s</div>' % "".join(
+        _day_bar(d) for d in bars[:shown])
+    rest = bars[shown:]
+    if not rest:
+        return head
+    return head + ('<details style="margin-top:10px"><summary class="btn '
+                   'small">%s (%d)</summary><div class="bb-days" style='
+                   '"margin-top:10px">%s</div></details>'
+                   % (esc(_("Earlier days")), len(rest),
+                      "".join(_day_bar(d) for d in rest)))
+
+
 def _day_bar(day):
     """One worked day as a coloured bar (item 9): the segments in
     order, the room or the pause on hover, and the day in one line of
@@ -1019,11 +1051,11 @@ def _housekeeper_page(req, person, d_from, d_to):
     if e:
         kpi_items += [
             (_("Useful time"), "%s%%" % e["useful_pct"] if e["useful_pct"]
-             else "—", _("of %d min worked") % e["worked"]),
-            (_("Between rooms"), "%d min" % e["between"],
+             else "—", _("of %s worked") % _hm(e["worked"])),
+            (_("Between rooms"), _hm(e["between"]),
              _("%d pauses of %d+ min") % (len(e["gaps"]), insights.GAP_MIN)),
-            (_("Breaks"), "%d min" % e["breaks"], ""),
-            (_("Longest pause"), "%d min" % e["gaps"][0]["minutes"]
+            (_("Breaks"), _hm(e["breaks"]), ""),
+            (_("Longest pause"), _hm(e["gaps"][0]["minutes"])
              if e["gaps"] else "—", ("%s → %s" % (
                  e["gaps"][0]["after"] or _("shift start"),
                  e["gaps"][0]["before"])) if e["gaps"] else "")]
@@ -1071,8 +1103,8 @@ def _housekeeper_page(req, person, d_from, d_to):
             or "—")]]), _("Other"))
     gaps = ""
     if e and e["gaps"]:
-        gaps = card(table([_("Day"), _("Minutes"), _("From → to"),
-                             _("Rooms")], [[
+        gaps = card(_table_folded([_("Day"), _("Minutes"), _("From → to"),
+                                    _("Rooms")], [[
             esc(day_short(g["date"])), "<b>%d</b>" % g["minutes"],
             esc("%s → %s" % (clock.local_hm(conn, acc["hotel_id"], g["from"]),
                              clock.local_hm(conn, acc["hotel_id"], g["to"]))),
@@ -1080,7 +1112,8 @@ def _housekeeper_page(req, person, d_from, d_to):
                 _("room %s") % g["before"]) if g["interrupted"]
             else esc("%s → %s" % (g["after"] or _("shift start"),
                                   g["before"]))]
-            for g in e["gaps"][:20]]), _("Longest pauses between rooms"))
+            for g in e["gaps"][:20]], shown=5),
+            _("Longest pauses between rooms"))
     bars = insights.person_day_bars(conn, acc["hotel_id"], person["id"],
                                     d_from, d_to)
     trend = [(d["date"], d["useful"]) for d in bars
@@ -1092,8 +1125,7 @@ def _housekeeper_page(req, person, d_from, d_to):
                   (_SEG_STYLE["long"], _("long pauses")),
                   (_SEG_STYLE["interrupted"], _("an interrupted clean")),
                   (_SEG_STYLE["break"], _("breaks"))])
-        + '<div class="bb-days">%s</div>'
-        % "".join(_day_bar(d) for d in bars),
+        + _days_folded(bars),
         _("The shift, day by day"),
         _("every piece of a bar says what it was")) if bars else ""
     body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to,
@@ -1123,9 +1155,10 @@ def _housekeeper_page(req, person, d_from, d_to):
                 by_kind)
             + (('<div class="grid grid-2">%s%s</div>' % (other, gaps))
                if gaps else other) +
-            card(table([_("Date"), _("Hours"), _("Rooms"),
-                        _("Avg / standard, min"), _("Sent back")], day_rows,
-                       _("Nothing found.")), _("Day by day")))
+            card(_table_folded([_("Date"), _("Hours"), _("Rooms"),
+                                _("Avg / standard, min"), _("Sent back")],
+                               day_rows[::-1], empty=_("Nothing found.")),
+                 _("Day by day"), _("newest first")))
     return dash_page(req, person["full_name"], body,
                      active="/stats/housekeepers",
                     subtitle=roles_mod.title(person["role"]))
