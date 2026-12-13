@@ -115,7 +115,7 @@ def _period_form(action, d_from, d_to, req=None):
     from urllib.parse import urlencode
     keep = {}
     q = req.query if req is not None else {}
-    for key in ("room", "kind", "who", "order"):
+    for key in ("room", "kind", "who", "order", "view"):
         if q.get(key):
             keep[key] = q[key]
 
@@ -839,15 +839,16 @@ def _hm(minutes):
     return "%d h %02d min" % (h, m) if m else "%d h" % h
 
 
-def _person_tabs(rows, current_id, d_from, d_to):
+def _person_tabs(rows, current_id, d_from, d_to, view="summary"):
     """Name tabs (item 9): every housekeeper of the period, each in
     her own colour, the open one filled."""
     out = []
     for r in rows:
         cls = "btn small navy" if r["id"] == current_id else "btn small"
-        out.append('<a class="%s" href="/stats/person/%d?from=%s&to=%s">'
+        out.append('<a class="%s" href="/stats/person/%d?from=%s&to=%s%s">'
                    '<span class="swatch" style="background:%s"></span>%s'
                    '</a>' % (cls, r["id"], esc(d_from), esc(d_to),
+                             "" if view == "summary" else "&view=" + view,
                              esc(r["color"] or "#2f5aa8"),
                              esc(r["name"])))
     return '<div class="ptabs">%s</div>' % "".join(out)
@@ -1128,37 +1129,56 @@ def _housekeeper_page(req, person, d_from, d_to):
         + _days_folded(bars),
         _("The shift, day by day"),
         _("every piece of a bar says what it was")) if bars else ""
+    view = req.query.get("view") or "summary"
+    if view not in ("summary", "days", "details"):
+        view = "summary"
+    charts = ('<div class="bb-grid-3">%s%s%s</div>' % (
+        card(line_chart(
+            [(d["date"], d["cleans"]) for d in days],
+            _("Rooms per day")), _("Rooms per day")),
+        card(line_chart(
+            [(d["date"], d["avg"]) for d in days
+             if d["avg"] is not None],
+            _("Minutes per room"), unit=_("min"), dot="#a67c22"),
+            _("Minutes per room by day")),
+        card(line_chart(trend, _("Useful time"), unit="%",
+                        dot="#177a45"),
+             _("Useful time by day"),
+             _("cleaning and other work, of the shift"))))
+    day_table = card(_table_folded(
+        [_("Date"), _("Hours"), _("Rooms"), _("Avg / standard, min"),
+         _("Sent back")], day_rows[::-1], empty=_("Nothing found.")),
+        _("Day by day"), _("newest first"))
+    kinds_card = ('<div class="grid grid-2">%s%s</div>' % (
+        card(donut([(_(_KIND_NAMES.get(k, k)), v[0], c)
+                    for (k, v), c in zip(kinds, (
+                        "#c2622b", "#64449b", "#2f5aa8", "#177a45",
+                        "#a67c22"))], _("rooms")),
+             _("Rooms by type")),
+        by_kind))
+    # one person, three views (review 12.12): the page was a single
+    # roll some forty phone screens long; now the summary opens first
+    # and the days and the details are one tap away -- plain links,
+    # so the period and the person stay in the address
+    sections = {
+        "summary": kpi + charts,
+        "days": bars_card + day_table,
+        "details": kinds_card + (('<div class="grid grid-2">%s%s</div>'
+                                  % (other, gaps)) if gaps else other),
+    }
+    base = "/stats/person/%d?from=%s&to=%s" % (person["id"], d_from, d_to)
+    views = '<nav class="subtabs bb-views">%s</nav>' % "".join(
+        '<a class="%s" href="%s">%s</a>'
+        % ("on" if key == view else "",
+           esc(base + ("" if key == "summary" else "&view=" + key)),
+           esc(label))
+        for key, label in (("summary", _("Summary")),
+                           ("days", _("Days")),
+                           ("details", _("Details"))))
     body = (_period_form("/stats/person/%d" % person["id"], d_from, d_to,
                          req) +
-            _person_tabs(all_rows, person["id"], d_from, d_to) +
-            kpi +
-            '<div class="bb-grid-3">%s%s%s</div>' % (
-                card(line_chart(
-                    [(d["date"], d["cleans"]) for d in days],
-                    _("Rooms per day")), _("Rooms per day")),
-                card(line_chart(
-                    [(d["date"], d["avg"]) for d in days
-                     if d["avg"] is not None],
-                    _("Minutes per room"), unit=_("min"), dot="#a67c22"),
-                    _("Minutes per room by day")),
-                card(line_chart(trend, _("Useful time"), unit="%",
-                                dot="#177a45"),
-                     _("Useful time by day"),
-                     _("cleaning and other work, of the shift")))
-            + bars_card +
-            '<div class="grid grid-2">%s%s</div>' % (
-                card(donut([(_(_KIND_NAMES.get(k, k)), v[0], c)
-                            for (k, v), c in zip(kinds, (
-                                "#c2622b", "#64449b", "#2f5aa8", "#177a45",
-                                "#a67c22"))], _("rooms")),
-                     _("Rooms by type")),
-                by_kind)
-            + (('<div class="grid grid-2">%s%s</div>' % (other, gaps))
-               if gaps else other) +
-            card(_table_folded([_("Date"), _("Hours"), _("Rooms"),
-                                _("Avg / standard, min"), _("Sent back")],
-                               day_rows[::-1], empty=_("Nothing found.")),
-                 _("Day by day"), _("newest first")))
+            _person_tabs(all_rows, person["id"], d_from, d_to, view) +
+            views + sections[view])
     return dash_page(req, person["full_name"], body,
                      active="/stats/housekeepers",
                     subtitle=roles_mod.title(person["role"]))

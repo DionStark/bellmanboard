@@ -138,7 +138,7 @@ def main():
 
     # ------------------------------------------------------- bad input
     def xss_staff():
-        pid = services.create_staff(
+        services.create_staff(
             conn, w.a("gm"), full_name=XSS + "Longname",
             role="GSS", email="xss@test.example",
             password=PASSWORD)
@@ -283,7 +283,7 @@ def main():
 
     # -------------------------------------------------------- actions
     def double_start():
-        sofia = w.a("sofia") if "sofia" in ids else None
+        w.a("sofia") if "sofia" in ids else None
         c = Client(w.port)
         row = conn.execute("SELECT username FROM accounts WHERE id=?",
                            (ids["maria"],)).fetchone()
@@ -374,7 +374,7 @@ def main():
         reset_enumeration)
 
     def lockout():
-        victim = auth.create_account(
+        auth.create_account(
             conn, email="", full_name="Vic Tim", role="HOUSEKEEPER",
             password=PASSWORD, hotel_id=hotel, username="victim")
         c = Client(w.port)
@@ -382,8 +382,6 @@ def main():
             c.request("POST", "/login", {"email": "victim",
                                          "password": "wrong-password"})
         st, loc = c.login("victim")
-        row = conn.execute("SELECT id FROM accounts WHERE id=?",
-                           (victim,)).fetchone()
         return loc != "/" or st == 200, \
             "after 8 failures the right password gives: %s %s" % (st, loc)
     run("security", "repeated wrong passwords lock the account", lockout)

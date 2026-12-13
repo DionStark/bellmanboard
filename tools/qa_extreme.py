@@ -9,7 +9,6 @@ same shift at the same moment.
 import os
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,7 +21,7 @@ sys.path.insert(0, os.path.join(REPO, "tests"))
 sys.path.insert(0, REPO)
 os.environ.setdefault("BB_PBKDF2_ROUNDS", "1000")
 
-from helpers import PASSWORD, Client, acct, load_board, make_fixture, \
+from helpers import Client, acct, load_board, make_fixture, \
     start_server  # noqa: E402
 from bellmanboard import backup, clock, db, hk, hotelcheck, \
     scheduler  # noqa: E402

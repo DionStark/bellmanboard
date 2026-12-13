@@ -2156,5 +2156,6 @@ FR_EXTRA.update({
     "of %s worked": "sur %s travaillées",
     "Earlier days": "Jours précédents",
     "Show more": "Afficher plus",
+    "Summary": "Résumé", "Details": "Détails",
     "newest first": "les plus récents d'abord",
 })

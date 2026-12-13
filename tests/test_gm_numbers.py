@@ -32,7 +32,6 @@ Hand results for D (definitions in docs/FORMULAS.md):
   period D..D+2: D = 70, D+1 = no score (not zero), D+2 = still open;
   the period's score is the closed days' average: 70
 """
-import json
 import unittest
 from datetime import datetime
 

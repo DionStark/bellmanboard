@@ -12,7 +12,6 @@ sub-check, with the evidence on the same line.
 import argparse
 import io
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -185,7 +184,7 @@ def section_watchdog():
     r1 = run(path)
     n1 = open(state).read().strip() if os.path.exists(state) else "?"
     stub1 = open(stub_log).read() if os.path.exists(stub_log) else ""
-    r2 = run(path)
+    run(path)
     stub2 = open(stub_log).read() if os.path.exists(stub_log) else ""
     check("watchdog.sandbox_two_failures_then_restart",
           r1.returncode == 0 and n1 == "1" and "systemctl" not in stub1
@@ -279,7 +278,7 @@ def section_photo():
 # ------------------------------------------------------- month agreement
 def section_sim():
     import helpers
-    from bellmanboard import clock, db, hk, payroll, staffing, stats
+    from bellmanboard import db, hk, payroll, staffing, stats
 
     tmp = tempfile.mkdtemp(prefix="bb-qa2-sim-")
     db_path = os.path.join(tmp, "sim.db")

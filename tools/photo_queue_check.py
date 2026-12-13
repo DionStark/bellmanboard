@@ -13,7 +13,6 @@ import io
 import json
 import os
 import sys
-import time
 
 REPO = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else
                        os.path.join(os.path.dirname(__file__), ".."))

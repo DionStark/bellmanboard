@@ -1,7 +1,6 @@
 """Disk care (owner, 09.12): health line, alert once per level per day,
 safe clean-up that never touches backups or referenced files, button."""
 import os
-import tempfile
 import time
 import unittest
 from datetime import timedelta

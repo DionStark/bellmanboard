@@ -29,6 +29,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Lint (a lost name or an unused import stops the deploy)
+        run: |
+          python3 -m pip install -q pyflakes
+          python3 -m pyflakes $(ls bellmanboard/*.py | grep -v i18n_fr) tests tools
       - name: Tests
         env:
           BB_PBKDF2_ROUNDS: "1000"

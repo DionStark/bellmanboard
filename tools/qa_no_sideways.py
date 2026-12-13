@@ -1,11 +1,12 @@
 """No page wider than a phone (owner, 09.12): every GET page, at 390 px,
 for the roles given (default five). Prints the pages with an element past
 the right edge.  Run: python3 tools/qa_no_sideways.py [email ...]"""
-import sys, os, json
+import sys
+import os
 _ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(_ROOT, "tests")); sys.path.insert(0, _ROOT)
 from helpers import make_fixture, load_board, start_server, PASSWORD, acct
-from bellmanboard import auth, services, remarks
+from bellmanboard import auth, services
 conn, ids = make_fixture(); b = load_board(conn, ids)
 for key, role in (("na", "NIGHT_AUDITOR"), ("store", "STOREKEEPER")):
     auth.create_account(conn, email="%s@test.example" % key,

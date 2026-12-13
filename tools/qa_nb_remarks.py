@@ -713,7 +713,7 @@ def section6():
     log("== 6. LOAD: /m/state polling + housekeepers working ==")
     conn, ids = make_fixture()
     try:
-        gm = a(conn, ids, "gm")
+        a(conn, ids, "gm")
         services.add_room_range(conn, a(conn, ids, "owner"), "", 107, 111, "Main", "1",
                                 hotel_id=ids["hotel"])
         text = "\n".join("%d checkout" % n for n in range(101, 112))

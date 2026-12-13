@@ -222,7 +222,6 @@ class Sim:
         pending = [r for r in self.board(day_s)
                    if r["status"] == "pending" and r["kind"] in
                    ("checkout", "arrival")]
-        helper_done = False
         if pending and rng.random() < .8:
             urgent = rng.choice(pending)
             hk.set_priority(conn, self.fom, urgent["id"], True)
@@ -245,7 +244,6 @@ class Sim:
                         self.clean_room(main_a, self.dr(urgent["id"]),
                                         "urgent-%s" % day_s)
                         self.stats["help"] += 1
-                        helper_done = True
                     except ValueError:
                         pass
 

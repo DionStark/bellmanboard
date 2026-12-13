@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from helpers import PASSWORD, Client, acct, load_board, make_fixture, \
     start_server
 
-from bellmanboard import clock, roles, services
+from bellmanboard import clock, services
 
 ROLES = ["gm", "agm", "om", "rdm", "fom", "ehk", "hks", "fos", "gsm", "gss",
          "checker", "ivanov"]

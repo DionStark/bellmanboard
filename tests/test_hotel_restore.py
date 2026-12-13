@@ -1,7 +1,6 @@
 """One hotel back to a backup while the others keep working (owner
 decision 08.12, as the draft's hotel restore point)."""
 import os
-import sqlite3
 import tempfile
 import unittest
 

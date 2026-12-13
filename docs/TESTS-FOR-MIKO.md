@@ -170,7 +170,8 @@ Mark a line done with the test name.
       checklist /m/audit) and now exits non-zero on failures, as do
       qa_load and qa_no_sideways; photo_queue_check / role_screens
       fall back to Playwright's Chromium.
-- [ ] TV 8-hour soak still not done: the 10.12 run died at 78 minutes
+- [x] TV panel accepted as working (owner 12.12) -- the 8-hour soak is
+      no longer required. Old note: the 10.12 run died at 78 minutes
       (0 JS errors, tiles steady) when its /tmp database vanished --
       an environment loss, not a board failure. qa_tv_soak.py now
       takes [minutes]; a 3-minute run passed. Rerun the 8 h with the
@@ -181,3 +182,17 @@ Mark a line done with the test name.
       "Show more"; period card shows the date fields only under Calendar;
       desktop bell is an icon with a count. Open Photos with photos taken
       (crashed before the fix).
+
+## Roles from 12.12 (owner)
+
+Claude writes the code while there are tokens; Miko reviews each push
+(read the diff, run `tools/check.sh` and the server checks listed here)
+and reports problems instead of fixing them herself. Exception: the demo
+hotel, docs/TASK-MIKO-DEMO.md.
+- [ ] 12.12 evening (Claude): on a real phone -- Statistics shows three
+      tabs plus "More ▾" (opens the rest); a housekeeper's tab opens on
+      Summary with Days / Details one tap away and the period kept when
+      switching; chart "average" pill sits at the left of the dashed
+      line; dashboard labels one size larger on the desktop. Push and
+      watch GitHub Actions: the new Lint step must pass before Tests.
+      Locally: `sh tools/check.sh --install` once.

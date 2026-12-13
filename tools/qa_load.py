@@ -23,7 +23,7 @@ sys.path.insert(0, REPO)
 os.environ.setdefault("BB_PBKDF2_ROUNDS", "1000")
 
 from helpers import PASSWORD, Client, make_fixture, start_server  # noqa
-from bellmanboard import auth, db, scheduler, services  # noqa
+from bellmanboard import auth, scheduler, services  # noqa
 from PIL import Image  # noqa
 
 _buf = io.BytesIO()

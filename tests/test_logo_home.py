@@ -3,7 +3,6 @@ goes to the main page that appears after that worker signs in, on
 that device.  Sign-in, an already-signed-in /login and every logo
 therefore go through /; only root chooses the landing page."""
 import os
-import re
 import sys
 import unittest
 

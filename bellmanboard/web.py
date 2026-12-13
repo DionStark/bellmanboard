@@ -97,6 +97,7 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+.tabs-more{display:none}
 .bell .count{background:var(--red);color:#fff;border-radius:999px;padding:0 7px;font-size:12px}
 details.more{display:inline-block}
 details.more>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
@@ -139,6 +140,13 @@ form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-wi
 .subtabs{gap:6px !important;margin:0 0 12px !important}
 .subtabs a:not(.btn){border:1px solid var(--line);background:#fff;padding:8px 12px;min-height:36px;display:inline-flex;align-items:center}
 .subtabs .spacer{display:none}
+.subtabs a.far{display:none !important}
+.tabs-more{display:block !important;position:relative}
+.tabs-more summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;min-height:36px;display:inline-flex;align-items:center;font-weight:600}
+.tabs-more summary::-webkit-details-marker{display:none}
+.tabs-more summary::after{content:" ▾";margin-left:4px}
+.tabs-more[open] summary{background:var(--navy,#1f2a44);color:#fff}
+.tabs-more>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .grid,.grid-2,.grid-3,.grid-4,.grid-6,.tile-grid,.compare-hero{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:10px !important}
 .grid-2,.grid-3{grid-template-columns:minmax(0,1fr) !important}
 .card,.card-pad{min-width:0;max-width:100%}
@@ -189,7 +197,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-dash h2+.bb-kpis{margin-top:10px}
 .bb-dash .attn{margin-top:12px;padding:9px 13px;font-size:13px;border-radius:10px}
 .bb-dash table{font-size:13px;font-variant-numeric:tabular-nums}
-.bb-dash th{padding:6px 10px;font-size:10.5px;line-height:1.3}
+.bb-dash th{padding:6px 10px;font-size:11.5px;line-height:1.3}
 .bb-dash td{padding:7px 10px}
 .bb-dash th:not(:first-child),.bb-dash td:not(:first-child){text-align:right}
 .bb-dash tbody tr:hover td{background:#f7f9fc}
@@ -203,7 +211,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-period .bb-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .bb-dates{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .bb-dates .field{margin:0;display:flex;align-items:center;gap:7px}
-.bb-dates .field label{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.bb-dates .field label{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 .bb-period input[type=date]{padding:6px 8px;font-size:13px}
 .bb-period details>summary{display:inline-flex;list-style:none;cursor:pointer}
 .bb-period details>summary::-webkit-details-marker{display:none}
@@ -216,9 +224,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-kpis[data-n="8"]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .bb-kpis[data-n="9"]{grid-template-columns:repeat(5,minmax(0,1fr))}
 .bb-kpi{background:var(--panel);padding:11px 13px 10px;min-width:0;box-shadow:0 0 0 1px var(--line-soft)}
-.bb-kpi-l{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);line-height:1.3}
+.bb-kpi-l{font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);line-height:1.3}
 .bb-kpi-v{font-size:21px;font-weight:700;color:var(--navy);line-height:1.2;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.3px;overflow-wrap:anywhere}
-.bb-kpi-n{font-size:11.5px;color:var(--muted);margin-top:1px;line-height:1.35}
+.bb-kpi-n{font-size:12.5px;color:var(--muted);margin-top:1px;line-height:1.35}
 
 /* the tooltip: dark navy, exact figures, never in the way of a click */
 .bb-tip{position:absolute;z-index:40;width:232px;max-width:80vw;background:#12264d;color:#fff;border-radius:10px;padding:10px 12px;box-shadow:0 10px 28px rgba(13,33,73,.32),0 2px 6px rgba(13,33,73,.22);font-size:12.5px;line-height:1.35;pointer-events:none;opacity:0;visibility:hidden;transform:translateY(3px);transition:opacity .12s ease,transform .12s ease,visibility .12s}
@@ -227,7 +235,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-tip-row i{width:8px;height:8px;border-radius:3px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.4)}
 .bb-tip-nm{flex:1;min-width:0;color:#c3cee2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bb-tip-row b{font-variant-numeric:tabular-nums;white-space:nowrap}
-.bb-tip-note{display:block;border-top:1px solid rgba(255,255,255,.16);margin-top:7px;padding-top:6px;color:#9fb0cc;font-size:11.5px}
+.bb-tip-note{display:block;border-top:1px solid rgba(255,255,255,.16);margin-top:7px;padding-top:6px;color:#9fb0cc;font-size:12.5px}
 .bb-col:hover .bb-tip,.bb-col:focus .bb-tip,.bb-bar:hover .bb-tip,.bb-bar:focus .bb-tip,.bb-segbar:hover .bb-tip,.bb-segbar:focus .bb-tip{opacity:1;visibility:visible;transform:none}
 
 /* line charts: HTML axes (real text at every width), SVG lines */
@@ -237,9 +245,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-plot>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .bb-grid{position:absolute;left:0;right:0;border-top:1px solid #edf1f7;pointer-events:none}
 .bb-grid-0{border-top-color:#d7deea}
-.bb-grid span{position:absolute;right:calc(100% + 8px);top:-7px;width:30px;text-align:right;font-size:10.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.bb-grid span{position:absolute;right:calc(100% + 8px);top:-7px;width:30px;text-align:right;font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
 .bb-ref{position:absolute;left:0;right:0;border-top:1px dashed #aebbd2;pointer-events:none}
-.bb-ref span{position:absolute;right:0;top:-17px;font-size:10.5px;font-weight:600;color:var(--muted);background:var(--panel);padding:0 4px}
+.bb-ref{z-index:2}
+.bb-ref span{position:absolute;left:4px;top:-9px;font-size:11.5px;line-height:16px;font-weight:600;color:#55627a;background:#fff;border:1px dashed #aebbd2;border-radius:999px;padding:0 7px;box-shadow:0 1px 2px rgba(31,42,68,.08)}
 .bb-pt{position:absolute;width:7px;height:7px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 2px #fff;pointer-events:none}
 .bb-col{position:absolute;top:0;bottom:0;outline:none;cursor:crosshair}
 .bb-guide{position:absolute;left:var(--cx);top:1%;bottom:1%;border-left:1px dashed #93a3bd;opacity:0;pointer-events:none}
@@ -247,7 +256,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-col:hover .bb-guide,.bb-col:focus .bb-guide,.bb-col:hover .bb-mark,.bb-col:focus .bb-mark{opacity:1}
 .bb-col .bb-tip{top:6px;left:calc(clamp(0px,calc(var(--f)*100cqw + var(--to,14px)),calc(100cqw - 232px)) - var(--cl)*100cqw)}
 .bb-xaxis{position:relative;height:20px;margin-left:38px}
-.bb-xaxis span{position:absolute;top:4px;transform:translateX(-50%);font-size:10.5px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
+.bb-xaxis span{position:absolute;top:4px;transform:translateX(-50%);font-size:11.5px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
 .bb-xaxis .bb-x0{transform:none}
 .bb-xaxis .bb-xn{transform:translateX(-100%)}
 .bb-legend{display:flex;flex-wrap:wrap;gap:2px 8px;margin:6px 0 0 34px}
@@ -287,7 +296,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-donut-fig{position:relative;flex:none;line-height:0}
 .bb-donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;line-height:1.15}
 .bb-donut-c b{font-size:22px;color:var(--navy);font-variant-numeric:tabular-nums;letter-spacing:-.3px}
-.bb-donut-c span{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.bb-donut-c span{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
 .bb-seg{transition:opacity .15s;cursor:pointer;outline:none}
 .bb-donut-rows{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .bb-drow{display:grid;grid-template-columns:auto minmax(0,1fr) auto 40px;gap:8px;align-items:center;padding:6px 8px;border-radius:7px;font-size:13px;outline:none}
@@ -329,7 +338,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-day:last-child{border-bottom:0}
 .bb-day-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
 .bb-day-h b{font-size:12.5px;color:var(--navy);white-space:nowrap;font-variant-numeric:tabular-nums}
-.bb-day-h span{font-size:11.5px;color:var(--muted)}
+.bb-day-h span{font-size:12.5px;color:var(--muted)}
 .bb-daybar{display:flex;gap:1px;height:12px;border-radius:4px;background:#e2e8f1;container-type:inline-size}
 .bb-segbar{position:relative;min-width:2px;height:100%;outline:none;cursor:pointer}
 .bb-segbar:first-child{border-radius:4px 0 0 4px}
@@ -337,7 +346,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-segbar:hover,.bb-segbar:focus{filter:brightness(1.14);z-index:6}
 .bb-segbar .bb-tip{width:215px;bottom:calc(100% + 6px);left:calc(clamp(0px,calc(var(--f)*100cqw - 107px),calc(100cqw - 215px)) - var(--cl)*100cqw)}
 .bb-day:first-child .bb-segbar .bb-tip{bottom:auto;top:calc(100% + 6px)}
-.bb-swatches{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:11.5px;color:var(--muted);margin:2px 0 8px}
+.bb-swatches{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12.5px;color:var(--muted);margin:2px 0 8px}
 .bb-more{margin-top:10px;border-top:1px solid var(--line-soft);padding-top:9px}
 .bb-more>summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--navy-2);list-style:none;display:inline-flex;align-items:center;gap:6px;padding:3px 6px;margin-left:-6px;border-radius:7px}
 .bb-more>summary:hover{background:#f2f5fa}
@@ -356,21 +365,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-fold-c{flex:none;font-size:19px;line-height:1;color:var(--faint);padding-top:1px;transition:transform .15s}
 .bb-fold[open]>summary>.bb-fold-c{transform:rotate(90deg)}
 .bb-fold-b{margin-top:10px}
-@media (max-width:640px){.bb-fold-m{white-space:normal;text-align:right}}
+media (max-width:640px){.bb-fold-m{white-space:normal;text-align:right}}
 .bb-swatches i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
 /* the parts of a score: one tile each, never lines laid over lines
    (owner, 10.12 late).  The figure and its bar carry the state
    colour, the sparkline stays calm slate on the same 0-100 scale
    for every tile, so the weak part is found by scanning, not by
    untangling a legend */
-.bb-kpi-note{font-size:11.5px;color:var(--faint);margin-top:5px;text-align:right}
+.bb-kpi-note{font-size:12.5px;color:var(--faint);margin-top:5px;text-align:right}
 .bb-team-h{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:8px}
 .bb-team-v{text-align:right;flex:none;line-height:1.1}
 .bb-team-v b{display:block;font-size:27px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
-.bb-team-v span{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.bb-team-v span{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 .bb-parts-h{display:flex;align-items:baseline;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-top:14px;border-top:1px solid var(--line-soft);padding-top:12px}
 .bb-parts-h b{font-size:13px;color:var(--navy)}
-.bb-parts-h span{font-size:11.5px;color:var(--muted)}
+.bb-parts-h span{font-size:12.5px;color:var(--muted)}
 .bb-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:9px}
 .bb-tile{position:relative;border:1px solid var(--line-soft);border-radius:12px;background:#fbfcfe;padding:10px 12px 9px;outline:none}
 .bb-tile:hover,.bb-tile:focus-within{z-index:30;border-color:#c9d4e6}
@@ -389,7 +398,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-t-good .bb-tile-tr span{background:var(--green)}
 .bb-t-warn .bb-tile-tr span{background:#c79a2e}
 .bb-t-bad .bb-tile-tr span{background:#c4554c}
-.bb-tile-n{font-size:11.5px;color:var(--muted);line-height:1.35;margin-top:7px}
+.bb-tile-n{font-size:12.5px;color:var(--muted);line-height:1.35;margin-top:7px}
 .bb-spark{position:relative;height:42px;container-type:inline-size;background:linear-gradient(#dfe7f1,#dfe7f1) 0 7%/100% 1px no-repeat,linear-gradient(#edf1f7,#edf1f7) 0 50%/100% 1px no-repeat,linear-gradient(#dfe7f1,#dfe7f1) 0 93%/100% 1px no-repeat}
 .bb-spark>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .bb-spark .bb-pt{width:6px;height:6px}
@@ -407,18 +416,18 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .bb-tile-h b.c-bad{color:var(--red)}.bb-tile-h b.c-grey{color:var(--faint)}
 .bb-dash h2+.sub{color:var(--muted);font-size:12px;margin-top:2px}
 .bb-dash .bb-how ul.plain{grid-template-columns:1fr 1fr;gap:5px 28px}
-.bb-part-n{font-size:11.5px;color:var(--muted);line-height:1.35;min-height:16px;margin:1px 0 2px}
-@media (max-width:1180px){
+.bb-part-n{font-size:12.5px;color:var(--muted);line-height:1.35;min-height:16px;margin:1px 0 2px}
+media (max-width:1180px){
 .bb-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .bb-dash .bb-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media (max-width:860px){
+media (max-width:860px){
 /* a tile tooltip may lean over its neighbour, never off the phone */
 .bb-tile:nth-child(odd){--troom:42vw}
 .bb-tile:nth-child(even){--tmin:-42vw}
 .bb-spark{height:40px}
 }
-@media (max-width:640px){
+media (max-width:640px){
 .bb-dash .bb-grid-4{grid-template-columns:minmax(0,1fr)}
 .bb-tile{padding:9px 10px 8px}
 .bb-tile-h b{font-size:18px}
@@ -657,17 +666,29 @@ def section_tabs(account, groups, group, page, period=""):
     carry it, so walking the section never loses the dates."""
     if group is None:
         return ""
-    tabs = []
-    if len(group[3]) > 1:
-        for path, label in group[3]:
-            href = path + period if period and (
-                path.startswith("/stats") or path == "/history") else path
-            tabs.append('<a class="%s" href="%s">%s</a>' % (
-                "on" if path == page else "", esc(href), esc(_(label))))
-    if not tabs:
+    if len(group[3]) < 2:
         return ""
-    return ('<nav class="subtabs" aria-label="%s">%s</nav>'
-            % (esc(_(group[0])), "".join(tabs)))
+    tabs, extra = [], []
+    for i, (path, label) in enumerate(group[3]):
+        href = path + period if period and (
+            path.startswith("/stats") or path == "/history") else path
+        on = path == page
+        # on a phone a long row (Statistics has eight) filled the
+        # screen before the first number: the first three and the open
+        # one stay, the rest fold under More (owner remark, 12.12)
+        far = i >= PHONE_TABS and not on and len(group[3]) > PHONE_TABS + 1
+        tabs.append('<a class="%s" href="%s">%s</a>' % (
+            " ".join(c for c in ("on" if on else "", "far" if far else "")
+                     if c), esc(href), esc(_(label))))
+        if far:
+            extra.append('<a href="%s">%s</a>' % (esc(href), esc(_(label))))
+    more = ('<details class="tabs-more"><summary>%s</summary><div>%s</div>'
+            '</details>' % (esc(_("More")), "".join(extra))) if extra else ""
+    return ('<nav class="subtabs" aria-label="%s">%s%s</nav>'
+            % (esc(_(group[0])), "".join(tabs), more))
+
+
+PHONE_TABS = 3
 
 
 # Files of the phone app, served without signing in.

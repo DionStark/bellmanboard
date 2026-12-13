@@ -394,7 +394,7 @@ class Owner0912bTest(unittest.TestCase):
 
     def test_forgotten_shift_is_capped(self):
         from bellmanboard import stats
-        maria, day = self.ids["maria"], "2026-12-08"
+        maria = self.ids["maria"]
         # shift started yesterday 15:00 UTC, last activity 17:00 UTC,
         # never closed; "now" in the suite is today 18:00 UTC
         self.conn.execute(
@@ -546,11 +546,18 @@ class Owner0912bTest(unittest.TestCase):
         st, body, _h, _d = c.request("GET", "/stats/person/%d"
                                      % maria["id"])
         self.assertEqual(st, 200)
+        self.assertIn("ptabs", body)
+        self.assertIn("view=days", body)        # review 12.12: 3 views
+        self.assertNotIn("The shift, day by day", body)
+        st, body, _h, _d = c.request("GET", "/stats/person/%d?view=days"
+                                     % maria["id"])
         self.assertIn("The shift, day by day", body)
         self.assertIn("daybar", body)
         self.assertIn("cleaning", body)
+        self.assertIn("view=days", body.split("ptabs", 1)[1])  # kept
+        st, body, _h, _d = c.request("GET", "/stats/person/%d?view=details"
+                                     % maria["id"])
         self.assertIn("Fastest room", body)
-        self.assertIn("ptabs", body)
         st, body, _h, _d = c.request("GET", "/stats/housekeepers")
         self.assertEqual(st, 200)
         self.assertIn("ptabs", body)
@@ -667,7 +674,7 @@ class Owner0912bTest(unittest.TestCase):
 
     # --------------------- remark C: what a housekeeper can do
     def test_housekeeper_note_help_and_words_only_problem(self):
-        from bellmanboard import hk, services
+        from bellmanboard import hk
         maria = self.a("maria")
         hk.start_shift(self.conn, maria, "rooms")
         room, _m = hk.current(self.conn, maria)

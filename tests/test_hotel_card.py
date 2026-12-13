@@ -3,11 +3,10 @@ contacts, legal entity, payment, contract (+PDF, reminder), status
 history, notes, checklist, passport; filled when a hotel is connected
 (owner, 08.12)."""
 import os
-import re
 import unittest
 from datetime import timedelta
 
-from helpers import Client, acct, make_fixture, start_server
+from helpers import Client, make_fixture, start_server
 
 from bellmanboard import backup, clock, hotelinfo
 

@@ -85,7 +85,7 @@ def main():
             state = {"storage": ctx.storage_state()}
 
             def rendered():
-                text = page.inner_text("body")
+                page.inner_text("body")
                 rooms = page.eval_on_selector_all(
                     "#tv-live .room .rn", "els => els.map(e => e.textContent)")
                 ok = all(n in rooms for n in
