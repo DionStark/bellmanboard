@@ -218,6 +218,10 @@ TABS = {
     "/admin/connect": ("Add a new hotel step by step: rooms, floors, "
                        "people.",
                        "Ajouter un hôtel étape par étape."),
+    "/operator/move": ("Move the service to another server step by step: "
+                       "plan, warn people, rehearse, copy, prove, switch.",
+                       "Déménager le service vers un autre serveur, étape "
+                       "par étape."),
     "/admin/operators": ("People who run the platform itself.",
                          "Les opérateurs de la plateforme."),
 }

@@ -237,3 +237,9 @@ hotel, docs/TASK-MIKO-DEMO.md.
       on every page), `maintenance on` (pages open, saving shows "Short
       maintenance", a housekeeper's photo waits on the phone and is sent
       after `maintenance off`). Do NOT switch the real address.
+- [ ] 13.12 (Claude): owner panel → System → Server move. On the TEST
+      server: plan a window 3 days ahead (yellow line on every page and
+      phone, in each hotel's time), run the rehearsal (must end "Done",
+      note the size and seconds), create the server key and, if a second
+      VM is available, the whole move to it with the buttons (maintenance
+      on → final export → copy and check). Never on production yet.

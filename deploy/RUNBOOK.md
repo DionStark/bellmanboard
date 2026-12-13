@@ -86,6 +86,11 @@ turn to "Accepted by mail server".
 Roll back: check out the previous release and restore the backup taken in step 1.
 
 ## Moving to another server (no data lost, no settings lost)
+**The owner does all of this from the panel: System -> Server move** --
+one button per step (plan + week-ahead notice, rehearsal, new server and
+connection test, maintenance, final export, copy-and-check via
+`deploy/move.sh`), with the result and the log of each step. The commands
+below are what those buttons run, for a terminal.
 What people notice: for 10-20 minutes at night the app opens but does not
 save ("Short maintenance" on top); housekeepers' phones keep their photos
 and send them by themselves afterwards. Nobody signs in again: sessions,

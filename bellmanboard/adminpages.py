@@ -2183,6 +2183,8 @@ def register(app):
     from . import hotelcard
     app.add(G, "/admin/hotels", "hotels.manage", hotelcard.page_list)
     hotelcard.register(app)
+    from . import movepages
+    movepages.register(app)
     app.add(P, "/admin/hotels/create", "hotels.manage", act_hotel_create)
     app.add(P, "/admin/hotels/role", "hotels.manage", act_hotel_role)
     app.add(P, "/admin/hotels/integration", "hotels.manage",

@@ -17,8 +17,10 @@ backup and a new server never starts in maintenance by accident:
 
 Both are plain text: the first line is the message shown to people.
 """
+import json
 import os
 import time
+from datetime import datetime, timedelta, timezone
 
 _CACHE = {}
 
@@ -76,3 +78,59 @@ def turn_off(db_path):
 
 def announce(db_path, message):
     _write(db_path, "ANNOUNCE", message if message else None)
+
+
+# ------------------------------------------------------------- move plan
+# MOVE_PLAN (JSON): {"start": UTC ISO, "minutes": 20, "note": ""}.  From
+# seven days before, every page carries the notice in the reader's own
+# hotel time; after the window it is shown no more.
+
+WARN_DAYS = 7
+
+
+def plan(db_path):
+    raw = _read(_path(db_path, "MOVE_PLAN"))
+    if not raw:
+        return None
+    try:
+        p = json.loads(raw)
+        p["start_dt"] = datetime.fromisoformat(p["start"])
+        return p
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def set_plan(db_path, start_utc, minutes, note=""):
+    _write(db_path, "MOVE_PLAN", json.dumps({
+        "start": start_utc.astimezone(timezone.utc).replace(
+            microsecond=0).isoformat(),
+        "minutes": int(minutes), "note": note[:300]}))
+
+
+def clear_plan(db_path):
+    _write(db_path, "MOVE_PLAN", None)
+
+
+def plan_notice(db_path, tzinfo, now=None, translate=None):
+    """The week-ahead line for a reader in `tzinfo`, or None."""
+    p = plan(db_path)
+    if p is None:
+        return None
+    _ = translate or (lambda s: s)
+    if now is None:
+        from . import clock
+        now = clock.now_utc()
+    start = p["start_dt"]
+    end = start + timedelta(minutes=p["minutes"])
+    if not start - timedelta(days=WARN_DAYS) <= now <= end:
+        return None
+    a, b = start.astimezone(tzinfo), end.astimezone(tzinfo)
+    when = "%s %d %s, %s-%s" % (_(a.strftime("%a")), a.day,
+                                _(a.strftime("%b")), a.strftime("%H:%M"),
+                                b.strftime("%H:%M"))
+    text = _("Planned maintenance %s: the app will be read-only for about "
+             "%d minutes. Nothing is lost -- photos wait on the phone.") % (
+        when, p["minutes"])
+    if p.get("note"):
+        text += " " + p["note"]
+    return text

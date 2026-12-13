@@ -727,6 +727,8 @@ NAV = [
      "Platform"),
     ("/operator/hotel-checks", "Hotel checks", "platform.tech",
      "owner-system", "Platform"),
+    ("/operator/move", "Server move", "platform.tech", "owner-system",
+     "Platform"),
     ("/profile", "Profile", "AUTH", "gm-settings", "Account"),
 ]
 
@@ -777,7 +779,7 @@ NAV_GROUPS = [
                                "/admin/operators"]),
     ("System", "owner-system", ["/operator", "/operator/hotel-checks",
                                 "/operator/hotels", "/operator/errors",
-                                "/operator/audit"]),
+                                "/operator/audit", "/operator/move"]),
     ("Profile", "gm-settings", ["/profile"]),
 ]
 
@@ -1671,7 +1673,11 @@ def make_handler(app):
             down, notice = maintenance.state(app.db_path)
             _NOTICE.value = ((down or _(MAINTENANCE_TEXT), "down")
                              if down is not None else (notice, "plan"))
-            if down is not None and method == "POST":
+            if down is not None and method == "POST" and not (
+                    path in ("/login", "/logout") or
+                    path.startswith("/operator/move/")):
+                # (signing in and the owner's move buttons -- among them
+                # "maintenance off" -- keep working)
                 # read-only while the data moves: the phone's queue keeps
                 # its photos (it retries on 503); a form says so calmly
                 if self.headers.get("X-BB-Queue") == "1":
@@ -1693,6 +1699,16 @@ def make_handler(app):
             try:
                 account, token = self.load_account(conn)
                 self.account = account   # the CSP knows whose landing
+                if not getattr(_NOTICE, "value", (None,))[0] or \
+                        _NOTICE.value[1] == "plan":
+                    # a planned move is announced a week ahead, in the
+                    # reader's own hotel time (owner, 13.12)
+                    planned = maintenance.plan_notice(
+                        app.db_path, clock.hotel_tz(
+                            conn, account["hotel_id"] if account else None),
+                        translate=_)
+                    if planned:
+                        _NOTICE.value = (planned, "plan")
                 if account:
                     i18n.set_lang(account["lang"])
                 form, files = {}, {}
