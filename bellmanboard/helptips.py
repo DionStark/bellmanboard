@@ -426,6 +426,227 @@ LABELS = {
                                  "Ce que les préposées ont demandé."),
 }
 
+
+# --------------------------------------------------- action buttons
+# Only buttons whose effect is not obvious from the word itself.
+
+BUTTONS = {
+    "Save the day": ("Saves the room types for this day; the system then "
+                     "plans the housekeepers' rooms.",
+                     "Enregistre la journée; le système planifie ensuite."),
+    "Put every room on the board as stayover": (
+        "A quick start: every room becomes a stayover, then change only "
+        "the exceptions.",
+        "Départ rapide : toutes en recouche, puis corrigez les "
+        "exceptions."),
+    "Upload": ("Load the day's export file from your hotel system (PMS).",
+               "Charger le fichier du système hôtelier."),
+    "Rebuild the day": ("Builds the day's reports again from the data.",
+                        "Refaire les rapports de la journée."),
+    "Open on a second screen": (
+        "Opens the room board full screen for a TV or a second monitor.",
+        "Ouvre le tableau en plein écran pour une télé."),
+    "Approve the plan": ("Confirms who works tomorrow; they see the shift "
+                         "in their app.",
+                         "Confirme l'horaire de demain."),
+    "Assign": ("Gives this to the person chosen on the left.",
+               "Donne à la personne choisie."),
+    "Triage": ("Sets how urgent the repair is.",
+               "Fixe l'urgence de la réparation."),
+    "Close": ("Marks the repair as fixed.", "Marque comme réparé."),
+    "Resolve": ("Closes the incident with the action written beside it.",
+                "Ferme l'incident avec l'action indiquée."),
+    "Start the night audit": ("Opens the night checklist; every point "
+                              "must be marked before closing.",
+                              "Ouvre la liste de nuit."),
+    "Start a stock count": ("Opens a count sheet; type what is really on "
+                            "the shelf.",
+                            "Ouvre une feuille d'inventaire."),
+    "Make orders from the list": (
+        "Creates one order per supplier for everything below the "
+        "minimum.",
+        "Crée une commande par fournisseur."),
+    "Download (Excel)": ("Saves this list as an Excel file.",
+                         "Enregistre la liste en Excel."),
+    "E-mail it to me": ("Sends this list to your e-mail.",
+                        "Envoie la liste par courriel."),
+    "Generate": ("Builds this report now for the chosen period.",
+                 "Construit le rapport maintenant."),
+    "Upload template": ("Upload a sample of a report you already use; "
+                        "BellmanBoard fills it in.",
+                        "Téléverser un modèle de rapport."),
+    "Replace sample": ("Swap the sample file of this template.",
+                       "Remplacer le fichier modèle."),
+    "Delete template": ("Removes this template; reports already made "
+                        "stay in the archive.",
+                        "Supprime le modèle; les rapports restent."),
+    "Daily summary": ("Sends the day's summary now.",
+                      "Envoie le résumé du jour maintenant."),
+    "New photo remark": ("Take a photo of a problem and send it to the "
+                         "department that must fix it.",
+                         "Photo d'un problème envoyée au service."),
+    "Show done": ("Also show requests that are already finished.",
+                  "Montrer aussi les demandes terminées."),
+    "Deactivate": ("Blocks sign-in for this person; history is kept.",
+                   "Bloque l'accès; l'historique reste."),
+    "Pause": ("Stops this schedule until you turn it on again.",
+              "Suspend ce calendrier."),
+    "Set vacation": ("Marks the person away; the system plans without "
+                     "them.",
+                     "Marque la personne en congé."),
+    "Save the reporting lines": ("Saves who reports to whom.",
+                                 "Enregistre la hiérarchie."),
+    "Save the average room rate": (
+        "Used to estimate money lost on rooms out of order.",
+        "Sert à estimer le revenu perdu."),
+    "Record round": ("Saves this round with OK or Issue for each point.",
+                     "Enregistre la ronde."),
+    "Add to stock": ("Adds the quantity received to the stock.",
+                     "Ajoute la quantité reçue."),
+    "Turn on": ("Lets this device show notifications even when the app is "
+                "closed.",
+                "Active les notifications sur cet appareil."),
+    "Phone view": ("Open the phone version of the panel in this window.",
+                   "Ouvrir la version téléphone."),
+    "Switch off": ("Turns this off for the hotel.", "Désactive."),
+}
+
+# --------------------------------------------------- form fields
+
+FIELDS = {
+    "Random spot checks per day": (
+        "How many cleaned rooms the system picks at random each day for a "
+        "supervisor to check.",
+        "Nombre de chambres tirées au hasard à inspecter."),
+    "Spot-check window from": ("Spot checks are only asked for between "
+                               "these hours.",
+                               "Plage horaire des inspections."),
+    "Daily summary to the GM at": ("When the GM gets the day's summary.",
+                                   "Heure du résumé au directeur."),
+    "Daily reports without a night audit at": (
+        "If nobody closes the night audit, the reports are built at this "
+        "time.",
+        "Heure des rapports sans audit de nuit."),
+    "Rooms checked by a person, %": (
+        "Share of cleaned rooms a checker must see before they can be "
+        "sold.",
+        "Part des chambres inspectées avant la vente."),
+    "Close a forgotten shift after, hours": (
+        "A shift nobody ended is closed by itself after this many hours.",
+        "Ferme un quart oublié après ces heures."),
+    "Break reminder after, hours": ("The phone reminds the person to take "
+                                    "a break.",
+                                    "Rappel de pause."),
+    "Overtime after, hours a day": ("Hours above this count as overtime.",
+                                    "Heures sup. au-delà."),
+    "Overtime after, hours a week": ("Hours above this count as overtime.",
+                                     "Heures sup. au-delà."),
+    "Allowed distance, m": ("How far from the hotel a person may press "
+                            "Start Shift.",
+                            "Distance permise pour commencer le quart."),
+    "DND alert after": ("A Do Not Disturb room still closed at this time "
+                        "sends an alert.",
+                        "Alerte pour « Ne pas déranger » à cette heure."),
+    "Warn managers after no action, min": (
+        "An open request with no action for this long alerts the "
+        "managers.",
+        "Alerte après ce délai sans action."),
+    "Par level": ("The minimum to keep; below it the item goes to the "
+                  "purchase list.",
+                  "Le minimum à garder."),
+    "Every (days)": ("How often the task repeats.",
+                     "Fréquence de la tâche."),
+    "First due": ("The first date the task is due.",
+                  "Première échéance."),
+    "Hourly rate": ("Used for the payroll estimate.",
+                    "Sert au calcul de la paie."),
+    "Temporary password": ("The person must change it at first sign-in.",
+                           "À changer à la première connexion."),
+    "Send to": ("Who should answer this request.",
+                "Qui doit répondre."),
+    "Urgency": ("Urgent repairs alert the technician at once.",
+                "Les urgences alertent tout de suite."),
+    "Severity": ("How serious it was.", "Gravité."),
+    "PMS export file (.csv or .json)": (
+        "The day's file from your hotel system: rooms, departures, "
+        "arrivals.",
+        "Le fichier du système hôtelier."),
+    "Generate on a schedule": ("Builds and sends this report by itself.",
+                               "Construit et envoie automatiquement."),
+    "New employee (optional)": ("The new person who will learn beside the "
+                                "trainer.",
+                                "Le nouvel employé."),
+}
+
+LABELS.update({
+    "Laundry and public areas": ("Who works in the laundry and the public "
+                                 "areas today instead of rooms.",
+                                 "Qui travaille à la buanderie et aux "
+                                 "aires communes."),
+    "Rooms not finished": ("Rooms the last shift did not finish.",
+                           "Chambres non terminées."),
+    "Open guest requests": ("Requests still waiting for an answer.",
+                            "Demandes en attente."),
+    "Open repair tickets": ("Repairs not finished yet.",
+                            "Réparations non terminées."),
+    "Missed spot checks": ("Random checks nobody did.",
+                           "Inspections non faites."),
+    "Shift comments": ("Notes from one shift to the next.",
+                       "Notes d'un quart à l'autre."),
+    "Not in any queue": ("Rooms the system has not given to anybody.",
+                         "Chambres non attribuées."),
+    "On shift now": ("Who is working right now.",
+                     "Qui travaille maintenant."),
+    "Laundry checklist": ("Tasks the laundry ticks off every day.",
+                          "Tâches quotidiennes de la buanderie."),
+    "Public area zones": ("Lobby, washrooms, corridors: each is started "
+                          "and finished on the phone.",
+                          "Zones communes."),
+    "Hours and breaks": ("Shift length, breaks and overtime rules.",
+                         "Durée des quarts, pauses, heures sup."),
+    "Location check at Start Shift": (
+        "Start Shift only works near the hotel.",
+        "Commencer le quart seulement près de l'hôtel."),
+    "Time to answer, minutes": ("After this a request counts as late and "
+                                "the managers get an alert.",
+                                "Délai avant qu'une demande soit en "
+                                "retard."),
+    "Alert after a pause between rooms, minutes": (
+        "A longer pause between rooms alerts the supervisor.",
+        "Alerte après une longue pause."),
+    "Checklist of this hotel": ("The points of the night audit for this "
+                                "hotel.",
+                                "Les points de l'audit de nuit."),
+    "Pay for the period": ("Hours times the hourly rate, per person.",
+                           "Heures × taux, par personne."),
+    "Hours and overtime": ("Hours worked and overtime per person.",
+                           "Heures et heures sup."),
+    "Correction history": ("Every change made to a shift by hand.",
+                           "Corrections faites à la main."),
+    "Other staff (FOM and others)": ("Managers and other roles planned "
+                                     "for the day.",
+                                     "Autres rôles prévus."),
+    "Vacation": ("Who is away and when.", "Qui est en congé."),
+    "Rebuild one day": ("Builds one day's reports again.",
+                        "Refaire les rapports d'un jour."),
+    "A department report for a period": (
+        "Pick a department and dates; the report is built at once.",
+        "Rapport d'un service pour une période."),
+    "Late to the planned shift": ("People who started later than "
+                                  "planned.",
+                                  "Retards au quart prévu."),
+    "Door events": ("Do Not Disturb and guests still inside, by room.",
+                    "« Ne pas déranger » et clients encore présents."),
+    "Ready by check-in, by day": ("Share of arrivals with the room ready, "
+                                  "day by day.",
+                                  "Prêt à l'arrivée, par jour."),
+    "Time to close": ("How long each technician takes to finish a "
+                      "repair.",
+                      "Durée des réparations par technicien."),
+    "Edit items": ("Change names, units and minimums of stock items.",
+                   "Modifier les articles."),
+})
+
 _ALL = {}
 for _table in (SECTIONS, ZONES, LABELS):
     _ALL.update(_table)
@@ -447,6 +668,25 @@ def tip(label):
         _REVERSE.update({i18n.FR.get(k, k): k for k in _ALL})
     key = _REVERSE.get(label)
     return _pick(_ALL[key]) if key else ""
+
+
+def _lookup(table, label):
+    if not label:
+        return ""
+    if label in table:
+        return _pick(table[label])
+    for key in table:
+        if i18n.FR.get(key, key) == label:
+            return _pick(table[key])
+    return ""
+
+
+def button(label):
+    return _lookup(BUTTONS, label)
+
+
+def field(label):
+    return _lookup(FIELDS, label)
 
 
 def tab(path):

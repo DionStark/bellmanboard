@@ -749,15 +749,15 @@ def page_notifications(req):
             'display:block;font-weight:400">%s</span></span></div>'
             % ("background:#f4f7fc" if n["read_at"] is None else "",
                600 if n["read_at"] is None else 400, esc(n["text"]),
-               esc(n["created_at"][:10] + " " + clock.local_hm(
-                   conn, acc["hotel_id"], n["created_at"])))
+               esc(clock.human(conn, acc["hotel_id"], n["created_at"],
+                               today_word=True)))
             for n in notes)
         return _page(req, '<div class="card list">%s</div>' % (
             rows or '<div class="pad muted">%s</div>'
             % esc(_("No notifications yet."))), _("Notifications"),
             _top(req, back="/hk", title=_("Notifications")))
-    rows = [[esc(n["created_at"][:10] + " " + clock.local_hm(
-        conn, acc["hotel_id"], n["created_at"])),
+    rows = [[esc(clock.human(conn, acc["hotel_id"], n["created_at"],
+                             today_word=True)),
         ("<b>%s</b>" if n["read_at"] is None else "%s") % esc(n["text"])]
         for n in notes]
     return req.page(_("Notifications"), card(table(

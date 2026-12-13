@@ -12,7 +12,8 @@ from .i18n import _
 from .statspages import (_period, _period_form, _preset_ranges,
                          _remember_view)
 from .web import (Redirect, Response, card, csrf_field, esc, field,
-                  options, pill, post_button, seg, table, bare_page)
+                  human_dates, options, pill, post_button, seg, table,
+                  bare_page)
 
 # Board display (etalon status classes)
 def display_state(r):
@@ -250,8 +251,9 @@ def _rooms_actions(req, rows, day):
                      or _("nobody yet")))) if can_assign else ""
     return card(crew_html + table(
         [_("Room"), _("Status"), _("Type"), _("Actions"),
-         _("Assigned to")], out).replace("<table>", '<table class="compact">',
-                                         1), _("Work on the board"),
+         _("Assigned to")], out).replace('<table class="cards">',
+                                         '<table class="cards compact">', 1),
+        _("Work on the board"),
         _("The system plans housekeepers' rooms by itself. Assigning a "
           "room by hand pins it to that person."))
 
@@ -409,8 +411,9 @@ def page_day(req):
     status = _("not connected")
     if connection:
         status = "%s · %s · %s" % (connection["system"],
-                                   connection["last_sync_at"][:16]
-                                   .replace("T", " ") or _("never"),
+                                   clock.human(conn, acc["hotel_id"],
+                                               connection["last_sync_at"])
+                                   or _("never"),
                                    connection["last_detail"] or "")
     summary = card(
         '<div class="sub">%s</div><div class="sub">%s: %s</div>'
@@ -431,7 +434,8 @@ def page_day(req):
     if roles_mod.has_cap(acc, "laundry.view"):
         laundry = _laundry_block(req, day)
     return req.page(_("Day"), _date_form("/day", day) + summary + manual
-                    + upload + laundry, subtitle=hotel["timezone"])
+                    + upload + laundry, subtitle="%s · %s" % (
+                        hotel["name"], human_dates(day)))
 
 
 def _laundry_block(req, day):
@@ -1339,7 +1343,7 @@ def page_reports(req):
                          if row.get("value") == reports.NO_DATA)
             hist_rows.append([
                 "%s — %s" % (esc(r["period_from"]), esc(r["period_to"])),
-                esc(r["created_at"][:16].replace("T", " ")),
+                esc(clock.human(conn, acc["hotel_id"], r["created_at"])),
                 pill(_("%d rows no data") % nodata, "amber") if nodata
                 else pill(_("all rows filled"), "green"),
                 '<a class="btn small" href="/reports/file/%d">%s</a>'
@@ -1757,9 +1761,8 @@ def page_incidents(req):
                    ' <button class="btn small navy" type="submit">%s</button>'
                    '</form>' % (csrf_field(acc), i["id"],
                                 esc(_("action taken")), esc(_("Resolve"))))
-        out.append([esc(clock.to_local(conn, acc["hotel_id"],
-                                       i["occurred_at"]).strftime(
-                                           "%Y-%m-%d %H:%M")),
+        out.append([esc(clock.human(conn, acc["hotel_id"],
+                                    i["occurred_at"])),
                     pill(_(i["severity"].title()), {
                         "low": "gray", "medium": "amber",
                         "high": "red"}[i["severity"]]),
@@ -1835,9 +1838,8 @@ def page_rounds(req):
     for run in runs:
         res = json.loads(run["results"])
         issues = [k for k, v in res.items() if v == "issue"]
-        run_rows.append([esc(clock.to_local(conn, acc["hotel_id"],
-                                            run["performed_at"]).strftime(
-                                                "%Y-%m-%d %H:%M")),
+        run_rows.append([esc(clock.human(conn, acc["hotel_id"],
+                                         run["performed_at"])),
                          esc(run["route_name"]), esc(run["performer"]),
                          pill(_("%d issues") % len(issues), "red") if issues
                          else pill(_("all OK"), "green"),
@@ -1955,7 +1957,7 @@ def page_payroll(req):
     summary = table([_("Employee"), _("Role"), _("Shifts"), _("Hours"),
                      _("Rate"), _("Pay")], [
         [esc(p["name"]), esc(roles_mod.title(p["role"])), esc(p["shifts"]),
-         esc(p["hours"]), "%.2f" % (p["rate"] or 0), "%.2f" % p["pay"]]
+         "%.1f" % p["hours"], "%.2f" % (p["rate"] or 0), "{:,.2f}".format(p["pay"])]
         for p in people])
     detail = table([_("Date"), _("Employee"), _("Start"), _("End"),
                     _("Break"), _("Hours"), ""], [

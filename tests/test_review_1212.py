@@ -128,3 +128,25 @@ class DesktopHelpTest(unittest.TestCase):
                              helptips.LABELS["Rooms cleaned"][1])
         finally:
             i18n.set_lang("en")
+
+
+class DemoHotelsGuardTest(unittest.TestCase):
+    """12.12: five named demo hotels may be simulated; a name that is
+    merely close to one of them never is."""
+
+    def test_named_demo_hotels_only(self):
+        from bellmanboard import demosim
+        conn, ids = make_fixture()
+        try:
+            hid = ids["hotel"]
+            conn.execute("UPDATE hotels SET name=? WHERE id=?",
+                         ("Demo Harbour Inn", hid))
+            self.assertEqual(demosim.guard(conn, hid)["id"], hid)
+            for name in ("Demo Harbour Inn ", "demo harbour inn",
+                         "Harbour Inn"):
+                conn.execute("UPDATE hotels SET name=? WHERE id=?",
+                             (name, hid))
+                with self.assertRaises(demosim.SimRefused):
+                    demosim.guard(conn, hid)
+        finally:
+            conn.close()

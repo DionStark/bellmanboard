@@ -304,16 +304,29 @@ def page_staff(req):
                 % (csrf_field(acc), p["id"], esc(p["phone"]), esc(_("Phone")),
                    esc(p["hourly_rate"]), esc(_("hourly rate")),
                    esc(_("Save"))))
+        # the four edit forms fold under one Edit button per person
+        # (review 12.12: a row of selects, inputs and five buttons per
+        # person made the staff list hard to read)
+        edit = ""
+        if acts:
+            edit = ('<details class="row-edit"><summary class="btn small">'
+                    '%s</summary><div class="row-edit-body">'
+                    '<div><b>%s</b>%s</div><div><b>%s</b>%s</div>'
+                    '<div><b>%s</b>%s</div><div>%s</div></div></details>'
+                    % (esc(_("Edit")), esc(_("Role")), acts[0],
+                       esc(_("Phone and hourly rate")), acts[3],
+                       esc(_("New temporary password")), acts[2], acts[1]))
         rows.append(['<span class="pill" style="background:%s;color:#fff">'
                      '&nbsp;</span> %s' % (esc(p["color"]),
                                            esc(p["full_name"])),
                      esc(roles_mod.title(p["role"])),
                      esc(p["email"] or p["username"] or ""),
+                     esc(p["phone"] or ""),
                      pill(_("active") if p["active"] else _("blocked"),
                           "green" if p["active"] else "gray"),
-                     "".join(acts)])
-    body = card(table([_("Name"), _("Role"), _("Sign-in"), _("Status"), "",
-                       ""], rows), _("People"))
+                     edit])
+    body = card(table([_("Name"), _("Role"), _("Sign-in"), _("Phone"),
+                       _("Status"), ""], rows), _("People"))
     if manage:
         body += card(
             '<form method="post" action="/staff/create"><div class="grid '

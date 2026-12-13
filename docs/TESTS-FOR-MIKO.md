@@ -205,3 +205,11 @@ hotel, docs/TASK-MIKO-DEMO.md.
       dark bubble after ~0.4 s. Same in French. On a phone no bubbles and
       the bottom bar is unchanged (Today, Rooms, Photos, Repairs, More).
       Missing text for a label = add it to bellmanboard/helptips.py.
+- [ ] 12.12 night (Claude): five demo hotels -- see docs/TASK-MIKO-DEMO5.md.
+      Design pass: one date style everywhere ("7 Dec 17:20", year only if
+      not this year, never broken over two lines); columns empty in every
+      row are hidden; phone tables are two-column cards; sections with
+      more than four pages show the open page + "More ▾" on a phone;
+      Staff edits fold under one Edit button per person; hover bubbles now
+      also on action buttons, form fields (small "i") and the card titles
+      of every working page. Check on real devices; report, do not fix.

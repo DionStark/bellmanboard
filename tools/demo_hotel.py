@@ -11,7 +11,7 @@
     python3 tools/demo_hotel.py status    --db <db> --hotel-id 1
 
 The engine and its guard are bellmanboard/demosim.py: the id must be
-named AND the hotel must be called "Audit Test Hotel" letter for
+named AND the hotel must be called one of demosim.DEMO_HOTEL_NAMES letter for
 letter, or every command refuses.  Seeding rebuilds the test hotel's
 operational history clean the first time (accounts, roles, rooms and
 catalogues stay), so it wants the long flag above and a backup taken

@@ -104,7 +104,7 @@ def _hm(conn, acc, iso_text):
     today = services.today(conn, acc)
     hm = local.strftime("%H:%M")
     return hm if local.date().isoformat() == today else \
-        local.strftime("%d.%m ") + hm
+        clock.human(conn, acc["hotel_id"], iso_text)
 
 
 def _tile(href, icon, label, n=None, sub="", hot=False):

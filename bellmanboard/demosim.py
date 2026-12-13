@@ -48,6 +48,12 @@ from . import services, staffing, stock
 from . import roles as roles_mod
 
 TEST_HOTEL_NAME = "Audit Test Hotel"
+# owner, 12.12: five demo hotels on one server to see how the platform
+# carries a small chain.  Still names, letter for letter -- never a
+# pattern, so a real hotel can never match by accident.
+DEMO_HOTEL_NAMES = (TEST_HOTEL_NAME, "Demo Harbour Inn",
+                    "Demo Grand Central", "Demo Lakeside Resort",
+                    "Demo Airport Suites", "Demo Old Town Boutique")
 SIM_VERSION = 1
 PHOTO_KEEP_DAYS = services.PHOTO_KEEP_DAYS
 
@@ -141,11 +147,11 @@ def guard(conn, hotel_id):
                          (int(hotel_id),)).fetchone()
     if hotel is None:
         raise SimRefused("no hotel with id %s" % hotel_id)
-    if hotel["name"] != TEST_HOTEL_NAME:
+    if hotel["name"] not in DEMO_HOTEL_NAMES:
         raise SimRefused(
-            "refusing: hotel %d is %r, not %r -- the simulation only "
-            "ever touches the test hotel"
-            % (hotel["id"], hotel["name"], TEST_HOTEL_NAME))
+            "refusing: hotel %d is %r, not one of %s -- the simulation "
+            "only ever touches the demo hotels"
+            % (hotel["id"], hotel["name"], ", ".join(DEMO_HOTEL_NAMES)))
     return hotel
 
 
@@ -2206,7 +2212,8 @@ def run_due(conn, storage):
     total = 0
     for row in conn.execute(
             "SELECT s.hotel_id FROM demo_sim s JOIN hotels h ON "
-            "h.id=s.hotel_id WHERE s.enabled=1 AND h.name=?",
-            (TEST_HOTEL_NAME,)).fetchall():
+            "h.id=s.hotel_id WHERE s.enabled=1 AND h.name IN (%s)"
+            % ",".join("?" * len(DEMO_HOTEL_NAMES)),
+            DEMO_HOTEL_NAMES).fetchall():
         total += tick_hotel(conn, row["hotel_id"], storage)
     return total

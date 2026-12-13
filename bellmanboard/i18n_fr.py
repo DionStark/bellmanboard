@@ -2157,6 +2157,8 @@ FR_EXTRA.update({
     "Earlier days": "Jours précédents",
     "Show more": "Afficher plus",
     "Summary": "Résumé", "Details": "Détails",
+    "Phone and hourly rate": "Téléphone et taux horaire",
+    "New temporary password": "Nouveau mot de passe temporaire",
     "Shift log": "Journal du quart", "Work now": "Travail du jour",
     "Supplies and people": "Stock et équipe", "Analysis": "Analyse",
     "Setup": "Réglages",

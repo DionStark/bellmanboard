@@ -97,15 +97,25 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+td.nw{white-space:nowrap}
+.row-edit summary{list-style:none;cursor:pointer}
+.row-edit summary::-webkit-details-marker{display:none}
+.row-edit[open] summary{background:var(--navy);color:#fff;border-color:var(--navy)}
+.row-edit-body{display:grid;gap:10px;margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#f8fafd;min-width:260px}
+.row-edit-body b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:600}
+.row-edit-body form.inline{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .tabs-more{display:none}
 [data-tip]::after{display:none}
 .tip-i{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border-radius:50%;border:1px solid #b9c4d6;color:#7d8aa3;font:600 10px/1 Georgia,serif;font-style:italic;vertical-align:2px}
 @media (hover:hover) and (min-width:861px){
 [data-tip]{position:relative}
-.card-head[data-tip]{cursor:help}
+.card-head[data-tip],label[data-tip]{cursor:help}
+label[data-tip]{display:inline-block !important}
 [data-tip]::after{display:block;content:attr(data-tip);position:absolute;z-index:60;top:calc(100% + 6px);left:0;width:max-content;max-width:280px;padding:8px 11px;border-radius:8px;background:#14234a;color:#fff;font:500 12.5px/1.45 inherit;font-family:inherit;letter-spacing:0;text-transform:none;text-align:left;white-space:normal;box-shadow:0 6px 20px rgba(13,33,73,.28);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease 0s,visibility 0s linear .12s}
 [data-tip]:hover::after{opacity:1;visibility:visible;transition:opacity .15s ease .4s,visibility 0s linear .4s}
 [data-tip-at="end"]::after{left:auto;right:0}
+.view-head [data-tip]::after,td:last-child [data-tip]::after,td:nth-last-child(2) [data-tip]::after,.q-actions [data-tip]::after{left:auto;right:0}
+.main{overflow-x:hidden}
 [data-tip-at="block"]::after,.bb-kpi[data-tip]::after{max-width:min(320px,100%)}
 .sidebar [data-tip]::after{max-width:196px;left:8px}
 div.bb-kpis{overflow:visible}div.bb-kpi{background:transparent}
@@ -177,6 +187,8 @@ form{max-width:100%}
 table:not(.keep-table),table:not(.keep-table)>tbody,table:not(.keep-table)>tbody>tr,table:not(.keep-table)>tbody>tr>td{display:block;width:100%}
 table:not(.keep-table)>thead{display:none}
 table:not(.keep-table)>tbody>tr{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 10px;background:var(--panel,#fff)}
+table.cards>tbody>tr{display:grid !important;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 14px}
+table.cards>tbody>tr>td:first-child,table.cards>tbody>tr>td.wide{grid-column:1/-1}
 table:not(.keep-table)>tbody>tr>td{border:0 !important;padding:3px 0 !important;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;overflow-wrap:anywhere}
 table:not(.keep-table)>tbody>tr>td:empty{display:none}
 table:not(.keep-table)>tbody>tr>td[data-label]::before{content:attr(data-label);flex:0 0 100%;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--faint,#8a94a6)}
@@ -713,7 +725,9 @@ def section_tabs(account, groups, group, page, period=""):
         # on a phone a long row (Statistics has eight) filled the
         # screen before the first number: the first three and the open
         # one stay, the rest fold under More (owner remark, 12.12)
-        far = i >= PHONE_TABS and not on and len(group[3]) > PHONE_TABS + 1
+        # 12.12 late: past four pages a phone shows the open page and
+        # More -- always one row, never a half-wrapped second line
+        far = not on and len(group[3]) > PHONE_TABS
         tabs.append('<a class="%s" href="%s"%s>%s</a>' % (
             " ".join(c for c in ("on" if on else "", "far" if far else "")
                      if c), esc(href), helptips.attr(helptips.tab(path)),
@@ -728,7 +742,7 @@ def section_tabs(account, groups, group, page, period=""):
             % (esc(_(group[0])), "".join(tabs), more))
 
 
-PHONE_TABS = 3
+PHONE_TABS = 4
 
 
 # Files of the phone app, served without signing in.
@@ -963,7 +977,10 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         kind, text = flash
         flash_html = '<div class="flash %s">%s</div>' % (
             "err" if kind == "err" else "ok", esc(text))
-    sub = '<p>%s</p>' % esc(subtitle) if subtitle else ""
+    body = tip_buttons(body)
+    head_actions = tip_buttons(head_actions)
+    title = human_dates(title)
+    sub = '<p>%s</p>' % esc(human_dates(subtitle)) if subtitle else ""
     brand_sub = _("Platform administration") if account and \
         not account["hotel_id"] else _("Hotel operations panel")
     return (
@@ -1045,14 +1062,37 @@ def options(items, selected=None, blank=None):
 
 def field(label, inner, help_text=""):
     h = '<div class="help">%s</div>' % esc(help_text) if help_text else ""
-    return '<div class="field"><label>%s</label>%s%s</div>' % (
-        esc(label), inner, h)
+    tip = helptips.field(label)
+    return '<div class="field"><label%s>%s%s</label>%s%s</div>' % (
+        helptips.attr(tip), esc(label),
+        ' <i class="tip-i" aria-hidden="true">i</i>' if tip else "",
+        inner, h)
+
+
+_BTN = re.compile(r'<(button|a)\b((?:(?!data-tip)[^>])*)>([^<>]{2,60})</\1>')
+
+
+def tip_buttons(html_text):
+    """Action buttons explain themselves on hover (12.12): a button or
+    a button-styled link whose words are in helptips.BUTTONS gets the
+    bubble -- one pass over the page, no change at every call site."""
+    def put(m):
+        tag, attrs, label = m.groups()
+        if tag == "a" and 'class="btn' not in attrs:
+            return m.group(0)
+        tip = helptips.button(html.unescape(label.strip()))
+        if not tip:
+            return m.group(0)
+        return "<%s%s%s>%s</%s>" % (tag, attrs, helptips.attr(tip), label,
+                                    tag)
+    return _BTN.sub(put, html_text)
 
 
 def card(inner, title="", sub="", extra_cls=""):
     head = ""
     if title:
         help_text = helptips.tip(title)
+        title, sub = human_dates(title), human_dates(sub)
         head = '<h3>%s%s</h3>' % (esc(title), ' <i class="tip-i" aria-hidden'
                                   '="true">i</i>' if help_text else "")
         if sub:
@@ -1063,20 +1103,72 @@ def card(inner, title="", sub="", extra_cls=""):
         extra_cls, head, inner)
 
 
+_ISO_CELL = re.compile(r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$")
+_EMPTY_CELL = ("", "—", "-", "&mdash;")
+_TAGS = re.compile(r"<[^>]+>")
+_CONTROLS = re.compile(r"<(form|details|input|select|textarea|button)\b|"
+                       r'class="btn')
+
+
+_ISO_IN_TEXT = re.compile(r"(?<![\d-])(\d{4}-\d{2}-\d{2})(?![\d:T])")
+
+
+def human_dates(text):
+    """'2026-11-09 — 2026-12-08' -> '9 Nov — 8 Dec' in titles, subtitles
+    and card heads (review 12.12: ISO dates read like code)."""
+    if not text:
+        return text
+    return _ISO_IN_TEXT.sub(lambda m: clock.human(None, None, m.group(1)),
+                            str(text))
+
+
+def _cell(c):
+    """A bare ISO date or 'date time' cell reads as '7 Dec' / '7 Dec
+    17:20' and never wraps (review 12.12: four date styles in one
+    panel, and dates broken over two lines in narrow columns)."""
+    text = str(c)
+    if _ISO_CELL.match(text):
+        when = clock.human(None, None, text.replace(" ", "T"))
+        return when, ' class="nw"'
+    # on a phone a row is a card of two columns; a long text or a cell
+    # with controls takes the whole width
+    plain = _TAGS.sub("", text)
+    if len(plain) > 30 or _CONTROLS.search(text):
+        return c, ' class="wide"'
+    return c, ""
+
+
 def table(headers, rows, empty=None):
     if not rows:
         return '<div class="empty-note">%s</div>' % esc(
             empty or _("Nothing here yet."))
+    # a column that is empty in every row says nothing: it is left out
+    # (review 12.12: "Category —" down a whole stock list)
+    keep = [i for i in range(len(headers))
+            if len(rows) < 3 or any(
+                i < len(r) and str(r[i]).strip() not in _EMPTY_CELL
+                for r in rows)]
+    if len(keep) < len(headers):
+        width = len(headers)
+        headers = [headers[i] for i in keep]
+        rows = [[r[i] for i in keep if i < len(r)] + list(r[width:])
+                for r in rows]
     head = "".join('<th>%s</th>' % esc(h) for h in headers)
     # data-label: on a phone each row becomes a card and every cell shows
     # its column name (owner, 09.12: no sideways scrolling anywhere)
     labels = [esc(h) for h in headers]
-    body = "".join('<tr>%s</tr>' % "".join(
-        '<td%s>%s</td>' % ((' data-label="%s"' % labels[i])
-                           if i < len(labels) and labels[i] else "", c)
-        for i, c in enumerate(r)) for r in rows)
-    return ('<div class="table-wrap"><table><thead><tr>%s</tr></thead>'
-            '<tbody>%s</tbody></table></div>' % (head, body))
+    out = []
+    for r in rows:
+        cells = []
+        for i, c in enumerate(r):
+            c, cls = _cell(c)
+            cells.append('<td%s%s>%s</td>' % (
+                (' data-label="%s"' % labels[i])
+                if i < len(labels) and labels[i] else "", cls, c))
+        out.append('<tr>%s</tr>' % "".join(cells))
+    return ('<div class="table-wrap"><table class="cards"><thead><tr>%s'
+            '</tr></thead><tbody>%s</tbody></table></div>'
+            % (head, "".join(out)))
 
 
 def pill(text, colour="gray"):

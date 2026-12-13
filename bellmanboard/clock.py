@@ -117,6 +117,46 @@ def local_hm(conn, hotel_id, stamp):
     return dt.strftime("%H:%M") if dt else ""
 
 
+_MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+        "Oct", "Nov", "Dec")
+
+
+def human(conn, hotel_id, stamp, time=True, today_word=False):
+    """One way to show a moment everywhere in the hotel's pages (review
+    12.12: the panel mixed '2026-12-07 17:20', '07.12 17:20' and a UTC
+    date beside a local time).  Hotel-local: '7 Dec 17:20', the year
+    only when it is not this year, and with today_word 'Today 17:20'.
+    A plain date ('2026-12-07') gives '7 Dec'."""
+    from .i18n import _
+    if not stamp:
+        return ""
+    text = str(stamp)
+    if len(text) == 10:
+        try:
+            d = datetime.fromisoformat(text).date()
+        except ValueError:
+            return text
+        local, time = None, False
+    else:
+        local = to_local(conn, hotel_id, text) if hotel_id else None
+        if local is None:
+            try:
+                local = datetime.fromisoformat(text)
+            except ValueError:
+                return text
+        d = local.date()
+    now = hotel_now(conn, hotel_id) if hotel_id else now_utc()
+    if today_word and d == now.date():
+        out = _("Today")
+    else:
+        out = "%d\u00a0%s" % (d.day, _(_MON[d.month - 1]))
+        if d.year != now.year:
+            out += "\u00a0%d" % d.year
+    if time and local is not None:
+        out += "\u00a0" + local.strftime("%H:%M")   # never broken apart
+    return out
+
+
 def minutes_between(start, end):
     if not start or not end:
         return None
