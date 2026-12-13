@@ -97,6 +97,23 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+body.invite{background:#eef1f6}
+.invite-wrap{max-width:460px;margin:24px auto;padding:0 16px}
+.invite-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;font-size:13px}
+.invite-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 24px;text-align:center;box-shadow:var(--shadow)}
+.invite-head{display:flex;align-items:center;gap:10px;text-align:left;margin-bottom:14px}
+.invite-hotel{font-weight:700;color:var(--navy)}
+.invite-card h1{font-size:24px;margin:6px 0 2px;color:var(--navy)}
+.invite-role{color:var(--muted);margin-bottom:10px}
+.invite-qr svg{width:240px;height:240px;max-width:100%}
+.invite-steps{text-align:left;margin:10px auto;padding-left:20px;max-width:320px;line-height:1.5}
+.invite-login{display:inline-flex;gap:8px;align-items:baseline;background:#f3f6fb;border-radius:10px;padding:8px 14px;margin:6px 0}
+.invite-login span{color:var(--muted);font-size:13px}
+.invite-login b{font-size:17px;color:var(--navy)}
+.invite-foot{color:var(--muted);font-size:12.5px;margin-top:8px}
+.invite-link{margin-top:14px;text-align:left;font-size:12.5px;color:var(--muted)}
+.invite-link input{width:100%;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:8px;font-size:12px}
+@media print{body.invite{background:#fff}.no-print{display:none !important}.invite-card{box-shadow:none;border:1px solid #999}}
 td.nw{white-space:nowrap}
 .row-edit summary{list-style:none;cursor:pointer}
 .row-edit summary::-webkit-details-marker{display:none}

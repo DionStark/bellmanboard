@@ -164,7 +164,10 @@ def create_account(conn, *, email, full_name, role, password=None,
              full_name.strip()[:120], role,
              pw_hash, 1 if must_change else 0, float(hourly_rate or 0),
              color, lang, _iso(_now()), created_by))
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as exc:
+        if "phone" in str(exc):
+            raise ValueError("another person of this hotel already has "
+                             "this phone number")
         raise ValueError("an account with this e-mail or login exists")
     conn.execute(
         "INSERT INTO account_security(account_id, session_version) "
@@ -407,6 +410,36 @@ def create_password_reset(conn, email):
                            _iso(_now() + timedelta(hours=RESET_HOURS))))
     conn.commit()
     return token
+
+
+INVITE_DAYS = 7
+
+
+def create_invite(conn, account_id):
+    """A one-time first-sign-in link for a staff invitation card (owner,
+    12.12): the person scans it and chooses her own password.  Seven
+    days, one use; a new card cancels every earlier card or reset link
+    of the same person.  Returns (token, expires_at)."""
+    now = _iso(_now())
+    conn.execute("UPDATE password_resets SET used_at=? WHERE account_id=? "
+                 "AND used_at=''", (now, account_id))
+    token = secrets.token_urlsafe(24)
+    expires = _iso(_now() + timedelta(days=INVITE_DAYS))
+    conn.execute(
+        "INSERT INTO password_resets(token, account_id, expires_at) "
+        "VALUES (?,?,?)", (_sha(token), account_id, expires))
+    conn.commit()
+    return token, expires
+
+
+def invite_account(conn, token):
+    """The active account a still-valid link belongs to, or None."""
+    row = conn.execute(
+        "SELECT a.* FROM password_resets p JOIN accounts a ON "
+        "a.id=p.account_id WHERE p.token=? AND p.used_at='' AND "
+        "p.expires_at>? AND a.active=1",
+        (_sha(token or ""), _iso(_now()))).fetchone()
+    return row
 
 
 def consume_password_reset(conn, token, new_password):

@@ -2,18 +2,19 @@
 the Operator console and the read-only API."""
 import re
 import json
+import secrets
 import os
 import urllib.parse
 
 from . import (auth, clock, integrations, mailer, opsconsole, pms,
                pushpages, services)
-from . import hotelcheck, hotelinfo, xlsxio
+from . import hotelcheck, hotelinfo, invites, qr, xlsxio
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, auth_card, back_button, card,
                   csrf_field, esc,
-                  field, home_for, options, pill, post_button, table,
-                  SESSION_COOKIE)
+                  bare_page, field, home_for, options, pill, post_button,
+                  table, SESSION_COOKIE)
 
 TIMEZONES = ["America/Vancouver", "America/Edmonton", "America/Regina",
              "America/Winnipeg", "America/Toronto", "America/Halifax",
@@ -309,11 +310,18 @@ def page_staff(req):
         # person made the staff list hard to read)
         edit = ""
         if acts:
+            card_btn = (
+                '<form method="post" action="/staff/invite" class="inline" '
+                'target="_blank">%s<input type="hidden" name="id" value="%d">'
+                '<button class="btn small navy" type="submit">%s</button>'
+                '</form>' % (csrf_field(acc), p["id"],
+                             esc(_("Access card (QR)")))) \
+                if p["active"] else ""
             edit = ('<details class="row-edit"><summary class="btn small">'
-                    '%s</summary><div class="row-edit-body">'
+                    '%s</summary><div class="row-edit-body">%s'
                     '<div><b>%s</b>%s</div><div><b>%s</b>%s</div>'
                     '<div><b>%s</b>%s</div><div>%s</div></div></details>'
-                    % (esc(_("Edit")), esc(_("Role")), acts[0],
+                    % (esc(_("Edit")), card_btn, esc(_("Role")), acts[0],
                        esc(_("Phone and hourly rate")), acts[3],
                        esc(_("New temporary password")), acts[2], acts[1]))
         rows.append(['<span class="pill" style="background:%s;color:#fff">'
@@ -342,9 +350,11 @@ def page_staff(req):
                      'autocapitalize="none" spellcheck="false" '
                      'placeholder="maria.lopez">',
                      _("For staff without e-mail, such as housekeepers.")),
-               field(_("Temporary password"), '<input type="password" '
-                     'name="password" minlength="10" required>',
-                     _("The person changes it at first sign-in.")),
+               field(_("Temporary password (optional)"),
+                     '<input type="password" name="password" '
+                     'minlength="10" autocomplete="new-password">',
+                     _("Leave empty: you get an access card with a QR code "
+                       "and the person chooses her own password.")),
                field(_("Phone (optional)"), '<input name="phone" '
                      'inputmode="tel">'),
                field(_("Hourly rate"), '<input type="number" step="0.01" '
@@ -354,14 +364,106 @@ def page_staff(req):
 
 
 def act_staff_create(req):
-    services.create_staff(req.conn, req.account, full_name=req.f("name"),
-                          role=req.f("role"), email=req.f("email"),
-                          phone=req.f("phone"), password=req.f("password"),
-                          hourly_rate=req.f("rate") or 0,
-                          username=req.f("username"))
+    password = req.f("password")
+    pid = services.create_staff(
+        req.conn, req.account, full_name=req.f("name"), role=req.f("role"),
+        email=req.f("email"), phone=req.f("phone"),
+        # no password typed: nobody knows the first one, the QR card
+        # lets the person choose hers (owner, 12.12)
+        password=password or secrets.token_urlsafe(18),
+        hourly_rate=req.f("rate") or 0, username=req.f("username"))
     req.audit("staff_created", target=req.f("email") or req.f("username"),
               detail=req.f("role"))
+    if not password:
+        return _invite_card(req, pid)
     raise Redirect("/staff", ("ok", _("Saved.")))
+
+
+def act_staff_invite(req):
+    return _invite_card(req, int(req.f("id")))
+
+
+def _invite_card(req, person_id):
+    """A printable access card: one person, one QR code, one use, seven
+    days.  The GM prints it, shows it on the screen or sends its link;
+    the person scans it and chooses a password -- nobody reads one out
+    loud (owner, 12.12).  The phone has the same card at /m/staff."""
+    d = invites.make(req, person_id)
+    body = (
+        '<div class="invite-wrap"><div class="invite-tools no-print">'
+        '<a class="btn small" href="/staff">← %s</a><span class="muted">%s'
+        '</span></div><div class="invite-card"><div class="invite-head">'
+        '<div class="monogram">BB</div><div><div class="invite-hotel">%s'
+        '</div><div class="muted">BellmanBoard</div></div></div>'
+        '<h1>%s</h1><div class="invite-role">%s</div>'
+        '<div class="invite-qr">%s</div>'
+        '<ol class="invite-steps"><li>%s</li><li>%s</li><li>%s</li></ol>'
+        '<div class="invite-login"><span>%s</span><b>%s</b></div>'
+        '<div class="invite-foot">%s</div>'
+        '<div class="invite-link no-print"><span>%s</span><input readonly '
+        'value="%s"></div></div></div>'
+        % (esc(_("Staff")),
+           esc(_("Print this page, show it on the screen, or send the "
+                 "link below.")),
+           esc(d["hotel"]), esc(d["person"]["full_name"]), esc(d["role"]),
+           qr.svg(d["url"], 240),
+           esc(_("Open the camera on your phone and point it at the code.")),
+           esc(_("Tap the link that appears.")),
+           esc(_("Choose your password -- you are in.")),
+           esc(_("Your login")), esc(d["login"]),
+           esc(_("One use only. Valid until %s. A new card cancels this "
+                 "one.") % d["until"]),
+           esc(_("Link to send")), esc(d["url"])))
+    return Response(bare_page(_("Access card"), body, body_class="invite"),
+                    headers={"Cache-Control": "no-store",
+                             "Referrer-Policy": "no-referrer"})
+
+
+def page_welcome(req):
+    token = req.query.get("t", "")[:100]
+    person = auth.invite_account(req.conn, token)
+    if person is None:
+        return auth_card(_("This card no longer works"), '<p>%s</p>' % esc(
+            _("It was used already, it is older than seven days, or a "
+              "newer card replaced it. Ask your manager for a new card.")))
+    hotel = req.conn.execute("SELECT name FROM hotels WHERE id=?",
+                             (person["hotel_id"],)).fetchone()
+    inner = (
+        '<p>%s</p><div class="invite-login" style="margin:0 0 14px"><span>'
+        '%s</span><b>%s</b></div><form method="post" action="/welcome">'
+        '<input type="hidden" name="t" value="%s">%s%s<button class="btn '
+        'gold wide" type="submit">%s</button></form>'
+        % (esc(_("%s · %s") % (hotel["name"] if hotel else "",
+                               roles_mod.title(person["role"]))),
+           esc(_("Your login")),
+           esc(person["username"] or person["email"] or ""), esc(token),
+           field(_("Choose a password"), '<input type="password" name='
+                 '"password" autocomplete="new-password" minlength="10" '
+                 'required>', _("At least 10 characters.")),
+           field(_("Once more"), '<input type="password" name="again" '
+                 'autocomplete="new-password" minlength="10" required>'),
+           esc(_("Save and sign in"))))
+    return auth_card(_("Welcome, %s") % person["full_name"], inner,
+                     req.query.get("err"))
+
+
+def act_welcome(req):
+    token = req.f("t")[:100]
+    back = "/welcome?t=%s&err=" % urllib.parse.quote(token)
+    if req.f("password") != req.f("again"):
+        raise Redirect(back + urllib.parse.quote(
+            _("The two passwords are not the same.")))
+    person = auth.invite_account(req.conn, token)
+    try:
+        if person is None:
+            raise PermissionError(_("This card no longer works."))
+        auth.consume_password_reset(req.conn, token, req.f("password"))
+    except (PermissionError, ValueError) as exc:
+        raise Redirect(back + urllib.parse.quote(str(exc)))
+    account = req.conn.execute("SELECT * FROM accounts WHERE id=?",
+                               (person["id"],)).fetchone()
+    auth.audit(req.conn, account, "invite_used", ip=req.ip)
+    _start_session(req, account)
 
 
 def act_staff_role(req):
@@ -2033,6 +2135,9 @@ def register(app):
     app.add(P, "/profile/lang", "AUTH", act_lang)
     app.add(G, "/staff", "HOTEL:staff.view", page_staff)
     app.add(P, "/staff/create", "HOTEL:staff.manage", act_staff_create)
+    app.add(P, "/staff/invite", "HOTEL:staff.manage", act_staff_invite)
+    app.add(G, "/welcome", "AUTH", page_welcome, public=True)
+    app.add(P, "/welcome", "AUTH", act_welcome, public=True)
     app.add(P, "/staff/role", "HOTEL:staff.manage", act_staff_role)
     app.add(P, "/staff/active", "HOTEL:staff.manage", act_staff_active)
     app.add(P, "/staff/password", "HOTEL:staff.manage", act_staff_password)

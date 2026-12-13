@@ -98,7 +98,7 @@ h1{margin:0;font-size:26px;line-height:1.25;color:#0d2149}
 .file{position:relative;overflow:hidden}
 .file input{position:absolute;inset:0;opacity:0;font-size:200px;cursor:pointer}
 label{font-weight:600}
-input[type=text],textarea{width:100%;min-height:52px;border:1.5px solid #dbe1ec;border-radius:10px;padding:12px 14px;font:inherit;font-size:17px;color:#1b2a47}
+input[type=text],input[type=email],input[type=tel],input[type=password],textarea{width:100%;min-height:52px;border:1.5px solid #dbe1ec;border-radius:10px;padding:12px 14px;font:inherit;font-size:17px;color:#1b2a47}
 .lang{display:flex;gap:8px}.lang .btn{min-height:48px;font-size:16px}
 .a2hs{font-size:14px}
 @media (display-mode: standalone){.a2hs{display:none}}

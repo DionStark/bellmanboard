@@ -213,3 +213,12 @@ hotel, docs/TASK-MIKO-DEMO.md.
       Staff edits fold under one Edit button per person; hover bubbles now
       also on action buttons, form fields (small "i") and the card titles
       of every working page. Check on real devices; report, do not fix.
+- [ ] 12.12 night (Claude): staff access by QR. On the GM's phone: /m →
+      Team access → New person + QR card (name, role, login) → the card
+      shows a QR; scan it with a second phone → Welcome page → choose a
+      password → lands in the app of her role (housekeeper /hk). Check:
+      the same card cannot be used twice; "Show the QR access card" on a
+      person makes a new one and the old stops working; SMS / WhatsApp /
+      e-mail buttons open with the link; panel /staff → Edit → Access card
+      (QR) prints on one page. Needs BB_PUBLIC_URL set on the server so
+      the QR carries the real address (https://...).

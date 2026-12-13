@@ -37,6 +37,8 @@ _MORE = {
     "hotel": '<path d="M4 21V4h11v17"/><path d="M15 9h5v12"/><path d="M8 8h3M8 12h3M8 16h3"/>',
     "pulse": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
     "send": '<path d="M4 12l16-8-6 16-2-7z"/>',
+    "team": '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18.5 14.8c1.4.8 2.2 2.6 2.5 5.2"/>',
+    "qr": '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h3v3h-3zM20 14v6h-6M17 20v.01"/>',
     "grid": '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
     "panel": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
 }
@@ -249,6 +251,9 @@ def page_home(req):
             fresh = reports_mod.inbox_count(conn, acc)
             tiles.append(_tile("/m/reports", "list", _("Reports"), fresh,
                                _("new for you"), hot=bool(fresh)))
+        if _can(acc, "staff.manage"):
+            tiles.append(_tile("/m/staff", "team", _("Team access"), None,
+                               _("QR cards for new people")))
         notes = services.unread_notifications(conn, acc)
         tiles.append(_tile("/m/notes", "bell", _("Notifications"),
                            len(notes), _("new"), hot=bool(notes)))
@@ -1580,8 +1585,138 @@ def panel_menu(req):
 
 # -------------------------------------------------------------- routes
 
+# ------------------------------------------------------------ team access
+
+def page_staff(req):
+    """The GM's phone: the team and a QR access card for anybody, new or
+    not (owner, 12.12: access is given from the mobile app)."""
+    acc, conn = req.account, req.conn
+    services.require_cap(acc, "staff.manage")
+    people = services.hotel_staff(conn, acc)
+    rows = "".join(_row("/m/staff/%d" % p["id"], esc(p["full_name"]),
+                        esc("%s · %s" % (roles_mod.title(p["role"]),
+                                         p["username"] or p["email"] or "")),
+                        "" if p["active"] else pill(_("blocked"), "gray"))
+                   for p in people if p["id"] != acc["id"])
+    body = ('<a class="btn gold" href="/m/staff/new">%s%s</a>'
+            '<div class="card">%s</div>'
+            % (mi("qr", 20), esc(_("New person + QR card")),
+               rows or _empty(_("Nobody yet."))))
+    return _screen(req, body, _("Team access"))
+
+
+def page_staff_new(req):
+    acc, conn = req.account, req.conn
+    services.require_cap(acc, "staff.manage")
+    enabled = set(services.hotel_enabled_roles(conn, acc["hotel_id"]))
+    roles = [(r, roles_mod.title(r))
+             for r in roles_mod.assignable_roles(acc["role"]) if r in enabled]
+    body = (
+        '<form method="post" action="/m/staff/new" class="card pad" style='
+        '"display:flex;flex-direction:column;gap:12px">%s%s%s%s%s%s'
+        '<button class="btn gold" type="submit">%s%s</button></form>'
+        '<p class="muted small">%s</p>'
+        % (csrf_field(acc),
+           field(_("Full name"), '<input type="text" name="name" required '
+                 'autocomplete="off">'),
+           field(_("Role"), '<select name="role" required>%s</select>'
+                 % options(roles, "HOUSEKEEPER")),
+           field(_("Login name"), '<input type="text" name="username" '
+                 'required autocapitalize="none" spellcheck="false" placeholder='
+                 '"maria.lopez">', _("Letters, digits, dots. Must be "
+                                    "unique.")),
+           field(_("E-mail (optional)"), '<input type="email" name='
+                 '"email">'),
+           field(_("Phone (optional)"), '<input type="tel" name="phone" '
+                 'inputmode="tel">', _("To send the card by SMS or WhatsApp.")),
+           mi("qr", 20), esc(_("Create and show the QR card")),
+           esc(_("Nobody needs a password from you: the person scans the "
+                 "card and chooses her own."))))
+    return _screen(req, body, _("New person"), back="/m/staff")
+
+
+def act_staff_new(req):
+    import secrets
+    pid = services.create_staff(
+        req.conn, req.account, full_name=req.f("name"), role=req.f("role"),
+        email=req.f("email"), phone=req.f("phone"),
+        password=secrets.token_urlsafe(18), username=req.f("username"))
+    req.audit("staff_created", target=req.f("username") or req.f("email"),
+              detail=req.f("role"))
+    return _staff_card(req, pid)
+
+
+def page_staff_person(req):
+    acc, conn = req.account, req.conn
+    services.require_cap(acc, "staff.manage")
+    p = services._person(conn, acc, req.int_param("id"))
+    rows = [(_("Role"), roles_mod.title(p["role"])),
+            (_("Login"), p["username"] or p["email"] or "—"),
+            (_("Phone"), p["phone"] or "—"),
+            (_("Status"), _("active") if p["active"] else _("blocked"))]
+    info = "".join('<div class="row" style="cursor:default"><span class="t">'
+                   '<span class="muted small" style="display:block">%s</span>'
+                   '%s</span></div>' % (esc(k), esc(v)) for k, v in rows)
+    act = ('<form method="post" action="/m/staff/card">%s<input type="hidden"'
+           ' name="id" value="%d"><button class="btn gold" type="submit" '
+           'style="width:100%%">%s%s</button></form><p class="muted small">'
+           '%s</p>' % (csrf_field(acc), p["id"], mi("qr", 20),
+                       esc(_("Show the QR access card")),
+                       esc(_("For a new phone, a forgotten password or a "
+                             "first sign-in. The old card stops working."))))\
+        if p["active"] else ""
+    return _screen(req, '<div class="card">%s</div>%s' % (info, act),
+                   p["full_name"], back="/m/staff")
+
+
+def act_staff_card(req):
+    return _staff_card(req, int(req.f("id")))
+
+
+def _staff_card(req, person_id):
+    """The card on the GM's screen: the person scans it right there, or
+    the GM sends the link by SMS, WhatsApp or e-mail."""
+    from . import invites, qr
+    d = invites.make(req, person_id)
+    share = "".join(
+        '<a class="btn" href="%s"%s>%s</a>' % (esc(href), extra, esc(label))
+        for href, label, extra in (
+            (d["sms"], _("SMS"), ""),
+            (d["whatsapp"], "WhatsApp", ' target="_blank" rel="noopener"'),
+            (d["mail"], _("E-mail"), "")) if href)
+    body = (
+        '<div class="card pad" style="text-align:center">'
+        '<div style="font-size:20px;font-weight:700">%s</div>'
+        '<div class="muted">%s · %s</div>'
+        '<div style="background:#fff;margin:14px auto 8px;max-width:300px">'
+        '%s</div><div class="muted small">%s</div>'
+        '<div style="margin-top:10px">%s <b>%s</b></div></div>'
+        '<div class="card pad"><div class="muted small" style="margin-bottom:'
+        '8px">%s</div><div class="two">%s</div><input readonly value="%s" '
+        'aria-label="%s" type="text" style="margin-top:10px;width:100%%;'
+        'font-size:13px">'
+        '</div><p class="muted small">%s</p>'
+        % (esc(d["person"]["full_name"]), esc(d["role"]), esc(d["hotel"]),
+           qr.svg(d["url"], 280),
+           esc(_("Let her point the phone camera at this screen.")),
+           esc(_("Login:")), esc(d["login"]),
+           esc(_("Or send the link")), share, esc(d["url"]),
+           esc(_("Link")),
+           esc(_("One use only. Valid until %s. A new card cancels this "
+                 "one.") % d["until"])))
+    return Response(_screen(req, body, _("Access card"), back="/m/staff"),
+                    headers={"Cache-Control": "no-store",
+                             "Referrer-Policy": "no-referrer"})
+
+
 def register(app):
     app.add(G, "/m", "AUTH", page_home)
+    app.add(G, "/m/staff", "HOTEL:staff.manage", page_staff)
+    app.add(G, "/m/staff/new", "HOTEL:staff.manage", page_staff_new)
+    app.add(P, "/m/staff/new", "HOTEL:staff.manage", act_staff_new)
+    app.add(G, r"/m/staff/(?P<id>\d+)", "HOTEL:staff.manage",
+            page_staff_person)
+    app.add(P, "/m/staff/card", "HOTEL:staff.manage", act_staff_card)
     app.add(G, "/me", "AUTH", page_me)
     app.add(G, "/menu", "AUTH", panel_menu)
     app.add(P, "/me/lang", "AUTH", act_me_lang)
