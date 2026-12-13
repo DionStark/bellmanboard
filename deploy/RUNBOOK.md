@@ -85,6 +85,71 @@ turn to "Accepted by mail server".
 4. `sudo systemctl restart bellmanboard`. Schema migrations run on start.
 Roll back: check out the previous release and restore the backup taken in step 1.
 
+## Moving to another server (no data lost, no settings lost)
+What people notice: for 10-20 minutes at night the app opens but does not
+save ("Short maintenance" on top); housekeepers' phones keep their photos
+and send them by themselves afterwards. Nobody signs in again: sessions,
+push subscriptions (the push key lives in the database) and every hotel
+setting move with the data, and the address stays the same.
+
+**What lives where** -- everything must arrive:
+- database + photos + reports: the `.bbk` export (checked file by file);
+- `env.production` (secret, public address, mail, push key if set): copied
+  by hand, compared by `migrate-import` by name and checksum (no secret is
+  ever written into the export);
+- `deploy/Caddyfile` (the domain), systemd units, the GitHub deploy key:
+  set up on the new server from this runbook ("First install").
+
+**A week before -- rehearsal (nothing changes for anyone):**
+```bash
+# old server
+sudo -u bellman python3 -m bellmanboard migrate-export --rehearsal \
+     --db ../data/bellmanboard.db --storage ../data/uploads \
+     --out /tmp/bb-rehearsal --env /opt/bellmanboard/env.production
+rsync -a /tmp/bb-rehearsal/ new-server:/tmp/bb-rehearsal/
+# new server (into a scratch folder, service not running)
+sudo -u bellman python3 -m bellmanboard migrate-import --from /tmp/bb-rehearsal \
+     --db /tmp/bb-try/bellmanboard.db --storage /tmp/bb-try/uploads \
+     --env /opt/bellmanboard/env.production
+```
+Every line must say OK. Note how long the export, copy and import took.
+
+**The day before:**
+1. Lower the DNS TTL of the app's address to 300 seconds.
+2. Tell people, on every page:
+   `python3 -m bellmanboard maintenance announce --db ../data/bellmanboard.db --message "Planned maintenance tonight 02:00-02:20: the app is read-only for a few minutes, nothing is lost."`
+3. New server: install the same app version (First install), copy
+   `env.production` (scp, chmod 600, owner bellman), install the Caddyfile
+   with the same domain. Do not start the service yet.
+
+**The move (night, quiet hours):**
+1. Old: `maintenance on` -- then wait 2 minutes.
+   `python3 -m bellmanboard maintenance on --db ../data/bellmanboard.db`
+2. Old: final export
+   `python3 -m bellmanboard migrate-export --db ../data/bellmanboard.db --storage ../data/uploads --out /opt/bellmanboard/move --env /opt/bellmanboard/env.production`
+   (it refuses unless maintenance is on: nothing may change after it).
+3. Copy: `rsync -a /opt/bellmanboard/move/ new-server:/opt/bellmanboard/move/`
+4. New: `python3 -m bellmanboard migrate-import --from ../move --db ../data/bellmanboard.db --storage ../data/uploads --env /opt/bellmanboard/env.production`
+   It checks the backup, restores it and then compares the new copy with
+   the old one table by table (row count and content), file by file, and
+   the settings. **Exit code 0 and every line OK -- only then go on.**
+   Any FAIL: do not switch; copy again (step 3) and repeat.
+5. New: `sudo systemctl start bellmanboard`; check it before the switch:
+   `curl --resolve app.example.com:443:<new-ip> https://app.example.com/login`
+   and sign in once from a laptop with the new IP in its hosts file.
+6. Switch the DNS record to the new server's IP. Caddy gets the TLS
+   certificate by itself within a minute.
+7. **Leave the old server in maintenance** for 48 hours (stale DNS shows
+   "Short maintenance"; phones keep photos until they reach the new
+   server). Then stop it; keep its data 14 days.
+8. Remove the notice is not needed on the new server (flags never travel).
+   Any time later: `migrate-verify --from ../move ...` repeats the proof
+   (before people start saving on the new server).
+
+**Way back:** before people save on the new server -- switch the DNS back
+and `maintenance off` on the old one; nothing was lost there. After that
+-- the same three commands in the other direction (new -> old).
+
 ## Health
 Operator console → System: database integrity, last backup, background
 jobs, PMS sync per hotel, webhook and mail queues, error rate. Every

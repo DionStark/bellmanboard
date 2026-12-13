@@ -230,3 +230,10 @@ hotel, docs/TASK-MIKO-DEMO.md.
       header while scrolling, zebra rows; charts show a green norm band and
       shaded weekends; turn the phone/computer to dark mode -- every screen
       must stay readable (report any white patch with a screenshot).
+- [ ] 13.12 (Claude): moving to another server -- deploy/RUNBOOK.md "Moving
+      to another server". Do the REHEARSAL on the test server: migrate-export
+      --rehearsal, copy, migrate-import into a scratch folder; every line OK;
+      write down the times. Also try: `maintenance announce` (yellow notice
+      on every page), `maintenance on` (pages open, saving shows "Short
+      maintenance", a housekeeper's photo waits on the phone and is sent
+      after `maintenance off`). Do NOT switch the real address.

@@ -212,6 +212,84 @@ def cmd_run_jobs(args):
     return 0
 
 
+def cmd_maintenance(args):
+    """Read-only mode for a move, or a planned-work notice on every page
+    (maintenance.py).  The flags live next to the database and never
+    travel in a backup."""
+    from . import maintenance
+    if args.action == "on":
+        maintenance.turn_on(args.db, args.message or "")
+        print("Maintenance ON: the app is read-only; phones keep their "
+              "photos and send them afterwards.")
+    elif args.action == "off":
+        maintenance.turn_off(args.db)
+        print("Maintenance OFF: saving works again.")
+    elif args.action == "announce":
+        maintenance.announce(args.db, args.message or "")
+        print("Notice %s." % ("shown on every page" if args.message
+                              else "removed"))
+    down, notice = maintenance.state(args.db)
+    print("Now: maintenance %s; notice: %s" % (
+        "ON" if down is not None else "off", notice or "none"))
+    return 0
+
+
+def cmd_migrate_export(args):
+    from . import migrate
+    try:
+        path, info = migrate.export(args.db, _storage(args), args.out,
+                                    args.env, rehearsal=args.rehearsal)
+    except (migrate.MigrationError, backup_mod.BackupError) as exc:
+        print("Export stopped: %s" % exc, file=sys.stderr)
+        return 2
+    tables = info["database"]["tables"]
+    print("Exported to %s:\n  %s (%d tables, %d rows, %d files)\n  %s"
+          % (args.out, info["bundle"], len(tables),
+             sum(t["rows"] for t in tables.values()), len(info["files"]),
+             os.path.basename(path)))
+    if not args.env:
+        print("Note: no --env given -- the settings outside the database "
+              "(mail, address, secret) will not be checked on the new "
+              "server.")
+    print("Next: copy this folder AND env.production to the new server "
+          "(scp/rsync), then run migrate-import there.")
+    return 0
+
+
+def cmd_migrate_import(args):
+    from . import migrate
+    try:
+        summary, lines = migrate.import_(args.source, args.db, _storage(args),
+                                         args.env, replace=args.replace)
+    except (migrate.MigrationError, backup_mod.BackupError) as exc:
+        print("Import stopped, nothing was changed: %s" % exc,
+              file=sys.stderr)
+        return 2
+    print(migrate.report_text(lines))
+    for what, path in summary["kept"].items():
+        print("Previous %s kept as %s" % (what, path))
+    if not migrate.passed(lines):
+        print("\nThe copy does NOT match. Do not switch the address; keep "
+              "the old server in maintenance and copy again.",
+              file=sys.stderr)
+        return 3
+    print("\nThe new server holds exactly the old server's data. Start the "
+          "service, check it, then switch the address.")
+    return 0
+
+
+def cmd_migrate_verify(args):
+    from . import migrate
+    try:
+        info, _bundle = migrate._load(args.source)
+    except migrate.MigrationError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    lines = migrate.compare(info, args.db, _storage(args), args.env)
+    print(migrate.report_text(lines))
+    return 0 if migrate.passed(lines) else 3
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="bellmanboard")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -248,6 +326,28 @@ def main(argv=None):
     p.add_argument("--storage", required=True)
     p.add_argument("--dir", default=None, help="backup folder")
     p.set_defaults(fn=cmd_cleanup)
+    p = sub.add_parser("maintenance",
+                       help="read-only mode for a move, or a notice")
+    p.add_argument("action", choices=("on", "off", "status", "announce"))
+    p.add_argument("--db", required=True)
+    p.add_argument("--message", default="")
+    p.set_defaults(fn=cmd_maintenance)
+    for name, fn in (("migrate-export", cmd_migrate_export),
+                     ("migrate-import", cmd_migrate_import),
+                     ("migrate-verify", cmd_migrate_verify)):
+        p = sub.add_parser(name)
+        p.add_argument("--db", required=True)
+        p.add_argument("--storage")
+        p.add_argument("--env", help="env.production (settings check)")
+        if name == "migrate-export":
+            p.add_argument("--out", required=True)
+            p.add_argument("--rehearsal", action="store_true",
+                           help="practice run without maintenance")
+        else:
+            p.add_argument("--from", dest="source", required=True)
+        if name == "migrate-import":
+            p.add_argument("--replace", action="store_true")
+        p.set_defaults(fn=fn)
     p = sub.add_parser("run-jobs")
     p.add_argument("--db", required=True)
     p.set_defaults(fn=cmd_run_jobs)

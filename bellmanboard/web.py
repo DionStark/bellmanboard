@@ -19,16 +19,36 @@ import json
 import os
 import re
 import secrets
+import threading
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import helptips, imagemeta
+from . import helptips, imagemeta, maintenance
 from . import auth, clock, db, i18n, opsconsole, roles as roles_mod
 from . import services
 from .i18n import _
 
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")
+
+# The maintenance / planned-work line of the request being answered
+# (maintenance.py): every page frame shows it on top.
+_NOTICE = threading.local()
+
+
+def notice_banner():
+    """'' or the strip on top of a page: maintenance (blue) or a
+    planned-work notice (yellow)."""
+    text, kind = getattr(_NOTICE, "value", (None, None))
+    if not text:
+        return ""
+    return ('<div class="bb-notice %s" role="status">%s</div>'
+            % (kind, esc(text)))
+
+
+MAINTENANCE_TEXT = ("Short maintenance: you can look, saving is paused for "
+                    "a few minutes. Nothing is lost -- photos wait on the "
+                    "phone and are sent by themselves.")
 SESSION_COOKIE = "bb_session"
 MAX_FORM = 1024 * 1024
 MAX_UPLOAD = 25 * 1024 * 1024
@@ -97,6 +117,8 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+.bb-notice{padding:9px 16px;font-size:14px;font-weight:600;text-align:center;line-height:1.35}
+.bb-notice.down{background:#2f5aa8;color:#fff}.bb-notice.plan{background:#f8efdb;color:#6b4a06}
 @media (prefers-color-scheme: dark){
 :root{--bg:#0e1420;--panel:#172031;--ink:#e4e9f2;--muted:#a3afc2;--faint:#8e9bb1;--line:#2a3549;--line-soft:#222c3e;--navy:#dfe7f6;--navy-2:#c5d3ee;
 --green-bg:#163525;--amber-bg:#3a2f16;--blue-bg:#1c2b47;--violet-bg:#2a2244;--gray-bg:#232c3b;--red-bg:#3a1d1b;--green:#6fd39b;--amber:#f0c060;--blue:#8fb0ec;--violet:#b9a2ee;--red:#ff8a7e;--gray:#aab5c7;
@@ -1076,7 +1098,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         'initial-scale=1, viewport-fit=cover">'
         '<title>%s · BellmanBoard</title><style>%s</style></head>'
         '<body><div class="app">'
-        '<header class="topbar"><a class="brand" href="/" aria-label="%s">'
+        '%s<header class="topbar"><a class="brand" href="/" aria-label="%s">'
         '<div class="monogram" aria-hidden="true"%s>BB</div>'
         '<div class="brand-text"><div class="brand-name">BellmanBoard</div>'
         '<div class="brand-sub">%s</div></div></a>'
@@ -1087,7 +1109,7 @@ def layout(account, title, body, active="", subtitle="", flash=None,
         '<div class="view-head"><div><h1>%s</h1>%s</div>'
         '<div class="spacer"></div>%s</div>%s%s%s'
         '</section></main></div></div></body></html>'
-        % (lang, esc(title), css(), esc(_("Home")),
+        % (lang, esc(title), css(), notice_banner(), esc(_("Home")),
            helptips.attr(helptips.top("logo")), esc(brand_sub), who,
            "".join(mobile),
            "".join(links), back_html, esc(title), sub, head_actions, tabs,
@@ -1646,6 +1668,19 @@ def make_handler(app):
             if path == "/hk/offline" and method in ("GET", "HEAD"):
                 from .hkpages import offline_page
                 return self._send(offline_page(), 200)
+            down, notice = maintenance.state(app.db_path)
+            _NOTICE.value = ((down or _(MAINTENANCE_TEXT), "down")
+                             if down is not None else (notice, "plan"))
+            if down is not None and method == "POST":
+                # read-only while the data moves: the phone's queue keeps
+                # its photos (it retries on 503); a form says so calmly
+                if self.headers.get("X-BB-Queue") == "1":
+                    return self._queue_answer(503, "retry",
+                                              down or _(MAINTENANCE_TEXT))
+                body = auth_card(_("Short maintenance"), (
+                    '<p>%s</p>%s' % (esc(down or _(MAINTENANCE_TEXT)),
+                                     back_button("/"))))
+                return self._send(body, 503, headers={"Retry-After": "120"})
             route, params = app.match("GET" if method == "HEAD" else method,
                                       path)
             if route is None:

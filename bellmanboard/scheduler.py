@@ -148,8 +148,15 @@ def _pms_all(conn):
 
 
 def start(db_path, backup_dir, interval=60, storage_dir=None):
+    from . import maintenance
+
     def loop():
         while True:
+            if maintenance.is_on(db_path):
+                # read-only while the data moves: the old server writes
+                # nothing after the final export (owner, 13.12)
+                time.sleep(interval)
+                continue
             try:
                 run_once(db_path, backup_dir, storage_dir)
             except Exception:  # pragma: no cover
@@ -165,6 +172,8 @@ def start(db_path, backup_dir, interval=60, storage_dir=None):
         # process; the network never runs in the action's transaction.
         while True:
             time.sleep(5)
+            if maintenance.is_on(db_path):
+                continue
             try:
                 conn = db.connect(db_path)
                 try:

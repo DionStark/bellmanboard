@@ -9,8 +9,8 @@ laundry/zone set-up page and the board controls (priority, park).
 from . import hk, i18n, pushpages, services
 from . import roles as roles_mod
 from .i18n import _
-from .web import (Redirect, Response, card, csrf_field, esc, field, pill,
-                  table)
+from .web import (Redirect, Response, card, csrf_field, esc, field,
+                  notice_banner, pill, table)
 
 G, P = "GET", "POST"
 CAP = "HOTEL:hk.work"
@@ -99,6 +99,8 @@ h1{margin:0;font-size:26px;line-height:1.25;color:#0d2149}
 .file input{position:absolute;inset:0;opacity:0;font-size:200px;cursor:pointer}
 label{font-weight:600}
 input[type=text],input[type=email],input[type=tel],input[type=password],textarea{width:100%;min-height:52px;border:1.5px solid #dbe1ec;border-radius:10px;padding:12px 14px;font:inherit;font-size:17px;color:#1b2a47}
+.bb-notice{padding:10px 16px;font-size:15px;font-weight:600;text-align:center;line-height:1.35}
+.bb-notice.down{background:#2f5aa8;color:#fff}.bb-notice.plan{background:#f8efdb;color:#6b4a06}
 .lang{display:flex;gap:8px}.lang .btn{min-height:48px;font-size:16px}
 .a2hs{font-size:14px}
 @media (display-mode: standalone){.a2hs{display:none}}
@@ -251,7 +253,8 @@ def _page(req, body, title, top="", foot="", sig=None, poll=None,
             '<div class="app">%s<main class="main">%s%s%s%s</main>%s</div>'
             '<script src="/assets/app.js" defer></script><script src='
             '"/assets/push.js" defer></script></body></html>'
-            % (i18n.get_lang(), HEAD, esc(title), CSS, attrs, top, fl,
+            % (i18n.get_lang(), HEAD, esc(title), CSS, attrs,
+               notice_banner() + top, fl,
                pushpages.first_card(req.account) + (
                    (_notes_banner(req) + _remark_cards(req))
                    if req.path in ("/hk", "/inspect", "/fix") else ""),
