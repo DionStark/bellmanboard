@@ -635,9 +635,13 @@ def page_photos(req):
     day = services._date(req.query.get("d") or services.today(conn, acc))
     room = (req.query.get("room") or "").strip()[:20]
     person = req.query.get("who") or ""
+    # 120 a page, with Newer / Older (issue #2: photos past the first
+    # 120 of a busy day could not be reached from the phone)
+    page = max(0, int(req.query.get("p") or 0)) \
+        if (req.query.get("p") or "0").isdigit() else 0
     rows, total = services.photo_feed(
         conn, acc, day, day, "", room, int(person) if person.isdigit()
-        else None, True, 120, 0)
+        else None, True, PHOTO_PAGE, page * PHOTO_PAGE)
     people = conn.execute(
         "SELECT DISTINCT a.id, a.full_name FROM clean_photos p JOIN accounts "
         "a ON a.id=p.uploaded_by JOIN day_rooms d ON d.id=p.day_room_id "
@@ -676,7 +680,28 @@ def page_photos(req):
         '<div class="card pad"><div class="gal">%s</div></div>'
         % "".join(items) if items else
         '<div class="card">%s</div>' % _empty(_("No photos for this day.")))
+    if total > PHOTO_PAGE:
+        from urllib.parse import urlencode
+        keep = {k: v for k, v in (("d", day), ("room", room),
+                                  ("who", person)) if v}
+
+        def link(n, label):
+            return ('<a class="btn" href="/m/photos?%s">%s</a>'
+                    % (esc(urlencode(dict(keep, p=n))), esc(label)))
+        last = (total - 1) // PHOTO_PAGE
+        body += ('<div style="display:flex;gap:10px;justify-content:'
+                 'space-between;align-items:center;margin:0 4px">%s<span '
+                 'class="muted small">%s</span>%s</div>'
+                 % (link(page - 1, _("Newer")) if page > 0 else "<span></span>",
+                    esc(_("%d–%d of %d") % (
+                        page * PHOTO_PAGE + 1,
+                        min(total, (page + 1) * PHOTO_PAGE), total)),
+                    link(page + 1, _("Older")) if page < last
+                    else "<span></span>"))
     return _screen(req, body, _("Photos"))
+
+
+PHOTO_PAGE = 120
 
 
 def panel_room(req, card_route=False):

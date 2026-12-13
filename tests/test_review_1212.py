@@ -150,3 +150,40 @@ class DemoHotelsGuardTest(unittest.TestCase):
                     demosim.guard(conn, hid)
         finally:
             conn.close()
+
+
+class PhonePhotosPagingTest(unittest.TestCase):
+    """Issue #2: a day with more than 120 photos pages on the phone."""
+
+    def test_older_link_reaches_photo_121(self):
+        from bellmanboard import mobilepages
+        conn, ids = make_fixture()
+        server, port = start_server(ids["_db"])
+        old = mobilepages.PHOTO_PAGE
+        mobilepages.PHOTO_PAGE = 2
+        try:
+            maria = acct(conn, ids["maria"])
+            load_board(conn, ids)
+            hk.start_shift(conn, maria, "rooms")
+            room, _m = hk.current(conn, maria)
+            hk.start_room(conn, maria, room["id"])
+            m = Client(port)
+            m.login("maria")
+            m.request("GET", "/hk")
+            for i in range(5):
+                m.upload("/hk/room/photos", {"id": room["id"]},
+                         {"photos": ("p%d.jpg" % i, JPEG)})
+            c = Client(port)
+            c.login("gm@test.example")
+            st, body, _h, _d = c.request("GET", "/m/photos")
+            self.assertEqual(st, 200)
+            self.assertIn("p=1", body)
+            self.assertNotIn("Newer", body)
+            st, body, _h, _d = c.request("GET", "/m/photos?p=2")
+            self.assertIn("Newer", body)
+            self.assertNotIn(">Older<", body)
+        finally:
+            mobilepages.PHOTO_PAGE = old
+            server.shutdown()
+            server.server_close()
+            conn.close()
