@@ -14,8 +14,6 @@
 """
 import argparse
 import os
-import shutil
-import sqlite3
 import sys
 
 from . import auth, backup as backup_mod, clock, db, roles as roles_mod

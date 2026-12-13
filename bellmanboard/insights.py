@@ -92,10 +92,20 @@ def efficiency(conn, hotel_id, date_from, date_to, person_id=None):
                                   prev_room == c["number"]})
             if c["fin"] > prev_end:
                 prev_end, prev_room = c["fin"], c["number"]
-    for p in out.values():
+    for pid, p in out.items():
+        # the totals come from the same day bars the personal tab draws,
+        # so the numbers on top and the bars below always agree
+        bars = person_day_bars(conn, hotel_id, pid, date_from, date_to)
+        if bars:
+            p["clean"] = sum(d["clean"] for d in bars)
+            p["other"] = sum(d["other"] for d in bars)
+            p["breaks"] = sum(d["breaks"] for d in bars)
+            p["worked"] = sum(d["worked"] - d["breaks"] for d in bars)
+            p["between"] = sum(d["between"] for d in bars)
         prod = p["clean"] + p["other"]
         p["productive"] = round(prod)
-        p["between"] = max(0, round(p["worked"] - prod))
+        if not bars:
+            p["between"] = max(0, round(p["worked"] - prod))
         # too little timed work to judge: "no data" (None), not 0% --
         # with the shift cap in housekeeper_stats the share is real
         # for everyone who actually worked
@@ -174,6 +184,8 @@ def person_day_bars(conn, hotel_id, person_id, date_from, date_to):
                          "minutes": round(_mins(b["started_at"],
                                                 b["ended_at"])),
                          "after": None, "before": None})
+        if s["activity"] not in ("laundry", "areas"):
+            _place_recorded_work(conn, hotel_id, person_id, s["date"], segs)
         segs = [x for x in segs if x["minutes"] > 0]
         segs.sort(key=lambda x: x["from"])
         worked = round(_mins(start, end))
@@ -187,9 +199,33 @@ def person_day_bars(conn, hotel_id, person_id, date_from, date_to):
             "date": s["date"], "worked": worked, "segments": segs,
             "clean": clean, "other": other, "between": between,
             "breaks": brk,
-            "useful": min(100, round(100.0 * (clean + other) / worked))
-            if worked >= 30 else None})
+            "useful": min(100, round(100.0 * (clean + other) /
+                                     (worked - brk)))
+            if worked - brk >= 30 else None})
     return days
+
+
+def _place_recorded_work(conn, hotel_id, person_id, day, segs):
+    """Laundry and public-area work written down on a rooms shift has
+    minutes but no clock time.  It happened between rooms, so that much
+    of the between-rooms time (the longest stretches first) is shown as
+    work, not as a pause -- the bar, the day's totals and the period's
+    useful time then agree (review 12.12)."""
+    left = sum(r[0] or 0 for r in conn.execute(
+        "SELECT minutes FROM laundry_records WHERE hotel_id=? AND date=? "
+        "AND performer_id=? UNION ALL SELECT minutes FROM "
+        "public_area_records WHERE hotel_id=? AND date=? AND "
+        "performer_id=? AND status='done'",
+        (hotel_id, day, person_id, hotel_id, day, person_id)))
+    for g in sorted((x for x in segs if x["kind"] in ("long", "gap")),
+                    key=lambda x: -x["minutes"]):
+        if left <= 0:
+            break
+        take = min(left, g["minutes"])
+        left -= take
+        g["minutes"] -= take
+        segs.append({"kind": "other", "from": g["from"], "minutes": take,
+                     "after": None, "before": None})
 
 
 def gap_alert_minutes(conn, hotel_id):

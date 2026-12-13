@@ -1,6 +1,5 @@
 """GM pages: staffing for a coming day (recommend -> approve) and the
 end-of-day summary in Reports (charts, list, xlsx)."""
-import json
 from datetime import date, timedelta
 
 from . import clock, services, staffing, xlsxio

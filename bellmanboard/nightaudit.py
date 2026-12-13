@@ -134,12 +134,6 @@ def mark(conn, account, item_id, state, note=""):
     conn.commit()
 
 
-def unmark(conn, account, item_id):
-    audit = _open_audit(conn, account)
-    conn.execute("DELETE FROM night_audit_marks WHERE audit_id=? AND "
-                 "item_id=?", (audit["id"], int(item_id)))
-    conn.commit()
-
 
 def progress(conn, account):
     """(audit or None, [(item, mark or None)], done count)."""

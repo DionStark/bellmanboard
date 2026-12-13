@@ -254,15 +254,23 @@ def back_link(href):
             % (esc(href), esc(_("Back")), ic("back", 24)))
 
 
-def _top(req, status=None, back=None, title=None):
+def phone_top(req, title=None, back=None, status=None):
+    """The header of every phone screen (housekeeper app, room checks,
+    repairs, /m): Back or the BB logo (home), the title, a status line,
+    the initial that opens the account page."""
     acc = req.account
-    left = back_link(back) if back else \
-        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
+    left = back_link(back) if back else (
+        '<a class="mark" href="/" aria-label="%s" style="text-decoration:'
+        'none">BB</a>' % esc(_("Home")))
     return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
             '<a class="av" href="/me" aria-label="%s">%s</a></header>'
             % (left, esc(title or acc.get("hotel_name") or ""),
                ('<span>%s</span>' % esc(status)) if status else "",
                esc(acc["full_name"]), esc(acc["full_name"][:1].upper())))
+
+
+def _top(req, status=None, back=None, title=None):
+    return phone_top(req, title, back, status)
 
 
 def _post(acc, action, label, cls="btn", fields=None, icon=None):
@@ -275,9 +283,7 @@ def _post(acc, action, label, cls="btn", fields=None, icon=None):
 
 
 ACT_LABEL = {"rooms": "Rooms", "laundry": "Laundry", "areas": "Public Areas"}
-KIND = {"checkout": "Check-out", "stayover": "Stayover",
-        "stayover_full": "Stayover, full service", "arrival": "Arrival",
-        "vacant_clean": "Vacant clean"}
+KIND = services.KIND_LABEL
 
 
 def _status(shift, on_break=False):

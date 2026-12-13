@@ -7,7 +7,7 @@ import json
 
 from . import clock, services
 from . import roles as roles_mod
-from .hkpages import _page, _post, back_link, ic
+from .hkpages import _page, _post, ic, phone_top
 from .i18n import _
 from .web import Redirect, Response, csrf_field, esc, home_for, is_phone
 
@@ -22,14 +22,7 @@ def _require(acc):
 
 
 def _top(req, title, back=None, status=None):
-    acc = req.account
-    left = back_link(back) if back else \
-        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
-    return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
-            % (left, esc(title), ('<span>%s</span>' % esc(status))
-               if status else "", esc(acc["full_name"]),
-               esc(acc["full_name"][:1].upper())))
+    return phone_top(req, title, back, status)
 
 
 def _open(conn, acc):

@@ -17,7 +17,6 @@ from . import backup as backup_mod, clock, mailer
 
 GROUPS = (("data", "Hotel data"), ("links", "Connections"),
           ("people", "People and access"), ("backup", "Backup"))
-MANAGER_ROLES = ("GM", "AGM", "OM", "RDM", "FOM")
 QUIET_HOURS = (3, 4)            # hotel time: the nightly run starts then
 STUCK_SHIFT_HOURS = 16
 

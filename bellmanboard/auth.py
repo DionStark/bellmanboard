@@ -323,11 +323,6 @@ def destroy_session(conn, token):
         conn.commit()
 
 
-def destroy_all_sessions(conn, account_id):
-    conn.execute("DELETE FROM sessions WHERE account_id=?", (account_id,))
-    bump_security_version(conn, account_id)
-    conn.commit()
-
 
 def purge_expired(conn):
     now = _iso(_now())
@@ -427,33 +422,6 @@ def consume_password_reset(conn, token, new_password):
     return row["account_id"]
 
 
-def create_challenge(conn, account_id, purpose):
-    token = secrets.token_urlsafe(32)
-    conn.execute(
-        "INSERT INTO login_challenges(token, account_id, purpose, "
-        "expires_at) VALUES (?,?,?,?)",
-        (_sha(token), account_id, purpose,
-         _iso(_now() + timedelta(minutes=10))))
-    conn.commit()
-    return token
-
-
-def get_challenge(conn, token):
-    if not token:
-        return None
-    row = conn.execute(
-        "SELECT * FROM login_challenges WHERE token=?",
-        (_sha(token),)).fetchone()
-    if row is None or row["expires_at"] <= _iso(_now()):
-        return None
-    return row
-
-
-def drop_challenge(conn, token):
-    conn.execute("DELETE FROM login_challenges WHERE token=?",
-                 (_sha(token or ""),))
-    conn.commit()
-
 
 # ---------------------------------------------------------------- audit
 
@@ -478,17 +446,3 @@ def audit(conn, actor, action, *, target="", detail="", hotel_id=None,
         pass
 
 
-def safe_form_summary(form):
-    parts = []
-    for key in sorted(form):
-        if key in _SENSITIVE_KEYS:
-            continue
-        parts.append("%s=%s" % (key, str(form[key])[:60]))
-    return ", ".join(parts)[:900]
-
-
-# Backwards-compatible name used by older call sites.
-def log_access(conn, account_id, action, detail=""):
-    row = conn.execute("SELECT * FROM accounts WHERE id=?",
-                       (account_id,)).fetchone() if account_id else None
-    audit(conn, row, action, detail=detail)

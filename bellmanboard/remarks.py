@@ -166,11 +166,6 @@ def _copy_file(storage_dir, stored_name):
     return new
 
 
-def _who(conn, account_id):
-    r = conn.execute("SELECT full_name FROM accounts WHERE id=?",
-                     (account_id,)).fetchone()
-    return r["full_name"] if r else ""
-
 
 def audience(conn, remark):
     """(assignees, managers) to notify about a remark."""
@@ -389,14 +384,6 @@ def photos(conn, remark):
             (remark["day_room_id"], remark["created_at"]))]
     return out
 
-
-def photo_row(conn, account, photo_id):
-    p = conn.execute("SELECT * FROM remark_photos WHERE id=?",
-                     (int(photo_id),)).fetchone()
-    if p is None:
-        raise LookupError("not found")
-    get(conn, account, p["remark_id"])
-    return p
 
 
 def listing(conn, account, box="mine", limit=100):

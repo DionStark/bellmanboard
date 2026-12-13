@@ -13,7 +13,6 @@ LookupError; bad input raises ValueError.  The web layer maps them to
 All dates a person sees are the hotel's local dates (clock module).
 """
 import hashlib
-import json
 import random
 import threading
 from contextlib import contextmanager
@@ -681,13 +680,6 @@ def set_room_out_of_order(conn, account, room_id, flag, hotel_id=None):
     conn.commit()
 
 
-def set_room_position(conn, account, room_id, x, y):
-    require_cap(account, "roomstock.manage")
-    room = _row(conn, "rooms", room_id, account["hotel_id"])
-    conn.execute("UPDATE rooms SET grid_x=?, grid_y=? WHERE id=?",
-                 (int(x), int(y), room["id"]))
-    conn.commit()
-
 
 def hotel_rooms(conn, account, hotel_id):
     hid = _room_hotel(account, hotel_id)
@@ -1211,23 +1203,6 @@ def get_photo(conn, account, photo_id):
     require_cap(account, "photos.view")
     return _row(conn, "clean_photos", photo_id, account["hotel_id"])
 
-
-def list_photos(conn, account, day=None, room=None):
-    require_cap(account, "photos.view")
-    sql = ("SELECT p.*, r.number AS room_number, dr.date AS date, "
-           "a.full_name AS uploader_name FROM clean_photos p "
-           "JOIN day_rooms dr ON dr.id = p.day_room_id "
-           "JOIN rooms r ON r.id = dr.room_id "
-           "JOIN accounts a ON a.id = p.uploaded_by WHERE p.hotel_id=?")
-    args = [account["hotel_id"]]
-    if day:
-        sql += " AND dr.date=?"
-        args.append(_date(day))
-    if room:
-        sql += " AND r.number=?"
-        args.append(str(room)[:20])
-    sql += " ORDER BY dr.date DESC, r.number, p.uploaded_at LIMIT 300"
-    return conn.execute(sql, args).fetchall()
 
 
 PHOTO_KINDS = ("before", "after", "inspection", "repair", "found")
@@ -2278,9 +2253,6 @@ def day_alerts(conn, account, day):
                                             r["room_number"])})
     return list(reversed(out))[:100]
 
-
-def json_dumps(value):
-    return json.dumps(value, ensure_ascii=False)
 
 
 # ------------------------------------------------- remove a hotel entirely

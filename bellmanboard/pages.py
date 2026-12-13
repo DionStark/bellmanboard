@@ -3,9 +3,10 @@ it needs; the service layer re-checks capability, hotel and record
 rules."""
 import json
 import os
-from datetime import timedelta, date as date_cls
+from datetime import date as date_cls
 
 from . import clock, modules, payroll, pms, reports, services, stats
+from .charts import _MONTHS
 from . import roles as roles_mod
 from .i18n import _
 from .statspages import (_period, _period_form, _preset_ranges,
@@ -117,9 +118,10 @@ def page_rooms(req):
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
              '<div class="card card-pad"><div class="room-grid">%s</div>'
              '</div>' % (bseg, sseg, esc(count_label), "".join(grid) or
-                         '<div class="empty-note">%s</div>' % esc(
-                             _("No rooms on this day yet. Load the day on "
-                               "the Day page."))))
+                         '<div class="empty-note" style="grid-column:1/-1">'
+                         '%s <a href="/day">%s</a></div>' % (
+                             esc(_("No rooms on this day yet.")),
+                             esc(_("Load the day")))))
     manage = _rooms_actions(req, shown, day)
     actions = ""
     if roles_mod.has_cap(acc, "tv.view"):

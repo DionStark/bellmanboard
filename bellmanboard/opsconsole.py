@@ -391,11 +391,6 @@ AUDIT_KIND_STYLE = {
     "other": ("·", "gray"),
 }
 
-AUDIT_KIND_LABELS = {
-    "signin": "Sign-ins", "failed": "Failed sign-ins", "staff": "Staff",
-    "settings": "Settings", "checks": "Checks", "delete": "Deletions",
-    "other": "Other",
-}
 
 _STAFF_ACTIONS = {
     "staff_created", "staff_details", "role_changed", "account_active",

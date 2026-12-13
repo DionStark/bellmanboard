@@ -3,7 +3,7 @@ one, for the managers who must check the share of rooms the system
 picks (25% by default).  A picked room is not ready for sale until
 somebody checks it with at least one photo."""
 from . import clock, services
-from .hkpages import _page, _post, _slots, back_link, ic, KIND
+from .hkpages import KIND, _page, _post, _slots, ic, phone_top
 from .i18n import _
 from .web import Redirect, csrf_field, esc
 
@@ -12,14 +12,7 @@ CAP = "HOTEL:inspections.perform"
 
 
 def _top(req, title, back=None, status=None):
-    acc = req.account
-    left = back_link(back) if back else \
-        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
-    return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
-            % (left, esc(title), ('<span>%s</span>' % esc(status))
-               if status else "", esc(acc["full_name"]),
-               esc(acc["full_name"][:1].upper())))
+    return phone_top(req, title, back, status)
 
 
 def _waiting(conn, acc):

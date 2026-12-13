@@ -13,7 +13,7 @@ from .i18n import _
 from .web import (Redirect, Response, auth_card, back_button, card,
                   csrf_field, esc,
                   field, home_for, options, pill, post_button, table,
-                  SESSION_COOKIE, CHALLENGE_COOKIE)
+                  SESSION_COOKIE)
 
 TIMEZONES = ["America/Vancouver", "America/Edmonton", "America/Regina",
              "America/Winnipeg", "America/Toronto", "America/Halifax",
@@ -60,9 +60,7 @@ def _start_session(req, account):
     token = auth.create_session(req.conn, account["id"], req.ip)
     auth.audit(req.conn, account, "login", ip=req.ip)
     app = req.h.server.app
-    raise Redirect("/", cookies=[
-        app.cookie(SESSION_COOKIE, token),
-        app.cookie(CHALLENGE_COOKIE, "", 0)])
+    raise Redirect("/", cookies=[app.cookie(SESSION_COOKIE, token)])
 
 
 def act_login(req):
@@ -287,16 +285,15 @@ def page_staff(req):
                 "id": p["id"], "active": "0" if p["active"] else "1"},
                 _("Deactivate") if p["active"] else _("Activate"),
                 "btn small danger" if p["active"] else "btn small"))
-            if True:
-                acts.append(
-                    '<form method="post" action="/staff/password" '
-                    'class="inline">%s<input type="hidden" name="id" '
-                    'value="%d"><input type="password" name="password" '
-                    'placeholder="%s" minlength="10" style="width:140px"> '
-                    '<button class="btn small" type="submit">%s</button>'
-                    '</form>' % (csrf_field(acc), p["id"],
-                                 esc(_("temporary password")),
-                                 esc(_("Reset"))))
+            acts.append(
+                '<form method="post" action="/staff/password" '
+                'class="inline">%s<input type="hidden" name="id" '
+                'value="%d"><input type="password" name="password" '
+                'placeholder="%s" minlength="10" style="width:140px"> '
+                '<button class="btn small" type="submit">%s</button>'
+                '</form>' % (csrf_field(acc), p["id"],
+                             esc(_("temporary password")),
+                             esc(_("Reset"))))
             acts.append(
                 '<form method="post" action="/staff/details" class="inline">'
                 '%s<input type="hidden" name="id" value="%d"><input '

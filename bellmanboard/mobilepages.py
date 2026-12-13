@@ -22,7 +22,7 @@ import os
 from . import (clock, hotelinfo, nightaudit, opsconsole, pushpages,
                remarks, services)
 from . import roles as roles_mod
-from .hkpages import _page, _post, back_link, ic
+from .hkpages import _page, _post, ic, phone_top
 from .i18n import _
 from .pages import TILE_ORDER, display_state
 from .web import (Redirect, Response, card, csrf_field, esc, field, home_for,
@@ -80,14 +80,7 @@ def mi(name, size=22):
 
 
 def _top(req, title, back="/m", status=None):
-    acc = req.account
-    left = back_link(back) if back else \
-        '<a class="mark" href="/" aria-label="Home" style="text-decoration:none">BB</a>'
-    return ('<header class="top">%s<div class="ttl"><b>%s</b>%s</div>'
-            '<a class="av" href="/me" aria-label="%s">%s</a></header>'
-            % (left, esc(title), ('<span>%s</span>' % esc(status))
-               if status else "", esc(acc["full_name"]),
-               esc(acc["full_name"][:1].upper())))
+    return phone_top(req, title, back, status)
 
 
 def _screen(req, body, title, back="/m", status=None, foot="", sig=None,
@@ -1320,8 +1313,7 @@ def act_audit_close(req):
 
 # ------------------------------------------------------------------ owner
 
-_STATUS_COL = {"onboarding": "gray", "test": "blue", "pilot": "violet",
-               "live": "green", "paused": "amber", "off": "red"}
+_STATUS_COL = hotelinfo.STATUS_COLOR
 _LEVEL = {"ok": ("OK", "green"), "warn": ("Warnings", "amber"),
           "bad": ("Problems", "red")}
 

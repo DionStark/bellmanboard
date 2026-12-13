@@ -30,7 +30,6 @@ from .i18n import _
 
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets")
 SESSION_COOKIE = "bb_session"
-CHALLENGE_COOKIE = "bb_challenge"
 MAX_FORM = 1024 * 1024
 MAX_UPLOAD = 25 * 1024 * 1024
 
@@ -949,8 +948,7 @@ def csrf_field(account):
         csrf_token(account))
 
 
-def post_button(account, action, fields, label, cls="btn small",
-                confirm=False):
+def post_button(account, action, fields, label, cls="btn small"):
     hidden = "".join('<input type="hidden" name="%s" value="%s">'
                      % (esc(k), esc(v)) for k, v in fields.items())
     return ('<form method="post" action="%s" class="inline">%s%s'
@@ -1338,8 +1336,8 @@ def make_handler(app):
             if path == "/hk/offline" and method in ("GET", "HEAD"):
                 from .hkpages import offline_page
                 return self._send(offline_page(), 200)
-            route, params = app.match("HEAD" if False else method, path) \
-                if method != "HEAD" else app.match("GET", path)
+            route, params = app.match("GET" if method == "HEAD" else method,
+                                      path)
             if route is None:
                 if params == "method":
                     return self._send("Method not allowed", 405,

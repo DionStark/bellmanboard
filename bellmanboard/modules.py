@@ -164,13 +164,6 @@ def save_route(conn, account, name, checkpoints_text):
     return cur.lastrowid
 
 
-def set_route_active(conn, account, route_id, active):
-    services.require_cap(account, "rounds.manage")
-    row = services._row(conn, "round_routes", route_id, account["hotel_id"])
-    conn.execute("UPDATE round_routes SET active=? WHERE id=?",
-                 (1 if active else 0, row["id"]))
-    conn.commit()
-
 
 def list_routes(conn, account, active_only=True):
     services.require_cap(account, "rounds.view")

@@ -13,7 +13,7 @@ from datetime import timedelta, date as date_cls
 
 from . import clock, insights, services, stats
 from . import roles as roles_mod
-from .charts import (bar_chart, day_bar, day_short, donut, fmt,
+from .charts import (_MONTHS, bar_chart, day_bar, day_short, donut, fmt,
                      fold_card, kpi_strip, line_chart, multi_line_chart,
                      score_tiles, swatches)
 from .i18n import _
@@ -105,8 +105,6 @@ def _period(req):
     return d_from, d_to
 
 
-_MONTHS = ("January", "February", "March", "April", "May", "June", "July",
-           "August", "September", "October", "November", "December")
 _WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
 
@@ -261,7 +259,7 @@ def page_stats(req):
              esc(("%s%%" % _num(within)) if within is not None
                  else _("no data")))),
          _delta(within, pwithin, unit="%", compare=base)),
-        (_("Rooms per hour"),
+        (_("Rooms per cleaning hour"),
          esc(("%s" % rph) if rph is not None else _("no data")),
          _delta(rph, prph, compare=base)),
         (_("Useful time"),
@@ -336,7 +334,7 @@ def page_stats(req):
             '<div class="bb-grid-21">%s%s</div>' % (
                 card(line_chart(
                     [(d["date"], d["rooms_per_hour"]) for d in team],
-                    _("Rooms per hour")), _("Team productivity"),
+                    _("Rooms per cleaning hour")), _("Team productivity"),
                     _("rooms per cleaning hour, by day")),
                 card(donut([
                     (_("Check-out"), v["cleans_checkout"], "#c2622b"),
@@ -347,7 +345,8 @@ def page_stats(req):
                     _("what the team cleaned, by room type"))) +
             card(table([_("Employee"), _("Cleans"), _("Cleaning time"),
                         _("Avg clean"), _("Within standard"),
-                        _("Rooms per hour"), _("Useful")], rows) + legend,
+                        _("Rooms per cleaning hour"), _("Useful")],
+                       rows) + legend,
                  _("Rating"),
                  _("one line per employee; the full day-by-day picture "
                    "is in the personal tab")))
@@ -920,7 +919,8 @@ def page_stats_housekeepers(req):
                  _("team average"))]) + charts +
             card(table([_("Housekeeper"), _("Rooms"),
                         _("Avg / standard, min"), _("Within standard"),
-                        _("Sent back"), _("Rooms / hour"), _("Useful time")],
+                        _("Sent back"), _("Rooms per hour worked"),
+                        _("Useful time")],
                        table_rows, _("Nothing found.")),
                  _("All housekeepers"),
                  _("the day-by-day picture is in the personal tabs"))
@@ -1007,7 +1007,7 @@ def _housekeeper_page(req, person, d_from, d_to):
         (_("Sent back by checks"), "%s (%s%%)" % (p["returned"],
                                                   p["returned_pct"]),
          vs("returned_pct", "%")),
-        (_("Rooms per hour"), p["rooms_per_hour"] or "—",
+        (_("Rooms per hour worked"), p["rooms_per_hour"] or "—",
          vs("rooms_per_hour")),
         (_("Hours worked"), p["hours"], _("%d shifts · %s h overtime")
          % (p["shifts"], p["overtime_hours"])),

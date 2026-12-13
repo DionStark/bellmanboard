@@ -2146,3 +2146,11 @@ FR_EXTRA.update({
 FR_EXTRA.update({
     "%d days · %s — %s": "%d jours · %s — %s",
 })
+
+# Review 12.12: two different "rooms per hour" now say which one they are
+FR_EXTRA.update({
+    "Rooms per cleaning hour": "Chambres par heure de ménage",
+    "Rooms per hour worked": "Chambres par heure travaillée",
+    "No rooms on this day yet.": "Pas encore de chambres ce jour-là.",
+    "Load the day": "Charger la journée",
+})

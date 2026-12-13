@@ -11,17 +11,6 @@ from datetime import timedelta
 from . import clock, services
 
 
-def _sessions(conn, hotel_id, date_from, date_to):
-    return conn.execute(
-        "SELECT cs.*, dr.date, dr.kind, r.building, "
-        "a.full_name AS cleaner_name, a.color AS cleaner_color "
-        "FROM cleaning_sessions cs JOIN day_rooms dr ON dr.id=cs.day_room_id "
-        "JOIN rooms r ON r.id=dr.room_id "
-        "LEFT JOIN accounts a ON a.id=cs.cleaner_id "
-        "WHERE cs.hotel_id=? AND dr.date>=? AND dr.date<=? "
-        "AND cs.finished_at IS NOT NULL",
-        (hotel_id, date_from, date_to)).fetchall()
-
 
 def _local_date(conn, hotel_id, stamp):
     dt = clock.to_local(conn, hotel_id, stamp)
@@ -591,7 +580,6 @@ def housekeeper_stats(conn, hotel_id, date_from, date_to, person_id=None):
     """Everything about each housekeeper's work in the period.  Times are
     actual cleaning minutes (pauses excluded); 'efficiency' is actual
     against the standard (100% = exactly the standard, lower = faster)."""
-    from . import hk
     rules = conn.execute("SELECT ot_daily_hours, idle_close_hours, "
                          "shift_hours, hours_minus_breaks FROM hotels "
                          "WHERE id=?", (hotel_id,)).fetchone()

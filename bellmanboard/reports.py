@@ -151,14 +151,6 @@ def assign_template(conn, account, template_id, role, assigned=True):
     conn.commit()
 
 
-def set_template_active(conn, account, template_id, active):
-    services.require_cap(account, "reports.manage_templates")
-    tpl = services._row(conn, "report_templates", template_id,
-                        account["hotel_id"])
-    conn.execute("UPDATE report_templates SET active=? WHERE id=?",
-                 (1 if active else 0, tpl["id"]))
-    conn.commit()
-
 
 def visible_templates(conn, account):
     # the archive right, not the managers' reports.view: a template

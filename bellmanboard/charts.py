@@ -31,7 +31,6 @@ from .i18n import _
 from .web import esc
 
 BLUE = "#2f5aa8"
-NAVY = "#1f2a44"
 _UID = itertools.count(1)
 _MONTHS = ("January", "February", "March", "April", "May", "June",
            "July", "August", "September", "October", "November",

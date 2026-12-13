@@ -571,7 +571,7 @@ class Owner0912bTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("Rating", body)
         self.assertIn("Each employee keeps their own colour", body)
-        self.assertIn("Rooms per hour", body)
+        self.assertIn("Rooms per cleaning hour", body)
         self.assertNotIn("Rooms cleaned per employee", body)
         st, body, _h, _d = c.request(
             "GET", "/stats/team?from=2026-12-01&to=2026-12-08")
