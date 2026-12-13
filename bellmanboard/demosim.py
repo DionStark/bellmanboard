@@ -54,7 +54,7 @@ TEST_HOTEL_NAME = "Audit Test Hotel"
 DEMO_HOTEL_NAMES = (TEST_HOTEL_NAME, "Demo Harbour Inn",
                     "Demo Grand Central", "Demo Lakeside Resort",
                     "Demo Airport Suites", "Demo Old Town Boutique")
-SIM_VERSION = 1
+SIM_VERSION = 2          # 12.12: crew from the work, shifts end with it
 PHOTO_KEEP_DAYS = services.PHOTO_KEEP_DAYS
 
 # Roles the day staffs by hand (housekeepers and technicians run their
@@ -558,12 +558,17 @@ def _paced_releases(conn, hotel_id, day, board, crew):
         order.append((0 if extra.get("priority") else groups[kind],
                       rng.random(), number, kind))
     order.sort()
+    # about a third of the board is free before the first housekeeper
+    # comes in: vacant dirty rooms and the early departures (12.12 --
+    # without it the first hour of every shift was a wait)
+    dawn = int(len(order) * .3 + .5)
     out, done = {}, 0
-    for _group, _roll, number, kind in order:
+    for k, (_group, _roll, number, kind) in enumerate(order):
         free = _consume_minute(starts, done) - 45 + rng.randint(-8, 8)
         done += services.standard_minutes(conn, hotel_id, kind)
         free = min(free, latest[kind])
-        out[number] = None if free <= starts[0] + 15 else _hm(int(free))
+        out[number] = None if k < dawn or free <= starts[0] + 15 \
+            else _hm(int(free))
     return out
 
 
@@ -579,8 +584,10 @@ def _build_plan(conn, hotel_id, day):
     people = roster(conn, hotel_id)
     rooms = conn.execute("SELECT id, number FROM rooms WHERE hotel_id=? "
                          "ORDER BY id", (hotel_id,)).fetchall()
-    occupancy = {0: .64, 1: .62, 2: .66, 3: .72, 4: .87, 5: .93,
-                 6: .79}[d.weekday()] + rng.uniform(-.05, .05)
+    # a believable city hotel: 70-80 % in the week, 85-95 % at the
+    # weekend (Friday and Saturday nights fill it)
+    occupancy = {0: .73, 1: .72, 2: .75, 3: .78, 4: .86, 5: .91,
+                 6: .80}[d.weekday()] + rng.uniform(-.03, .03)
     board, work = [], 0
     vip = set(rng.sample([r["number"] for r in rooms],
                          min(2, len(rooms)))) if rng.random() < .6 else set()
@@ -609,36 +616,38 @@ def _build_plan(conn, hotel_id, day):
     hks = people.get("HOUSEKEEPER", [])
     crew = []
     if hks:
-        # hands for the board, not for the roster: a twenty-room test
-        # hotel with eight housekeepers still cleans with two or three
-        # a day, or the whole house is done by eleven and the timers
-        # the owner came to see are empty all afternoon
-        needed = 1 if work < 295 else max(2, int(work / 290 + .5))
-        extra_hands = 2 if len(hks) >= 6 else 1 if len(hks) >= 4 else 0
-        take = min(len(hks), needed + extra_hands)
-        take = max(take, min(len(hks), 3))
-        order = sorted(range(len(hks)),
-                       key=lambda i: (i - ordinal) % len(hks))
-        chosen = [hks[i] for i in order[:take]]
-        activities = ["rooms"] * len(chosen)
-        if extra_hands >= 1 and len(chosen) >= 2:
-            activities[-1] = "areas"
-        if extra_hands >= 2 and len(chosen) >= 3:
-            activities[-2] = "laundry"
+        # hands for the work, not for the roster (12.12): one rooms
+        # housekeeper per ~400 standard minutes -- thirteen to fifteen
+        # rooms, a real day's load -- and laundry and the public areas
+        # get their own person only in a house with six or more
+        # the last two housekeepers of a big house are its laundry and
+        # public-area attendants, every day but their day off; the rest
+        # clean rooms in rotation -- so a room attendant's month has no
+        # zero-room days that were really laundry days
+        specialists = hks[-2:] if len(hks) >= 6 else []
+        room_pool = [h for h in hks if h not in specialists]
+        rooms_hands = min(len(room_pool), max(1, -(-int(work) // 400))) \
+            if work else 0
+        order = sorted(range(len(room_pool)),
+                       key=lambda i: (i - ordinal) % len(room_pool))
+        chosen = [room_pool[i] for i in order[:rooms_hands]]
+        activities = ["rooms"] * rooms_hands
+        for who, activity, off in zip(specialists, ("laundry", "areas"),
+                                      (0, 3)):
+            if ordinal % 7 != off:
+                chosen.append(who)
+                activities.append(activity)
         # a real house staggers its rooms shifts the way the guests
         # leave: one housekeeper early for the rooms already free,
-        # the rest through the morning as the check-outs come -- the
-        # last of them a little after nine.  Everybody at half past
-        # seven only burns the dawn board down together and then
-        # front of doors that have not opened yet (10.12)
+        # the rest through the morning as the check-outs come
         room_hands = activities.count("rooms")
         room_at = 0
         for i, (who, activity) in enumerate(zip(chosen, activities)):
             if activity == "rooms":
-                spread = (90 // (room_hands - 1) if room_hands > 1
+                spread = (75 // (room_hands - 1) if room_hands > 1
                           else 0)
-                start = 7 * 60 + 40 + room_at * spread \
-                    + rng.randint(0, 12)
+                start = 7 * 60 + 30 + room_at * spread \
+                    + rng.randint(0, 10)
                 room_at += 1
             elif activity == "laundry":
                 start = 8 * 60 + rng.randint(0, 15)
@@ -646,9 +655,12 @@ def _build_plan(conn, hotel_id, day):
                 start = 7 * 60 + 55 + rng.randint(0, 15)
             crew.append({"id": who["id"], "activity": activity,
                          "start": start,
-                         "end": max(16 * 60 + 20 + rng.randint(0, 55),
-                                    start + 7 * 60),
-                         "break": min(start + 255, 13 * 60 + 15)
+                         # the latest a shift may run; a rooms shift
+                         # ends 15-30 minutes after its last room
+                         "end": 16 * 60 + 30 if activity == "rooms"
+                         else max(16 * 60 + 20 + rng.randint(0, 10),
+                                  start + 7 * 60),
+                         "break": min(start + 240, 12 * 60 + 45)
                          + (i % 3) * 15 + rng.randint(0, 15)})
     for number, free in _paced_releases(conn, hotel_id, day, board,
                                         crew).items():
@@ -1415,9 +1427,10 @@ class _Day:
     def _clean_minutes(self, who_id, room):
         standard = services.standard_minutes(self.conn, self.hid,
                                               room["kind"])
-        speed = .78 + _rng("demo-speed", self.hid, who_id).random() * .30
-        luck = .82 + _rng("demo-clean", self.hid, self.day, room["id"],
-                          room["returned_count"]).random() * .36
+        # most cleans inside the standard (80-90 %), a few over it
+        speed = .80 + _rng("demo-speed", self.hid, who_id).random() * .14
+        luck = .86 + _rng("demo-clean", self.hid, self.day, room["id"],
+                          room["returned_count"]).random() * .34
         minutes = standard * speed * luck
         if room["returned_count"]:
             minutes *= .45                # a re-clean is a touch-up
@@ -1470,12 +1483,19 @@ class _Day:
             "ON dr.id=s.day_room_id WHERE s.cleaner_id=? AND dr.date=? "
             "AND s.finished_at IS NOT NULL",
             (c["id"], self.day)).fetchone()[0]
-        # the trolley to the next door, not a sit-down: two to four
-        # minutes, and the queue already knows where she is going
-        gap = 2 + _rng("demo-gap", self.hid, self.day, c["id"],
-                       done).randint(0, 2)
+        # the trolley to the next door, not a sit-down: two to six
+        # minutes (mostly three or four), and the queue already knows
+        # where she is going
+        roll = _rng("demo-gap", self.hid, self.day, c["id"], done)
+        gap = 2 + roll.randint(0, 2) + roll.randint(0, 2)
         if c["activity"] == "laundry":
             gap = 38
+        elif c["activity"] == "rooms" and not self._rooms_left():
+            # the board is done: a few minutes to put the trolley away
+            # and hand over, then the shift ends (a longer tail drew as
+            # a red "long pause" at the end of every day bar)
+            gap = 5 + _rng("demo-wrap", self.hid, self.day,
+                           c["id"]).randint(0, 4)
         due = last + timedelta(minutes=gap)
         if c["activity"] == "rooms":
             # a door that opens inside the walk to the next room is
@@ -1536,11 +1556,67 @@ class _Day:
             except ValueError:
                 pass
         worked = self._next_work(c, who, minutes)
-        hk.touch(conn, who)
-        if not worked and (minutes >= c["end"] or minutes >= 15 * 60):
+        if worked:
+            hk.touch(conn, who)
+            return
+        done_for_today = c["activity"] != "rooms" or \
+            not self._rooms_left()
+        if (done_for_today and (c["activity"] == "rooms" or
+                                minutes >= c["end"])) or \
+                minutes >= c["end"] or minutes >= 16 * 60 + 30:
+            self._record_waits(c, who)
             try:
                 hk.end_shift(conn, who)
             except ValueError:
+                pass
+        else:
+            hk.touch(conn, who)
+
+    def _rooms_left(self):
+        """Rooms of today's board still to be cleaned (pending, sent
+        back, or in somebody's hands)."""
+        # rooms already in another housekeeper's hands are hers to
+        # finish; only a room nobody has started still needs a hand
+        return any(r["status"] == "pending"
+                   and not r["out_of_order"] and not r["dnd"]
+                   and r["kind"] != "vacant_clean"
+                   for r in self.board())
+
+    def _record_waits(self, c, who):
+        """A rooms housekeeper who had to wait for a door goes to help
+        the laundry meanwhile; the supervisor writes those minutes down
+        at the end of her shift, the way a house records it (12.12)."""
+        if c["activity"] != "rooms":
+            return
+        conn = self.conn
+        rows = conn.execute(
+            "SELECT s.started_at, s.finished_at FROM cleaning_sessions s JOIN "
+            "day_rooms dr ON dr.id=s.day_room_id WHERE s.cleaner_id=? AND "
+            "dr.date=? AND s.finished_at IS NOT NULL ORDER BY s.started_at",
+            (c["id"], self.day)).fetchall()
+        shift = hk.open_shift(conn, who)
+        breaks = conn.execute(
+            "SELECT started_at, ended_at FROM shift_breaks WHERE "
+            "shift_id=?", (shift["id"],)).fetchall() if shift else []
+        prev, waited = shift["started_at"] if shift else None, 0
+        for r in rows:
+            if prev:
+                gap = clock.minutes_between(prev, r["started_at"]) or 0
+                for b in breaks:
+                    if b["ended_at"] and prev <= b["started_at"] and \
+                            b["ended_at"] <= r["started_at"]:
+                        gap -= clock.minutes_between(
+                            b["started_at"], b["ended_at"]) or 0
+                if gap >= 20:
+                    waited += gap - 5
+            prev = max(prev or "", r["finished_at"])
+        boss = self.actor(16 * 60, "HKS", "EHK", "RDM", "GM")
+        if waited and boss is not None:
+            try:
+                services.add_laundry(conn, boss, c["id"], 0, int(waited),
+                                     self.day, "Helped the laundry while "
+                                     "waiting for a room")
+            except (ValueError, PermissionError, LookupError):
                 pass
 
     def _finish_room(self, who, session):
@@ -1656,7 +1732,7 @@ class _Day:
         send_back = (not room["returned_count"] and minutes < 16 * 60
                      and cleaner is not None
                      and hk.open_shift(conn, cleaner) is not None
-                     and _chance(.12, "return", self.hid, self.day,
+                     and _chance(.055, "return", self.hid, self.day,
                                  room_id))
         services.check_room(
             conn, who, room_id, passed=not send_back,

@@ -181,7 +181,18 @@ class MonthTests(unittest.TestCase):
                     "SELECT COUNT(*) FROM shifts WHERE hotel_id=? AND "
                     "account_id=?", (self.hid, a["id"])), 0,
                     (role, a["full_name"]))
-        for a in people["HOUSEKEEPER"]:
+        # 12.12: in a house of six or more the last two housekeepers
+        # are its laundry and public-area attendants; everybody else
+        # cleans rooms
+        hks = people["HOUSEKEEPER"]
+        specialists = hks[-2:] if len(hks) >= 6 else []
+        for a in hks:
+            if a in specialists:
+                self.assertGreater(self.one(
+                    "SELECT COUNT(*) FROM shifts WHERE hotel_id=? AND "
+                    "account_id=? AND activity IN ('laundry', 'areas')",
+                    (self.hid, a["id"])), 0, a["full_name"])
+                continue
             self.assertGreater(self.one(
                 "SELECT COUNT(*) FROM cleaning_sessions WHERE hotel_id=? "
                 "AND cleaner_id=?", (self.hid, a["id"])), 0,
