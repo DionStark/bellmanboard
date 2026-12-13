@@ -222,3 +222,11 @@ hotel, docs/TASK-MIKO-DEMO.md.
       e-mail buttons open with the link; panel /staff → Edit → Access card
       (QR) prints on one page. Needs BB_PUBLIC_URL set on the server so
       the QR carries the real address (https://...).
+- [ ] 13.12 (Claude, design): GM home (phone /m and desktop Rooms) starts
+      with "Needs attention now" (red first) or "All calm"; empty tiles are
+      grey; view buttons (Show, Filter, Search) are light, save buttons keep
+      colour; room tiles carry a status icon; stock and lost & found rows
+      fold their controls under Change / Update; long tables keep their
+      header while scrolling, zebra rows; charts show a green norm band and
+      shaded weekends; turn the phone/computer to dark mode -- every screen
+      must stay readable (report any white patch with a screenshot).

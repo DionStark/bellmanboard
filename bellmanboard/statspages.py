@@ -193,7 +193,7 @@ def _period_form(action, d_from, d_to, req=None):
            'center;justify-content:space-between;margin-bottom:8px">%s<b>%s %d'
            '</b>%s</div><div style="display:grid;grid-template-columns:repeat('
            '7,minmax(0,1fr));gap:2px;text-align:center;font-size:12px;color:'
-           '#8494ad;margin-bottom:2px">%s</div><div style="display:grid;'
+           '#66758e;margin-bottom:2px">%s</div><div style="display:grid;'
            'grid-template-columns:repeat(7,minmax(0,1fr));gap:2px">%s</div>'
            '<div class="sub" style="margin-top:8px">%s</div></div>'
            % (month_link(prev_m, "‹"), esc(_(_MONTHS[shown.month - 1])),
@@ -478,8 +478,8 @@ def _team_chart(days, tot, parts=True):
         _("Team efficiency"), "%", reference=average,
         reference_label=_("average %s%%") % average
         if average is not None else "",
-        floor=floor, ceiling=100, tall=True) if measured else \
-        multi_line_chart([], _("Score"))
+        floor=floor, ceiling=100, tall=True, band=(85, 100)) \
+        if measured else multi_line_chart([], _("Score"))
     head = ('<div class="bb-team-h"><div><h3>%s</h3>'
             '<div class="sub">%s</div></div>%s</div>'
             % (esc(_("Team efficiency by day")),
@@ -1145,7 +1145,7 @@ def _housekeeper_page(req, person, d_from, d_to):
             _("Minutes per room"), unit=_("min"), dot="#a67c22"),
             _("Minutes per room by day")),
         card(line_chart(trend, _("Useful time"), unit="%",
-                        dot="#177a45"),
+                        dot="#177a45", band=(80, 92)),
              _("Useful time by day"),
              _("cleaning and other work, of the shift"))))
     day_table = card(_table_folded(

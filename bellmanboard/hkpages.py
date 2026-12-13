@@ -85,10 +85,10 @@ h1{margin:0;font-size:26px;line-height:1.25;color:#0d2149}
 .chip{display:inline-block;padding:4px 10px;border-radius:999px;background:#e6edf8;color:#2f5aa8;font-weight:600;font-size:13px}
 .chip.gold{background:#f8efdb;color:#7a5406}.chip.green{background:#e5f3ea;color:#177a45}.chip.gray{background:#edf0f5;color:#5d6d88}
 .row{display:flex;align-items:center;gap:14px;min-height:58px;padding:0 16px;border-bottom:1px solid #e7ecf3;text-decoration:none;color:#1b2a47;font-size:17px;font-weight:500;width:100%;background:none;border-left:0;border-right:0;border-top:0;font-family:inherit;text-align:left;cursor:pointer}
-.row:last-child{border-bottom:0}.row .i{color:#2f5aa8;display:flex}.row .t{flex:1}.row .c{color:#8494ad;display:flex}
+.row:last-child{border-bottom:0}.row .i{color:#2f5aa8;display:flex}.row .t{flex:1}.row .c{color:#66758e;display:flex}
 .list{overflow:hidden}
 .slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.slot{aspect-ratio:1;border-radius:10px;border:2px dashed #b9c4d6;display:flex;align-items:center;justify-content:center;color:#8494ad}
+.slot{aspect-ratio:1;border-radius:10px;border:2px dashed #b9c4d6;display:flex;align-items:center;justify-content:center;color:#66758e}
 .slot.on{border:0;background:#c7d2e4;color:#177a45;align-items:flex-end;justify-content:flex-end;padding:6px}
 .slot.on span{width:24px;height:24px;border-radius:50%;background:#177a45;color:#fff;display:flex;align-items:center;justify-content:center}
 .circle{width:88px;height:88px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:24px auto 10px}
@@ -102,6 +102,31 @@ input[type=text],input[type=email],input[type=tel],input[type=password],textarea
 .lang{display:flex;gap:8px}.lang .btn{min-height:48px;font-size:16px}
 .a2hs{font-size:14px}
 @media (display-mode: standalone){.a2hs{display:none}}
+/* Dark, by the phone's own setting (owner, 13.12): night audit, evening
+   shifts, a dark corridor.  The same colours keep their meaning. */
+@media (prefers-color-scheme: dark){
+body,.foot{background:#0e1420 !important;color:#e4e9f2 !important}
+.card,.tile,.attn-box{background:#172031 !important;border-color:#2a3549 !important;box-shadow:none !important}
+.tile .n{color:#eef2f8 !important}
+.tile.zero{background:#131b29 !important;border-color:#222c3e !important}
+.tile.zero .n{color:#5f6d85 !important}.tile b,.tile.zero b{color:#dfe6f1 !important}
+.tile .s,.muted,.updated,.attn-title{color:#9aa7bc !important}
+.tile.hot{border-color:#d0544a !important}.tile.hot .n{color:#ff7a6e !important}
+h1,.big,.mid,.row,.rn{color:#eef2f8 !important}
+.row{border-color:#253045 !important}.row .i{color:#8fb0ec !important}
+.btn{background:#1d2738;border-color:#2f3b52;color:#e4e9f2}
+.btn.navy{background:#3557a0;border-color:#3557a0;color:#fff}
+.btn.gold{background:#a37a25;border-color:#a37a25}
+.btn.red{color:#ff8a7e}
+input[type=text],input[type=email],input[type=tel],input[type=password],input[type=date],input[type=number],textarea,select{background:#0f1726 !important;color:#e4e9f2 !important;border-color:#33405a !important}
+.chip{background:#22324f;color:#a9c3f5}.chip.gold{background:#3d3018;color:#f0c66e}
+.chip.green{background:#163525;color:#7bd8a2}.chip.gray{background:#252e3d;color:#aab5c7}
+.flash.err{background:#3a1d1b;color:#ff9b90}.flash.ok{background:#163525;color:#86e0ab}
+.attn-row{border-color:#253045 !important}.attn-row.red{color:#ff8f84 !important}
+.attn-box.calm{color:#8fdcae !important}
+.slot{border-color:#3a475f}.qrow img{background:#1d2738}
+svg rect[fill="#fff"]{fill:#fff}
+}
 """
 
 
@@ -1156,7 +1181,7 @@ def page_hours(req):
                      'font-size:18px;font-variant-numeric:tabular-nums;color:%s">%s</span></div>'
                      % ("background:#f4f7fc" if is_today else "",
                         "font-weight:600" if is_today else "font-weight:400",
-                        esc(label), "#0d2149" if h else "#8494ad",
+                        esc(label), "#0d2149" if h else "#66758e",
                         ("%.1f h" % h) if h else "—"))
     fixed = conn.execute(
         "SELECT COUNT(*) FROM shift_edits e JOIN shifts s ON s.id=e.shift_id "

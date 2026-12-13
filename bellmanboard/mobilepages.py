@@ -26,7 +26,7 @@ from .hkpages import _page, _post, ic, phone_top
 from .i18n import _
 from .pages import TILE_ORDER, display_state
 from .web import (Redirect, Response, card, csrf_field, esc, field, home_for,
-                  options, pill, post_button, table)
+                  options, pill, post_button, status_icon, table)
 
 G, P = "GET", "POST"
 
@@ -51,6 +51,9 @@ CSS = (
     '.tile .n{font-size:28px;font-weight:700;line-height:1;'
     'font-variant-numeric:tabular-nums}.tile .s{font-size:13px;color:'
     '#5d6d88}.tile.hot{border-color:#a8322a}.tile.hot .n{color:#a8322a}'
+    '.tile.zero{background:#f7f9fc;border-color:#e6eaf1}.tile.zero .n{color:'
+    '#97a3b6}.tile.zero b{color:#3d4b63}.updated{text-align:center;color:'
+    '#6b7a93;font-size:12.5px;margin:8px 0 0}'
     '.tabs{display:flex;gap:6px;overflow-x:auto}.tabs a{white-space:nowrap;'
     'padding:8px 12px;border-radius:999px;background:#fff;border:1px solid '
     '#dbe1ec;color:#0d2149;text-decoration:none;font-size:14px;font-weight:'
@@ -110,8 +113,12 @@ def _hm(conn, acc, iso_text):
 
 
 def _tile(href, icon, label, n=None, sub="", hot=False):
-    return ('<a class="tile%s" href="%s"><span style="color:#2f5aa8">%s</span>'
-            '<b>%s</b>%s%s</a>' % (" hot" if hot else "", href, mi(icon),
+    # a tile with nothing in it steps back (grey), so the eye goes to
+    # the ones with work (owner, 13.12)
+    quiet = n is not None and str(n) in ("0", "0/0") and not hot
+    return ('<a class="tile%s%s" href="%s"><span style="color:#2f5aa8">%s</span>'
+            '<b>%s</b>%s%s</a>' % (" hot" if hot else "",
+                                   " zero" if quiet else "", href, mi(icon),
                                    esc(label), ('<span class="n">%s</span>'
                                                 % esc(n)) if n is not None
                                    else "", ('<span class="s">%s</span>'
@@ -269,9 +276,18 @@ def page_home(req):
                              ("rounds.view", "/rounds", _("Rounds"))):
         if acc["hotel_id"] and _can(acc, cap):
             more.append(_row(href, esc(label), esc(_("full page"))))
-    body = ('<div class="tiles">%s</div>%s' % (
-        "".join(tiles), ('<div class="card list">%s</div>' % "".join(more))
-        if more else ""))
+    # what needs a manager now comes first, red before yellow (owner,
+    # 13.12); the tiles stay below as the way into each section
+    from . import attention
+    attn = attention.html(conn, acc, phone=True) \
+        if acc["hotel_id"] and acc["role"] not in ("MAINTENANCE",) else ""
+    body = ('<style>%s</style>%s<div class="tiles">%s</div>%s<div class='
+            '"updated">%s</div>' % (
+                attention.CSS, attn, "".join(tiles),
+                ('<div class="card list">%s</div>' % "".join(more))
+                if more else "", esc(_("Updated %s") % clock.hotel_now(
+                    conn, acc["hotel_id"]).strftime("%H:%M")
+                    if acc["hotel_id"] else "")))
     body += ('<div class="two"><a class="btn sm" style="width:100%%" href='
              '"%s">%s%s</a>%s</div>'
              % (_desktop_home(acc), mi("panel", 20), esc(_("Full panel")),
@@ -381,8 +397,9 @@ def page_rooms(req):
             sub += " · " + r["assignee_name"]
         items.append(_row(
             "/m/rooms/%d" % r["id"], '<span class="rn">%s</span> <span '
-            'class="chip %s" style="margin-left:6px">%s</span>%s'
-            % (esc(r["number"]), colour, esc(label), flags), esc(sub)))
+            'class="chip %s" style="margin-left:6px">%s %s</span>%s'
+            % (esc(r["number"]), colour, status_icon(key), esc(label),
+               flags), esc(sub)))
     body = ('<div class="tabs">%s</div><div class="card list">%s</div>'
             % (tabs, "".join(items) or _empty(_("No rooms on the board for "
                                                  "today."))))

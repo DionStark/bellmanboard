@@ -12,7 +12,8 @@ from .i18n import _
 from .statspages import (_period, _period_form, _preset_ranges,
                          _remember_view)
 from .web import (Redirect, Response, card, csrf_field, esc, field,
-                  human_dates, options, pill, post_button, seg, table,
+                  human_dates, options, pill, post_button, row_edit, seg,
+                  status_icon, table,
                   bare_page)
 
 # Board display (etalon status classes)
@@ -110,10 +111,10 @@ def page_rooms(req):
             flags.append("OCC")
         grid.append(
             '<a class="room st-%s" href="/rooms/%d"><div class="rn">%s %s'
-            '</div><div class="rs"><span class="dot"></span>%s</div><div '
+            '</div><div class="rs">%s%s</div><div '
             'class="rb">%s</div>%s</a>'
             % (state, r["id"], esc(r["number"]), esc(" ".join(flags)),
-               esc(label), esc(bottom), timer))
+               status_icon(state), esc(label), esc(bottom), timer))
     count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
     board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
@@ -129,6 +130,11 @@ def page_rooms(req):
         actions = ('<a class="btn" href="/rooms/tv" target="bellman-tv" '
                    'rel="noopener">%s</a>' % esc(_("Open on a second "
                                                     "screen")))
+    if day == req.today():
+        actions = ('<span class="updated-stamp">%s · <a href="/rooms">%s'
+                   '</a></span>' % (esc(_("Updated %s") % clock.hotel_now(
+                       req.conn, acc["hotel_id"]).strftime("%H:%M")),
+                       esc(_("refresh")))) + actions
     attention = _attention(req) if day == req.today() else ""
     return req.page(_("Rooms"), attention + _date_form("/rooms", day) +
                     '<div class="grid grid-6 mt">%s</div>' % tiles + board
@@ -314,8 +320,8 @@ def tv_board_html(req):
             marks += '<span class="mk urg">%s</span>' % esc(_("Urgent"))
         floors.setdefault(where.get(r["room_id"], ("", "")), []).append(
             '<div class="room st-%s"><div class="rn">%s</div><div class="rs">'
-            '<span class="dot"></span>%s</div>%s</div>' % (
-                state, esc(r["number"]), esc(label),
+            '%s%s</div>%s</div>' % (
+                state, esc(r["number"]), status_icon(state, 16), esc(label),
                 '<div class="mks">%s</div>' % marks if marks else ""))
     head = "".join('<div class="tv-count st-%s"><div class="n">%d</div>'
                    '<div class="l">%s</div></div>' % (k, counts[k],
@@ -387,10 +393,11 @@ def page_floorplan(req):
             # Every tile opens the room card (owner, 10.12), including
             # a room with no task on the date being looked at.
             cells.append('<a class="room st-%s" href="/rooms/card/%d?date='
-                         '%s"><div class="rn">%s</div><div class="rs"><span '
-                         'class="dot"></span>%s</div><div class="rb">%s</div>'
+                         '%s"><div class="rn">%s</div><div class="rs">%s%s'
+                         '</div><div class="rb">%s</div>'
                          '</a>' % (state, room["id"], esc(day),
-                                   esc(room["number"]), esc(label),
+                                   esc(room["number"]), status_icon(state),
+                                   esc(label),
                                    esc(room["room_type"])))
         out.append(card('<div class="fp-grid">%s</div>' % "".join(cells),
                         ("%s — " % b if b else "") + (
@@ -875,7 +882,11 @@ def page_supplies(req):
                      '<a href="/supplies/item/%d">%s</a>' % (it["id"],
                                                             esc(it["name"])),
                      "%s %s" % (esc(it["stock"]), esc(it["unit"])),
-                     esc(it["par_level"]), state, "".join(acts)])
+                     esc(it["par_level"]), state,
+                     row_edit(_("Change"), (_("Stock movement"),
+                                            acts[0] if can_stock and
+                                            it["active"] else ""),
+                              ("", acts[-1] if can_manage else ""))])
     body = card(table([_("Category"), _("Subcategory"), _("Item"),
                        _("In stock"), _("Par"), "", ""], rows),
                 _("Stock"), _("%d items below par") % len(low))
@@ -1234,7 +1245,7 @@ def page_photos(req):
         figs = []
         for hm, r in days[day]:
             label = _(PHOTO_KIND_LABELS.get(r["kind"], r["kind"]))
-            colour = PHOTO_KIND_COLOURS.get(r["kind"], "#8494ad")
+            colour = PHOTO_KIND_COLOURS.get(r["kind"], "#66758e")
             url = "/photos/file/%d?src=%s" % (r["id"], r["source"])
             where = (_("Room %s") % r["room"]) if r["room"] else ""
             what = r["what"] or ""
@@ -1535,28 +1546,13 @@ def report_file(req):
 
 
 def _attention(req):
-    """Live warnings for managers (housekeeping, check-in, overtime)."""
-    from . import hk
-    acc = req.account
-    if not roles_mod.has_cap(acc, "timesheets.edit") and \
-            not roles_mod.has_cap(acc, "inspections.perform"):
+    """What needs a manager now, red first (owner, 13.12) -- the same
+    list as the phone's home, one source (attention.py)."""
+    from . import attention
+    if req.account["role"] in ("MAINTENANCE", "HOUSEKEEPER"):
         return ""
-    items = hk.manager_alerts(req.conn, acc["hotel_id"])
-    if roles_mod.has_cap(acc, "payroll.view"):        # the GM
-        items = hk.location_alerts(req.conn, acc["hotel_id"]) + items
-    if not items:
-        return ""
-    return card("".join(
-        '<div class="alert-line"><span>%s</span><span>%s <a class="btn '
-        'small" href="%s"%s>%s</a></span></div>' % (
-            pill(_("Now") if lvl == "red" else _("Check"),
-                                "red" if lvl == "red" else "amber"),
-                           esc(text), esc(href),
-                           ' target="_blank" rel="noopener"'
-                           if href.startswith("https://") else "",
-                           esc(_("Map") if href.startswith("https://")
-                               else _("Open")))
-        for lvl, text, href in items), _("Needs attention"))
+    return '<style>%s</style>%s' % (attention.CSS, attention.html(
+        req.conn, req.account))
 
 
 def page_alerts(req):
@@ -1637,9 +1633,13 @@ def page_lost_found(req):
                         ("disposed", _("Disposed"))], r["status"]),
                       esc(_("note")), esc(r["note"]), esc(_("Save"))))
         out.append([esc(r["created_at"][:10]), esc(r["room_number"] or "—"),
-                    esc(r["description"]), pill(_(r["status"].title()), {
+                    esc(r["description"]) + (
+                        '<div class="sub">%s</div>' % esc(r["note"])
+                        if r["note"] else ""),
+                    pill(_(r["status"].title()), {
                         "stored": "amber", "returned": "green",
-                        "disposed": "gray"}[r["status"]]), act])
+                        "disposed": "gray"}[r["status"]]),
+                    row_edit(_("Update"), ("", act))])
     form = ""
     if can:
         rooms = services.list_rooms(conn, acc)

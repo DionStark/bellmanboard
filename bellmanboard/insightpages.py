@@ -52,7 +52,7 @@ def page_ops(req):
             (_("Rooms counted"), _esc(rd["rooms"]),
              _esc(_("check-outs and arrivals")))])
         + (card(line_chart(rd["per_day"], _("Ready by check-in"),
-                           unit="%", dot="#177a45"),
+                           unit="%", dot="#177a45", band=(95, 100)),
             _("Ready by check-in, by day"),
             _("share of rooms ready by check-in, by day"))
            if rd["per_day"] else ""))

@@ -97,6 +97,76 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+@media (prefers-color-scheme: dark){
+:root{--bg:#0e1420;--panel:#172031;--ink:#e4e9f2;--muted:#a3afc2;--faint:#8e9bb1;--line:#2a3549;--line-soft:#222c3e;--navy:#dfe7f6;--navy-2:#c5d3ee;
+--green-bg:#163525;--amber-bg:#3a2f16;--blue-bg:#1c2b47;--violet-bg:#2a2244;--gray-bg:#232c3b;--red-bg:#3a1d1b;--green:#6fd39b;--amber:#f0c060;--blue:#8fb0ec;--violet:#b9a2ee;--red:#ff8a7e;--gray:#aab5c7;
+--shadow:none}
+body{background:var(--bg);color:var(--ink)}
+.topbar,.sidebar,.card,.bb-kpis,.attn-box,.view .card,.invite-card{background:var(--panel) !important}
+.hotel-chip,.btn,.field select,.field input,.field textarea,input,select,textarea,.empty-note,.compare-hero,.seg,.role-switch{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
+.btn.navy{background:#3557a0 !important;border-color:#3557a0 !important;color:#fff !important}
+.btn.gold{background:#a37a25 !important;border-color:#a37a25 !important;color:#fff !important}
+.btn.soft{background:#222e44 !important;color:#d3ddef !important}
+.btn.danger{color:#ff8a7e !important}
+.nav-item{color:var(--ink)}.nav-item:hover,.nav-item.active{background:#22304a !important}
+.subtabs a:not(.btn):hover{background:#22304a}.subtabs a.on{background:#2a3a5a !important;color:#fff !important}
+.monogram{border-color:#33405a;background:#24365e !important}
+.row-edit[open] summary,.tabs-more[open] summary{background:#3557a0 !important;color:#fff !important}
+.attn-box{border-color:#2a3549 !important}.attn-title{color:#9aa7bc !important}
+.view-head h1,.card h3,.brand-name{color:#eef2f8}
+th{color:var(--faint)}td{border-color:var(--line-soft)}
+table.cards>tbody>tr:nth-child(even)>td{background:#1a2436}
+table.cards>tbody>tr:hover>td{background:#1f2b40}
+table.cards>thead>tr>th{background:var(--panel)}
+@media (max-width:860px){table:not(.keep-table)>tbody>tr{background:var(--panel) !important}}
+.room{background:#1b2537}.room .rt,.room .rb{color:#a3afc2}
+.room.st-ready{background:#163525;border-color:#245b3c}.room.st-toclean{background:#3a2f16;border-color:#5d4a1f}
+.room.st-cleaning{background:#1c2b47;border-color:#2f4a7c}.room.st-stayover{background:#2a2244;border-color:#463a73}
+.room.st-dnd{background:#232c3b;border-color:#36425a}.room.st-oos{background:#3a1d1b;border-color:#6a312c}
+.room.st-toclean .rn{color:#f0c060}
+.status-tile.green{border-color:#245b3c}.status-tile.amber{border-color:#5d4a1f}.status-tile.blue{border-color:#2f4a7c}
+.status-tile.violet{border-color:#463a73}.status-tile.gray{border-color:#36425a}.status-tile.red{border-color:#6a312c}
+.attn{background:#3a2f16;border-color:#5d4a1f}.attn b{color:#f0c060}
+.bb-tip,.bb-tooltip{background:#0b1220 !important}
+[data-tip]::after{background:#e8eef8 !important;color:#14234a !important}
+.bb-wkd{background:rgba(255,255,255,.035)}.bb-band{background:rgba(111,211,155,.09)}
+.bb-ref span{background:#1b2537;color:#c5d0e2}
+.row-edit-body{background:#131c2b}
+.tip-i{border-color:#4a5873;color:#a3afc2}
+.flash.ok{background:#163525;color:#86e0ab}.flash.err{background:#3a1d1b;color:#ff9b90}
+.invite-qr svg,.invite-qr{background:#fff;border-radius:8px}
+.attn-row{border-color:#253045}.attn-row.red{color:#ff8f84}
+table.cards>tbody>tr:nth-child(even)>td{background:#1a2436 !important}
+table.cards>tbody>tr:hover>td{background:#1f2b40 !important}
+table.cards>thead>tr>th{background:var(--panel) !important}
+.bb-tile{background:#1b2537 !important;border-color:#2c384d !important}
+.bb-chart path[stroke="#1f2a44"],.bb-chart path[stroke="#0d2149"]{stroke:#c5d3ee}
+.bb-chart .bb-pt[style*="#1f2a44"]{background:#c5d3ee !important}
+.main a:not(.btn):not(.nav-item):not(.attn-row):not(.room){color:#8fb0ec}
+.tabs-more summary{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
+.day-rooms tr.group td{background:#1d2738 !important;color:#a3afc2 !important}
+.seg input:checked+span{background:#3557a0 !important;color:#fff !important}
+.seg span{border-color:#33405a !important}
+.mobile-nav{background:#131b29 !important;border-color:#2a3549 !important}
+.mobile-nav a{color:#a3afc2 !important}.mobile-nav a.active{background:#22304a !important;color:#fff !important}
+.me-link{background:#3557a0 !important;color:#fff !important}
+.bell{background:none !important}
+@media (max-width:860px){.topbar .hotel-chip{background:none !important;border:0 !important}}
+}
+.bb-band{position:absolute;left:0;right:0;background:rgba(23,122,69,.08);border-top:1px solid rgba(23,122,69,.22);border-bottom:1px solid rgba(23,122,69,.22);pointer-events:none}
+.bb-band span{position:absolute;right:4px;top:2px;font-size:10.5px;font-weight:600;color:#2f7a4f;letter-spacing:.04em}
+.bb-wkd{position:absolute;top:0;bottom:0;background:rgba(31,42,68,.035);pointer-events:none}
+.st-ico{flex:0 0 auto;vertical-align:-1px}
+.btn.soft{background:#eef2f8;border-color:#d3dbe8;color:var(--navy)}
+.btn.soft:hover{background:#e3e9f3;border-color:#c3cde0}
+.btn.danger{background:#fff}
+@media (min-width:1100px){
+table.cards>tbody>tr:nth-child(even)>td{background:#fafbfd}
+table.cards>tbody>tr:hover>td{background:#f2f6fc}
+.table-wrap{overflow:visible}
+table.cards>thead>tr>th{position:sticky;top:-1px;z-index:2;background:var(--panel)}
+}
+.updated-stamp{color:var(--muted);font-size:12.5px;align-self:center}
 body.invite{background:#eef1f6}
 .invite-wrap{max-width:460px;margin:24px auto;padding:0 16px}
 .invite-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;font-size:13px}
@@ -208,7 +278,7 @@ table.cards>tbody>tr{display:grid !important;grid-template-columns:minmax(0,1fr)
 table.cards>tbody>tr>td:first-child,table.cards>tbody>tr>td.wide{grid-column:1/-1}
 table:not(.keep-table)>tbody>tr>td{border:0 !important;padding:3px 0 !important;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;overflow-wrap:anywhere}
 table:not(.keep-table)>tbody>tr>td:empty{display:none}
-table:not(.keep-table)>tbody>tr>td[data-label]::before{content:attr(data-label);flex:0 0 100%;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--faint,#8a94a6)}
+table:not(.keep-table)>tbody>tr>td[data-label]::before{content:attr(data-label);flex:0 0 100%;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--faint,#66758e)}
 table:not(.keep-table)>tbody>tr>td:first-child{font-weight:700;font-size:16px}
 table:not(.keep-table)>tbody>tr>td:first-child::before{display:none}
 table:not(.keep-table) form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1089,6 +1159,22 @@ def field(label, inner, help_text=""):
 _BTN = re.compile(r'<(button|a)\b((?:(?!data-tip)[^>])*)>([^<>]{2,60})</\1>')
 
 
+# Buttons that only change what the page shows -- never what is stored.
+# They step back to the quiet "soft" style, so a page has one clear main
+# action (gold), its other actions (navy) and its view controls (soft)
+# -- one rule everywhere (owner, 13.12).
+_VIEW_BUTTONS = ("Show", "Filter", "Search", "Reset", "Refresh", "Older",
+                 "Newer", "Show done")
+_BTN_CLASS = re.compile(r'class="btn( small)? (navy|gold)"')
+
+
+def _soften(attrs, label):
+    if html.unescape(label.strip()) not in {_(k) for k in _VIEW_BUTTONS}:
+        return attrs
+    return _BTN_CLASS.sub(lambda m: 'class="btn%s soft"' % (m.group(1) or ""),
+                          attrs)
+
+
 def tip_buttons(html_text):
     """Action buttons explain themselves on hover (12.12): a button or
     a button-styled link whose words are in helptips.BUTTONS gets the
@@ -1097,9 +1183,8 @@ def tip_buttons(html_text):
         tag, attrs, label = m.groups()
         if tag == "a" and 'class="btn' not in attrs:
             return m.group(0)
+        attrs = _soften(attrs, label)
         tip = helptips.button(html.unescape(label.strip()))
-        if not tip:
-            return m.group(0)
         return "<%s%s%s>%s</%s>" % (tag, attrs, helptips.attr(tip), label,
                                     tag)
     return _BTN.sub(put, html_text)
@@ -1186,6 +1271,43 @@ def table(headers, rows, empty=None):
     return ('<div class="table-wrap"><table class="cards"><thead><tr>%s'
             '</tr></thead><tbody>%s</tbody></table></div>'
             % (head, "".join(out)))
+
+
+_STATUS_PATHS = {
+    "ready": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "toclean": '<path d="M15 4l-5 5"/><path d="M8.5 10.5l5 5L10 21H5l-1.5-6z"/>',
+    "cleaning": '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/>',
+    "stayover": '<path d="M3 18V7M3 14h18v4M21 14a4 4 0 0 0-4-4h-7v4"/>',
+    "dnd": '<circle cx="12" cy="12" r="8"/><path d="M8 12h8"/>',
+    "oos": '<rect x="5.5" y="11" width="13" height="9" rx="1.5"/>'
+           '<path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11"/>',
+}
+
+
+def status_icon(state, size=12):
+    """A status told by shape as well as colour (owner, 13.12): a tick,
+    a brush, a clock, a bed, a no-entry sign, a lock -- readable in
+    bright sun and by people who do not tell red from green."""
+    path = _STATUS_PATHS.get(state)
+    if not path:
+        return '<span class="dot"></span>'
+    return ('<svg class="st-ico" aria-hidden="true" width="%d" height="%d" '
+            'viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="2.6" stroke-linecap="round" stroke-linejoin='
+            '"round">%s</svg>' % (size, size, path))
+
+
+def row_edit(label, *parts):
+    """A row's controls folded under one button (review 12.12 / owner
+    13.12): the list stays readable, the controls open in a small panel
+    under the row.  parts: (title or "", html) pairs."""
+    inner = "".join('<div>%s%s</div>' % (('<b>%s</b>' % esc(t)) if t else "",
+                                          h) for t, h in parts if h)
+    if not inner:
+        return ""
+    return ('<details class="row-edit"><summary class="btn small">%s'
+            '</summary><div class="row-edit-body">%s</div></details>'
+            % (esc(label), inner))
 
 
 def pill(text, colour="gray"):

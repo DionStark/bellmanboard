@@ -265,7 +265,7 @@ def _legend(series):
 
 def multi_line_chart(series, label, unit="", reference=None, floor=None,
                      tall=False, ceiling=None, reference_label="",
-                     small=False, ends=False, ticks=None):
+                     small=False, ends=False, ticks=None, band=None):
     """Several measures over the same days.  series: [(name, colour,
     [(day, value), ...])] with an optional 4th item, a style dict
     {"width": 3.2, "dash": "6 4", "note": "88%", "unit": "min",
@@ -308,6 +308,24 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
                '</div>' % (100 * y(reference),
                            esc(reference_label or
                                _with_unit(reference, unit))))
+    # the green zone where a good day lands, and the weekends shaded,
+    # so a day out of the norm shows at a glance (owner, 13.12)
+    shade = ""
+    if band and low <= band[1] and band[0] <= high:
+        top, bottom = y(min(high, band[1])), y(max(low, band[0]))
+        shade += ('<div class="bb-band" style="top:%.2f%%;height:%.2f%%">'
+                  '<span>%s</span></div>' % (100 * top, 100 * (bottom - top),
+                                             esc(_("norm"))))
+    if 7 <= n <= 62 and all(_DAY.match(str(d)) and len(str(d)) == 10
+                            for d in days):
+        from datetime import date as _date
+        for j, day in enumerate(days):
+            if _date.fromisoformat(day).weekday() >= 5:
+                left = 0.0 if j == 0 else (x(j - 1) + x(j)) / 2
+                right = 1.0 if j == n - 1 else (x(j) + x(j + 1)) / 2
+                shade += ('<div class="bb-wkd" style="left:%.2f%%;width:'
+                          '%.2f%%"></div>' % (100 * left,
+                                              100 * (right - left)))
     uid = next(_UID)
     svg, dots = [], []
     for i, (name, dot, pts, style) in enumerate(series):
@@ -385,18 +403,18 @@ def multi_line_chart(series, label, unit="", reference=None, floor=None,
         'preserveAspectRatio="none" aria-hidden="true">%s</svg>%s%s</div>'
         '<div class="bb-xaxis">%s</div>%s</div>'
         % ((" bb-tall" if tall else "") +
-           (" bb-small" if small else ""), esc(label), grid, ref,
+           (" bb-small" if small else ""), esc(label), shade + grid, ref,
            "".join(svg), "".join(dots), "".join(columns), axis, legend))
 
 
-def line_chart(points, label, unit="", dot=BLUE, tall=False):
+def line_chart(points, label, unit="", dot=BLUE, tall=False, band=None):
     """One measure over days, with a soft fill under the line.  A single
     day is a single honest point with its tooltip, not an apology."""
     points = [(d, v) for d, v in points if v is not None]
     if not points:
         return empty()
     return multi_line_chart([(label, dot, points, {"area": True})],
-                            label, unit=unit, tall=tall)
+                            label, unit=unit, tall=tall, band=band)
 
 
 # ------------------------------------------ sparklines and score tiles
