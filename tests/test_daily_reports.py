@@ -932,7 +932,7 @@ class Migration21Test(unittest.TestCase):
         try:
             self.assertEqual(conn.execute(
                 "SELECT value FROM schema_meta WHERE key='version'"
-            ).fetchone()[0], "21")
+            ).fetchone()[0], str(db.SCHEMA_VERSION))
             run = conn.execute("SELECT * FROM report_runs").fetchone()
             self.assertEqual(run["id"], 42)
             self.assertEqual((run["kind"], run["title"],
@@ -1024,7 +1024,7 @@ class Migration21Test(unittest.TestCase):
         try:
             self.assertEqual(conn.execute(
                 "SELECT value FROM schema_meta WHERE key='version'"
-            ).fetchone()[0], "21")
+            ).fetchone()[0], str(db.SCHEMA_VERSION))
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertTrue({"push_subscriptions", "push_outbox",

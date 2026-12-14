@@ -176,9 +176,10 @@ def close(conn, account, note=""):
         lines.append("Night auditor's note: %s" % note)
     conn.execute(
         "INSERT INTO handover_comments(hotel_id, date, author_id, text, "
-        "created_at) VALUES (?,?,?,?,?)",
+        "created_at, category, important) VALUES (?,?,?,?,?,?,?)",
         (account["hotel_id"], morning, account["id"],
-         "\n".join(lines)[:2000], now))
+         "\n".join(lines)[:2000], now, "night_audit",
+         1 if issues else 0))
     services._log(conn, account, audit["business_date"],
                   "night_audit_closed", details=lines[0][:300])
     enabled = services.hotel_enabled_roles(conn, account["hotel_id"])

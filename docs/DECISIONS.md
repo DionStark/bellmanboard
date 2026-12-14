@@ -1221,3 +1221,21 @@ and 320.
   open on a click. Six rows at most inside, the rest on Alerts.
 - Weekly overtime is one line for all people (yellow), not one line each.
 - Dark theme: no white separators between rows.
+
+
+## Owner remarks 13.12 evening — Today, Rooms, Repairs, Handover
+
+- Today: tiles by floor instead of a row per room; type as a list, marks
+  as small toggles; counts and a filter on top; one sticky Save.
+- Rooms: "Work on the board" folds away; the person can be changed only
+  for rooms not started; one Save for all assignments.
+- Repairs: one card per ticket; the next step is a button, the rest is
+  under Manage.
+- Handover: the system fills in the status (rooms not finished by state
+  with who, open repairs, guest requests with late ones, missed spot
+  checks, people still on shift). People add notes with a topic, a room,
+  Important and Needs follow-up. A follow-up carries over day after day
+  until someone marks it done (who, when, what was done). "Hand over my
+  shift" and "I have read it and take the shift" record who and when
+  (table handover_signoffs, schema 22). The night audit note is filed
+  under its own topic and is important when it found a problem.

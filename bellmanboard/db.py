@@ -683,6 +683,17 @@ CREATE TABLE IF NOT EXISTS handover_comments (
     created_at TEXT NOT NULL
 );
 
+-- who handed the shift over and who took it, per day (owner, 13.12)
+CREATE TABLE IF NOT EXISTS handover_signoffs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hotel_id INTEGER NOT NULL REFERENCES hotels(id),
+    date TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    kind TEXT NOT NULL,                       -- handed | received
+    summary TEXT NOT NULL DEFAULT '',         -- the system's counts then
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS spot_check_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hotel_id INTEGER NOT NULL REFERENCES hotels(id),
@@ -1574,7 +1585,26 @@ def _m21_daily_reports(conn):
                  "ON report_deliveries(hotel_id, to_role, run_id)")
 
 
-SCHEMA_VERSION = 21
+def _m22_handover(conn):
+    """Owner, 13.12: a real shift handover -- a note has a topic, can be
+    important, can name a room and can ask the next shift to follow up
+    (then someone marks it done, and until then it carries over)."""
+    for col, decl in (
+            ("category", "TEXT NOT NULL DEFAULT 'general'"),
+            ("important", "INTEGER NOT NULL DEFAULT 0"),
+            ("room_id", "INTEGER REFERENCES rooms(id)"),
+            ("follow_up", "INTEGER NOT NULL DEFAULT 0"),
+            ("resolved_by", "INTEGER REFERENCES accounts(id)"),
+            ("resolved_at", "TEXT NOT NULL DEFAULT ''"),
+            ("resolved_note", "TEXT NOT NULL DEFAULT ''")):
+        if col not in _columns(conn, "handover_comments"):
+            conn.execute("ALTER TABLE handover_comments ADD COLUMN %s %s"
+                         % (col, decl))
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_handover_follow ON "
+                 "handover_comments(hotel_id, follow_up, resolved_at)")
+
+
+SCHEMA_VERSION = 22
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1587,7 +1617,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (16, [_m16_stock]),
               (17, [_m17_insights]),
               (18, [_m18_template_life]), (19, [_m19_ticket_taken]),
-              (20, [_m20_web_push]), (21, [_m21_daily_reports])]
+              (20, [_m20_web_push]), (21, [_m21_daily_reports]),
+              (22, [_m22_handover])]
 
 
 def _columns(conn, table):

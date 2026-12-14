@@ -1304,59 +1304,349 @@ def page_day_log(req):
     ))
 
 
+def _ho_list(items, more_href, total, empty):
+    """A short list: at most 6 lines, the rest one click away."""
+    if not items:
+        return '<div class="ho-ok">✓ %s</div>' % esc(empty)
+    rest = total - len(items)
+    return '<ul class="ho-ul">%s</ul>%s' % ("".join(items), (
+        '<a class="ho-all" href="%s">%s ›</a>' % (
+            esc(more_href), esc(_("%d more") % rest))) if rest > 0 else "")
+
+
 def page_handover(req):
+    """Shift handover (owner, 13.12): the system fills in what is not
+    finished and what is in progress; people add their notes, mark what
+    the next shift must follow up, hand the shift over and confirm they
+    took it."""
     acc, conn = req.account, req.conn
     day = _day(req)
     items = services.handover_open_items(conn, acc, day)
-    comments = services.handover_comments(conn, acc, day)
-    blocks = [
-        card(table([_("Room"), _("Status"), _("Type")], [
-            [esc(r["number"]), esc(_(r["status"].replace("_", " "))),
-             esc(_(services.KIND_LABEL.get(r["kind"], r["kind"])))]
-            for r in items["rooms_open"]], _("All rooms are done.")),
-            _("Rooms not finished")),
-        card(table([_("Ticket"), _("Room"), _("Status")], [
-            [esc(t["title"]), esc(t["room_number"] or "—"),
-             esc(_(t["status"].replace("_", " ")) + (
-                 " · " + _(TRIAGE_LABEL[t["triage"]]) if t["triage"]
-                 else ""))] for t in items["tickets_open"]],
-            _("No open repair tickets.")), _("Open repair tickets")),
-        card(table([_("Request"), _("Room"), _("Status")], [
-            [esc(g["text"]), esc(g["room_number"] or "—"),
-             esc(_(g["status"].replace("_", " ")))]
-            for g in items["requests_open"]], _("No open guest requests.")),
-            _("Open guest requests")),
-        card(table([_("Spot check"), _("Room")], [
-            [pill(_("Missed"), "red"), esc(m["room_number"] or "—")]
-            for m in items["missed_checks"]], _("No missed spot checks.")),
-            _("Missed spot checks")),
-    ]
-    clines = "".join(
-        '<div class="log-line"><span class="lt mono">%s</span><span><b>%s'
-        '</b> <span class="sub">(%s)</span> — %s</span></div>'
-        % (esc(clock.local_hm(conn, acc["hotel_id"], c["created_at"])),
-           esc(c["author_name"]), esc(roles_mod.title(c["author_role"])),
-           esc(c["text"])) for c in comments)
+    notes = services.handover_comments(conn, acc, day)
+    follow = services.handover_follow_ups(conn, acc, day)
+    signs = services.handover_signoffs(conn, acc, day)
+    can_note = roles_mod.has_cap(acc, "handover.comment")
+    from . import hk
+    crew = hk.on_shift(conn, acc["hotel_id"], None) \
+        if day == req.today() else []
+    hm = lambda iso: clock.local_hm(conn, acc["hotel_id"], iso)  # noqa
+    rooms = items["rooms_open"]
+    by_state = {}
+    for r in rooms:
+        by_state.setdefault(display_state(r)[0], []).append(r)
+    tickets, reqs = items["tickets_open"], items["requests_open"]
+    late = [g for g in reqs if g["due_at"] and g["due_at"] < items["now"]]
+    urgent_t = [t for t in tickets if t["urgency"] == "urgent"
+                or t["triage"] in ("ooo", "urgent")]
+    # ---- the system's picture, in numbers
+    kpis = (
+        ("rooms", len(rooms), _("rooms not finished"),
+         _("%d in progress") % len(by_state.get("cleaning", []))),
+        ("tickets", len(tickets), _("repairs open"),
+         _("%d urgent") % len(urgent_t)),
+        ("requests", len(reqs), _("guest requests open"),
+         _("%d late") % len(late)),
+        ("checks", len(items["missed_checks"]), _("spot checks missed"), ""),
+        ("follow", len(follow), _("to follow up"), ""))
+    strip = '<div class="ho-kpis">%s</div>' % "".join(
+        '<a class="ho-kpi %s" href="#ho-%s"><b>%d</b><span>%s</span>%s</a>' % (
+            "bad" if n and k in ("checks", "follow") or (k == "tickets" and
+                                                          urgent_t) or
+            (k == "requests" and late) else ("warn" if n else "ok"), k, n,
+            esc(label), '<small>%s</small>' % esc(sub) if sub and n else "")
+        for k, n, label, sub in kpis)
+    # ---- rooms by state
+    order = (("cleaning", _("In progress")), ("stayover", _("Stayover or "
+                                                           "waiting check")),
+             ("toclean", _("Not started")), ("dnd", _("DND")),
+             ("oos", _("Out of sale")))
+    groups = []
+    for st, title in order:
+        lst = by_state.get(st, [])
+        if not lst:
+            continue
+        chips = "".join(
+            '<a class="ho-chip st-%s" href="/rooms/%d"><b>%s</b>%s</a>' % (
+                st, r["id"], esc(r["number"]), '<span>%s</span>' % esc(
+                    r["assignee_name"].split(" ")[0])
+                if r["assignee_name"] else "") for r in lst[:24])
+        if len(lst) > 24:
+            chips += '<a class="ho-chip" href="/rooms?date=%s">+%d</a>' % (
+                esc(day), len(lst) - 24)
+        groups.append('<div class="ho-grp"><div class="ho-grp-t">%s%s · %d'
+                      '</div><div class="ho-chips">%s</div></div>' % (
+                          status_icon(st), esc(title), len(lst), chips))
+    rooms_html = "".join(groups) or '<div class="ho-ok">✓ %s</div>' % esc(
+        _("All rooms are done."))
+    t_items = ['<li><span class="dot %s"></span><span class="ho-t">%s</span>'
+               '<span class="ho-m">%s · %s · %s</span></li>' % (
+                   "red" if t in urgent_t else "amber", esc(t["title"]),
+                   esc("%s %s" % (_("Room"), t["room_number"] or "—")),
+                   esc(_(t["status"].replace("_", " ").capitalize())),
+                   esc(t["assignee_name"] or _("nobody assigned")))
+               for t in tickets[:6]]
+    g_items = ['<li><span class="dot %s"></span><span class="ho-t">%s</span>'
+               '<span class="ho-m">%s · %s%s</span></li>' % (
+                   "red" if g in late else "amber", esc(g["text"]),
+                   esc("%s %s" % (_("Room"), g["room_number"] or "—")),
+                   esc(g["assignee_name"] or _("nobody assigned")),
+                   esc(" · " + _("late since %s") % hm(g["due_at"]))
+                   if g in late else (esc(" · " + _("by %s") % hm(
+                       g["due_at"])) if g["due_at"] else ""))
+               for g in reqs[:6]]
+    side = []
+    if items["missed_checks"]:
+        side.append('<div class="ho-grp-t">%s</div><div class="ho-chips">%s'
+                    '</div>' % (esc(_("Missed spot checks")), "".join(
+                        '<span class="ho-chip st-oos"><b>%s</b></span>' % esc(
+                            m["room_number"] or "—")
+                        for m in items["missed_checks"])))
+    if day == req.today():
+        side.append('<div class="ho-grp-t">%s · %d</div>%s' % (
+            esc(_("Still on shift")), len(crew), '<div class="ho-chips">%s'
+            '</div>' % "".join(
+                '<span class="ho-chip"><b>%s</b><span>%s</span></span>' % (
+                    esc(p["full_name"]), esc(_("break") if p["on_break"]
+                                             else _({"rooms": "Rooms",
+                                                     "laundry": "Laundry",
+                                                     "areas": "Public Areas"}
+                                                    .get(p["activity"], ""))))
+                for p in crew) if crew else '<div class="ho-ok">%s</div>'
+            % esc(_("Nobody is on shift now."))))
+    system = (
+        '<section class="card ho-sys"><div class="ho-h"><h3>%s</h3><span '
+        'class="sub">%s</span></div>%s<div class="ho-cols"><div id="ho-rooms"'
+        ' class="ho-box"><h4>%s</h4>%s</div><div class="ho-box" id="ho-tick'
+        'ets"><h4>%s</h4>%s</div><div class="ho-box" id="ho-requests"><h4>%s'
+        '</h4>%s</div><div class="ho-box" id="ho-checks"><h4>%s</h4>%s</div>'
+        '</div></section>' % (
+            esc(_("Status now")), esc(_("Filled in by the system, live")),
+            strip, esc(_("Rooms not finished")), rooms_html,
+            esc(_("Open repair tickets")),
+            _ho_list(t_items, "/tickets", len(tickets),
+                     _("No open repair tickets.")),
+            esc(_("Open guest requests")),
+            _ho_list(g_items, "/guest-requests", len(reqs),
+                     _("No open guest requests.")),
+            esc(_("Checks and people")), "".join(side) or
+            '<div class="ho-ok">✓ %s</div>' % esc(_("No missed spot checks."))))
+    # ---- follow-ups that the next shift must close
+    f_rows = []
+    for n in follow:
+        done = ""
+        if can_note:
+            done = ('<form method="post" action="/handover/done" class="ho-'
+                    'done">%s<input type="hidden" name="id" value="%d"><input'
+                    ' type="hidden" name="date" value="%s"><input name="note"'
+                    ' maxlength="500" placeholder="%s" aria-label="%s"><button'
+                    ' class="btn small navy" type="submit">%s</button></form>'
+                    % (csrf_field(acc), n["id"], esc(day),
+                       esc(_("What was done (optional)")),
+                       esc(_("What was done")), esc(_("Done"))))
+        carried = n["date"] != day
+        f_rows.append(
+            '<div class="ho-fu%s"><div class="ho-fu-main"><div class="ho-'
+            'note-h">%s%s%s<span class="sub">%s</span></div><div class="ho-'
+            'text">%s</div></div>%s</div>' % (
+                " imp" if n["important"] else "",
+                pill(_(services.HANDOVER_TOPIC_LABEL.get(n["category"],
+                                                         "General")), "blue"),
+                pill(_("Important"), "red") if n["important"] else "",
+                pill(_("Room %s") % n["room_number"], "gray")
+                if n["room_number"] else "",
+                esc("%s · %s%s" % (n["author_name"], hm(n["created_at"]),
+                                   " · " + _("from %s") % human_dates(
+                                       n["date"]) if carried else "")),
+                esc(n["text"]), done))
+    follow_html = (
+        '<section class="card ho-follow" id="ho-follow"><div class="ho-h">'
+        '<h3>%s</h3><span class="sub">%s</span></div>%s</section>' % (
+            esc(_("To follow up")),
+            esc(_("Stays here, day after day, until someone marks it done.")),
+            "".join(f_rows) or '<div class="ho-ok">✓ %s</div>' % esc(
+                _("Nothing waits for a follow-up."))))
+    # ---- people's notes
     form = ""
-    if roles_mod.has_cap(acc, "handover.comment"):
-        form = ('<form method="post" action="/handover/comment" class="mt">'
-                '%s<input type="hidden" name="date" value="%s">%s<button '
-                'class="btn gold" type="submit">%s</button></form>'
-                % (csrf_field(acc), esc(day), field(
-                    _("Comment for the next shift"),
-                    '<textarea name="text" rows="3" required maxlength="2000">'
-                    '</textarea>'), esc(_("Add comment"))))
-    return req.page(_("Handover"), _date_form("/handover", day) +
-                    '<div class="grid grid-2">%s</div>' % "".join(blocks) +
-                    card((clines or '<div class="empty-note">%s</div>'
-                          % esc(_("No comments yet."))) + form,
-                         _("Shift comments")))
+    if can_note:
+        room_opts = options([(r["id"], r["number"])
+                             for r in services.list_rooms(conn, acc)],
+                            blank="—")
+        form = (
+            '<form method="post" action="/handover/comment" class="ho-form">%s'
+            '<input type="hidden" name="date" value="%s"><textarea name="text"'
+            ' rows="3" required maxlength="2000" placeholder="%s" aria-label='
+            '"%s"></textarea><div class="ho-form-row"><label>%s<select name='
+            '"category">%s</select></label><label>%s<select name="room">%s'
+            '</select></label><label class="ho-tg"><input type="checkbox" '
+            'name="important" value="1"><span>%s</span></label><label class='
+            '"ho-tg"><input type="checkbox" name="follow_up" value="1"><span>'
+            '%s</span></label><button class="btn gold" type="submit">%s'
+            '</button></div></form>' % (
+                csrf_field(acc), esc(day),
+                esc(_("What the next shift must know: guests, rooms, cash, "
+                      "keys, staff, anything unusual")),
+                esc(_("Comment for the next shift")), esc(_("Topic")),
+                options([(k, _(services.HANDOVER_TOPIC_LABEL[k]))
+                         for k in services.HANDOVER_TOPICS], "general"),
+                esc(_("Room")), room_opts, esc(_("Important")),
+                esc(_("Needs follow-up")), esc(_("Add note"))))
+    n_rows = []
+    for n in notes:
+        state = ""
+        if n["follow_up"]:
+            state = pill(_("Done · %s") % (n["resolver_name"] or ""), "green") \
+                if n["resolved_at"] else pill(_("Follow-up open"), "amber")
+        n_rows.append(
+            '<article class="ho-note%s"><div class="ho-note-h"><span class="'
+            'ho-time mono">%s</span><b>%s</b><span class="sub">%s</span>%s%s'
+            '%s%s</div><div class="ho-text">%s</div>%s</article>' % (
+                " imp" if n["important"] else "", esc(hm(n["created_at"])),
+                esc(n["author_name"]),
+                esc(roles_mod.title(n["author_role"])),
+                pill(_(services.HANDOVER_TOPIC_LABEL.get(n["category"],
+                                                         "General")), "blue"),
+                pill(_("Important"), "red") if n["important"] else "",
+                pill(_("Room %s") % n["room_number"], "gray")
+                if n["room_number"] else "", state, esc(n["text"]),
+                '<div class="ho-res sub">✓ %s</div>' % esc(n["resolved_note"])
+                if n["resolved_note"] else ""))
+    notes_html = (
+        '<section class="card ho-notes"><div class="ho-h"><h3>%s</h3><span '
+        'class="sub">%s</span></div>%s<div class="ho-feed">%s</div></section>'
+        % (esc(_("Shift notes")), esc(_("%d notes") % len(notes)), form,
+           "".join(n_rows) or '<div class="empty-note">%s</div>' % esc(
+               _("No comments yet."))))
+    # ---- hand over / take over
+    sign_lines = "".join(
+        '<span class="ho-sign %s">%s <b>%s</b> · %s</span>' % (
+            s_["kind"], esc(_("Handed over by") if s_["kind"] == "handed"
+                            else _("Received by")),
+            esc(s_["full_name"]), esc(hm(s_["created_at"]))) for s_ in signs)
+    sign_btns = (
+        '<form method="post" action="/handover/sign" class="inline">%s<input '
+        'type="hidden" name="date" value="%s"><button class="btn" name="kind"'
+        ' value="handed" type="submit">%s</button> <button class="btn navy" '
+        'name="kind" value="received" type="submit">%s</button></form>' % (
+            csrf_field(acc), esc(day), esc(_("Hand over my shift")),
+            esc(_("I have read it and take the shift"))))
+    signbar = ('<div class="ho-signbar"><div class="ho-signs">%s</div>%s'
+               '</div>' % (sign_lines or '<span class="sub">%s</span>' % esc(
+                   _("Nobody has handed over or taken the shift yet.")),
+                   sign_btns))
+    return req.page(_("Handover"), '<style>%s</style>' % HO_CSS
+                    + _date_form("/handover", day) + signbar + system
+                    + follow_html + notes_html)
+
+
+HO_CSS = (
+    ".ho-signbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;"
+    "justify-content:space-between;margin:14px 0}.ho-signs{display:flex;"
+    "flex-wrap:wrap;gap:8px}.ho-sign{font-size:13px;padding:5px 11px;border-"
+    "radius:999px;background:var(--panel);border:1px solid var(--line);"
+    "color:var(--muted)}.ho-sign b{color:var(--ink)}.ho-sign.received{"
+    "border-color:var(--green);color:var(--green)}"
+    ".ho-h{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;"
+    "margin-bottom:12px}.ho-h h3{margin:0}"
+    ".ho-sys,.ho-follow,.ho-notes{padding:18px 20px;margin-bottom:14px}"
+    ".ho-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));"
+    "gap:8px;margin-bottom:14px}.ho-kpi{display:flex;flex-direction:column;"
+    "gap:2px;padding:10px 12px;border-radius:10px;border:1px solid "
+    "var(--line);text-decoration:none;color:var(--muted);font-size:12.5px}"
+    ".ho-kpi b{font-size:22px;color:var(--ink);line-height:1.1}.ho-kpi small"
+    "{font-size:11.5px}.ho-kpi.ok b{color:var(--green)}.ho-kpi.warn{"
+    "background:var(--amber-bg);border-color:transparent}.ho-kpi.warn b{"
+    "color:var(--amber)}.ho-kpi.bad{background:var(--red-bg);border-color:"
+    "transparent}.ho-kpi.bad b{color:var(--red)}"
+    ".ho-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));"
+    "gap:12px}.ho-box{border:1px solid var(--line-soft);border-radius:10px;"
+    "padding:12px 14px;min-width:0}.ho-box h4{margin:0 0 8px;font-size:"
+    "13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}"
+    ".ho-grp+.ho-grp{margin-top:10px}.ho-grp-t{font-size:12.5px;font-weight:"
+    "600;color:var(--ink);display:flex;gap:6px;align-items:center;margin:"
+    "8px 0 6px}.ho-chips{display:flex;flex-wrap:wrap;gap:5px}.ho-chip{"
+    "display:inline-flex;gap:5px;align-items:baseline;padding:3px 9px;"
+    "border-radius:7px;border:1px solid var(--line);font-size:12px;color:"
+    "var(--muted);text-decoration:none}.ho-chip b{color:var(--ink);font-"
+    "size:13px}.ho-chip.st-cleaning{background:var(--blue-bg);border-color:"
+    "transparent}.ho-chip.st-toclean{background:var(--amber-bg);border-"
+    "color:transparent}.ho-chip.st-stayover{background:var(--violet-bg);"
+    "border-color:transparent}.ho-chip.st-dnd{background:var(--gray-bg);"
+    "border-color:transparent}.ho-chip.st-oos{background:var(--red-bg);"
+    "border-color:transparent}"
+    ".ho-ul{list-style:none;margin:0;padding:0}.ho-ul li{display:grid;"
+    "grid-template-columns:10px 1fr;gap:2px 8px;padding:6px 0;border-top:"
+    "1px solid var(--line-soft)}.ho-ul li:first-child{border-top:0}.ho-ul "
+    ".dot{width:8px;height:8px;border-radius:50%;margin-top:6px;grid-row:"
+    "span 2}.dot.red{background:var(--red)}.dot.amber{background:"
+    "var(--amber)}.ho-t{font-size:13.5px;color:var(--ink);font-weight:600}"
+    ".ho-m{font-size:12px;color:var(--muted)}.ho-all{display:inline-block;"
+    "margin-top:6px;font-size:12.5px;font-weight:600}.ho-ok{font-size:13px;"
+    "color:var(--green);padding:4px 0}"
+    ".ho-fu{display:flex;gap:12px;align-items:center;padding:10px 12px;"
+    "border:1px solid var(--line);border-left:4px solid var(--amber);"
+    "border-radius:10px;margin-bottom:8px}.ho-fu.imp{border-left-color:"
+    "var(--red)}.ho-fu-main{flex:1;min-width:0}.ho-done{display:flex;gap:"
+    "6px;align-items:center;flex:none}.ho-done input{width:210px;padding:"
+    "6px 9px;font-size:13px}"
+    ".ho-note-h{display:flex;flex-wrap:wrap;gap:6px;align-items:center;"
+    "font-size:13px}.ho-text{white-space:pre-line;font-size:13.5px;line-"
+    "height:1.5;color:var(--ink);margin-top:5px}.ho-time{color:var(--muted)"
+    ";font-size:12.5px}"
+    ".ho-form{border:1px solid var(--line);border-radius:12px;padding:12px;"
+    "margin-bottom:14px}.ho-form textarea{width:100%;border:0;resize:"
+    "vertical;font:inherit;font-size:14px;padding:4px;background:"
+    "transparent;color:var(--ink);outline:none;box-sizing:border-box}"
+    ".ho-form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;"
+    "border-top:1px solid var(--line-soft);padding-top:10px;margin-top:6px}"
+    ".ho-form-row label{display:flex;flex-direction:column;gap:3px;font-"
+    "size:11.5px;color:var(--muted)}.ho-form-row select{padding:6px 9px;"
+    "font-size:13px}.ho-form-row .btn{margin-left:auto}.ho-tg{flex-direction"
+    ":row !important;align-items:center;gap:0 !important;cursor:pointer}"
+    ".ho-tg input{position:absolute;opacity:0;width:1px;height:1px}.ho-tg "
+    "span{padding:6px 11px;border-radius:999px;border:1px solid var(--line);"
+    "font-size:12.5px;color:var(--muted)}.ho-tg:has(input:checked) span{"
+    "background:#2f5aa8;border-color:#2f5aa8;color:#fff}.ho-tg:has(input:"
+    "focus-visible) span{outline:2px solid var(--gold)}"
+    ".ho-feed{display:flex;flex-direction:column}.ho-note{padding:10px 0 "
+    "10px 12px;border-left:3px solid var(--line);margin-bottom:8px}.ho-note"
+    ".imp{border-left-color:var(--red)}.ho-res{margin-top:4px}"
+    "@media (max-width:900px){.ho-kpis{grid-template-columns:repeat(3,"
+    "minmax(0,1fr))}.ho-cols{grid-template-columns:1fr}}"
+    "@media (max-width:640px){.ho-kpis{grid-template-columns:repeat(2,"
+    "minmax(0,1fr))}.ho-fu{flex-direction:column;align-items:stretch}"
+    ".ho-done input{width:auto;flex:1;min-width:0}.ho-form-row .btn{"
+    "margin-left:0;width:100%}.ho-sys,.ho-follow,.ho-notes{padding:14px}}")
 
 
 def act_handover_comment(req):
-    services.add_handover_comment(req.conn, req.account, req.f("text"),
-                                  req.f("date") or None)
+    services.add_handover_comment(
+        req.conn, req.account, req.f("text"), req.f("date") or None,
+        category=req.f("category") or "general",
+        important=req.f("important") == "1", room_id=req.f("room") or None,
+        follow_up=req.f("follow_up") == "1")
     raise Redirect("/handover?date=" + (req.f("date") or req.today()))
+
+
+def act_handover_done(req):
+    services.resolve_handover_note(req.conn, req.account, req.f("id"),
+                                   req.f("note"))
+    raise Redirect("/handover?date=" + (req.f("date") or req.today()),
+                   ("ok", _("Marked as done.")))
+
+
+def act_handover_sign(req):
+    acc, conn = req.account, req.conn
+    day = req.f("date") or req.today()
+    kind = req.f("kind")
+    summary = ""
+    if kind == "handed":
+        it = services.handover_open_items(conn, acc, day)
+        summary = _("%d rooms not finished, %d repairs, %d guest requests "
+                    "open") % (len(it["rooms_open"]), len(it["tickets_open"]),
+                               len(it["requests_open"]))
+    services.handover_sign(conn, acc, day, kind, summary)
+    raise Redirect("/handover?date=" + day, ("ok", _(
+        "Shift handed over.") if kind == "handed" else _("Shift taken.")))
 
 
 # ---------------------------------------------------- inspections, photos
@@ -2321,6 +2611,8 @@ def register(app):
     app.add(G, "/handover", hp + "handover.view", page_handover)
     app.add(P, "/handover/comment", hp + "handover.comment",
             act_handover_comment)
+    app.add(P, "/handover/done", hp + "handover.comment", act_handover_done)
+    app.add(P, "/handover/sign", hp + "handover.view", act_handover_sign)
     app.add(G, "/room-inspections", hp + "inspections.view",
             page_inspections)
     app.add(P, "/room-inspections/complete", hp + "inspections.perform",

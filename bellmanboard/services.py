@@ -1907,47 +1907,124 @@ def day_areas(conn, account, day):
 
 # --------------------------------------------------------------- handover
 
-def add_handover_comment(conn, account, text, day=None):
+HANDOVER_TOPICS = ("general", "guests", "rooms", "maintenance", "staff",
+                   "security")
+HANDOVER_TOPIC_LABEL = {
+    "general": "General", "guests": "Guests", "rooms": "Rooms",
+    "maintenance": "Maintenance", "staff": "Staff",
+    "security": "Security and cash", "night_audit": "Night audit"}
+
+
+def add_handover_comment(conn, account, text, day=None, category="general",
+                         important=False, room_id=None, follow_up=False):
     require_cap(account, "handover.comment")
+    if category not in HANDOVER_TOPICS:
+        category = "general"
+    if room_id in ("", "0", 0):
+        room_id = None
+    if room_id is not None:
+        room_id = _row(conn, "rooms", room_id, account["hotel_id"])["id"]
     cur = conn.execute(
         "INSERT INTO handover_comments(hotel_id, date, author_id, text, "
-        "created_at) VALUES (?,?,?,?,?)",
+        "created_at, category, important, room_id, follow_up) VALUES "
+        "(?,?,?,?,?,?,?,?,?)",
         (account["hotel_id"], _date(day or today(conn, account)),
-         account["id"], _text(text, 2000), _iso()))
+         account["id"], _text(text, 2000), _iso(), category,
+         1 if important else 0, room_id, 1 if follow_up else 0))
     conn.commit()
     return cur.lastrowid
+
+
+def resolve_handover_note(conn, account, note_id, note=""):
+    """The next shift closes a follow-up: who and when stay on it."""
+    require_cap(account, "handover.comment")
+    row = _row(conn, "handover_comments", note_id, account["hotel_id"])
+    if not row["follow_up"] or row["resolved_at"]:
+        raise ValueError(_("This note is already done."))
+    conn.execute(
+        "UPDATE handover_comments SET resolved_by=?, resolved_at=?, "
+        "resolved_note=? WHERE id=?",
+        (account["id"], _iso(), _text(note, 500, required=False) if note
+         else "", row["id"]))
+    conn.commit()
+
+
+_NOTE_SQL = (
+    "SELECT hc.*, a.full_name AS author_name, a.role AS author_role, "
+    "r.number AS room_number, rb.full_name AS resolver_name FROM "
+    "handover_comments hc JOIN accounts a ON a.id = hc.author_id LEFT JOIN "
+    "rooms r ON r.id = hc.room_id LEFT JOIN accounts rb ON rb.id = "
+    "hc.resolved_by ")
 
 
 def handover_comments(conn, account, day):
     require_cap(account, "handover.view")
     return conn.execute(
-        "SELECT hc.*, a.full_name AS author_name, a.role AS author_role "
-        "FROM handover_comments hc JOIN accounts a ON a.id = hc.author_id "
-        "WHERE hc.hotel_id=? AND hc.date=? ORDER BY hc.created_at",
-        (account["hotel_id"], _date(day))).fetchall()
+        _NOTE_SQL + "WHERE hc.hotel_id=? AND hc.date=? ORDER BY "
+        "hc.created_at DESC", (account["hotel_id"], _date(day))).fetchall()
+
+
+def handover_follow_ups(conn, account, day):
+    """Follow-ups still open on `day`, the older ones carried over."""
+    require_cap(account, "handover.view")
+    return conn.execute(
+        _NOTE_SQL + "WHERE hc.hotel_id=? AND hc.follow_up=1 AND "
+        "hc.resolved_at='' AND hc.date<=? ORDER BY hc.important DESC, "
+        "hc.created_at", (account["hotel_id"], _date(day))).fetchall()
+
+
+def handover_sign(conn, account, day, kind, summary=""):
+    """'handed': I hand my shift over; 'received': I have read it."""
+    require_cap(account, "handover.view")
+    if kind not in ("handed", "received"):
+        raise ValueError("kind")
+    conn.execute(
+        "INSERT INTO handover_signoffs(hotel_id, date, account_id, kind, "
+        "summary, created_at) VALUES (?,?,?,?,?,?)",
+        (account["hotel_id"], _date(day), account["id"], kind,
+         summary[:500], _iso()))
+    conn.commit()
+
+
+def handover_signoffs(conn, account, day):
+    require_cap(account, "handover.view")
+    return conn.execute(
+        "SELECT s.*, a.full_name, a.role FROM handover_signoffs s JOIN "
+        "accounts a ON a.id=s.account_id WHERE s.hotel_id=? AND s.date=? "
+        "ORDER BY s.created_at", (account["hotel_id"], _date(day))
+    ).fetchall()
 
 
 def handover_open_items(conn, account, day):
-    """Open obligations of the day for the next shift."""
+    """Open obligations of the day for the next shift (filled in by the
+    system, not typed)."""
     require_cap(account, "handover.view")
     hid = account["hotel_id"]
     day = _date(day)
     return {
         "rooms_open": conn.execute(
-            "SELECT r.number, dr.status, dr.kind FROM day_rooms dr JOIN "
-            "rooms r ON r.id=dr.room_id WHERE dr.hotel_id=? AND dr.date=? "
-            "AND dr.status<>'done' ORDER BY r.number", (hid, day)).fetchall(),
+            "SELECT dr.id, r.number, dr.status, dr.kind, dr.dnd, dr.urgent, "
+            "dr.priority, r.out_of_order, a.full_name AS assignee_name FROM "
+            "day_rooms dr JOIN rooms r ON r.id=dr.room_id LEFT JOIN "
+            "accounts a ON a.id=dr.assignee_id WHERE dr.hotel_id=? AND "
+            "dr.date=? AND dr.status<>'done' ORDER BY r.number",
+            (hid, day)).fetchall(),
         "tickets_open": conn.execute(
-            "SELECT t.title, r.number AS room_number, t.status, t.triage "
-            "FROM tickets t LEFT JOIN rooms r ON r.id=t.room_id WHERE "
-            "t.hotel_id=? AND t.status<>'closed' AND t.deleted_at='' "
-            "ORDER BY t.created_at", (hid,)).fetchall(),
+            "SELECT t.id, t.title, r.number AS room_number, t.status, "
+            "t.triage, t.urgency, a.full_name AS assignee_name FROM tickets "
+            "t LEFT JOIN rooms r ON r.id=t.room_id LEFT JOIN accounts a ON "
+            "a.id=t.assignee_id WHERE t.hotel_id=? AND t.status<>'closed' "
+            "AND t.deleted_at='' ORDER BY t.urgency='urgent' DESC, "
+            "t.created_at", (hid,)).fetchall(),
         "requests_open": conn.execute(
-            "SELECT g.text, r.number AS room_number, g.status FROM "
-            "guest_requests g LEFT JOIN rooms r ON r.id=g.room_id WHERE "
-            "g.hotel_id=? AND g.status<>'done' AND g.deleted_at=''",
+            "SELECT g.id, g.text, r.number AS room_number, g.status, "
+            "g.due_at, a.full_name AS assignee_name FROM guest_requests g "
+            "LEFT JOIN rooms r ON r.id=g.room_id LEFT JOIN accounts a ON "
+            "a.id=g.assignee_id WHERE g.hotel_id=? AND g.status<>'done' AND "
+            "g.deleted_at='' ORDER BY g.due_at IS NULL, g.due_at",
             (hid,)).fetchall(),
         "missed_checks": missed_spot_checks(conn, account, day),
+        "now": _iso(),
     }
 
 
