@@ -120,8 +120,25 @@ def page_rooms(req):
             'href="%s">%s</a></div></div>' % (
                 sel["id"], esc(day), esc(_("Photos, repairs, history")),
                 close, esc(_("Close"))))
-    grid = []
-    for r in shown:
+    grid, groups_html, group_key = [], [], None
+
+    def flush():
+        if grid:
+            groups_html.append(
+                '<section class="bd-floor"><h4>%s <span class="sub">%s</span>'
+                '</h4><div class="room-grid">%s</div></section>' % (
+                    esc(group_key or _("Rooms")),
+                    esc(_("%d rooms") % len(grid)), "".join(grid)))
+    for r in sorted(shown, key=lambda x: (
+            x["building"] or "", int("".join(ch for ch in (x["floor"] or "")
+                                             if ch.isdigit()) or 0),
+            x["floor"] or "", _room_order(x))):
+        # by building and floor, as on the TV board (owner, 13.12)
+        key = " · ".join(x for x in (r["building"], r["floor"] and _(
+            "Floor %s") % r["floor"]) if x)
+        if key != group_key:
+            flush()
+            grid, group_key = [], key
         state, label, _c = display_state(r)
         timer = ""
         if sees_time and r["status"] == "in_progress" and \
@@ -153,6 +170,7 @@ def page_rooms(req):
             % (state, " picked" if r["id"] == picked else "", href,
                esc(r["number"]), esc(" ".join(flags)),
                status_icon(state), esc(label), esc(bottom), timer))
+    flush()
     count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
     if roles_mod.has_cap(acc, "rooms.status") or \
             roles_mod.has_cap(acc, "dnd.manage"):
@@ -160,11 +178,10 @@ def page_rooms(req):
                                  "priority or housekeeper")
     board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
-             '<div class="%s">%s<div class="card card-pad"><div class="room-'
-             'grid">%s</div></div></div>' % (
+             '<div class="%s">%s<div class="card card-pad">%s</div></div>' % (
                  bseg, sseg, esc(count_label),
                  "board-split" if drawer else "", drawer,
-                         "".join(grid) or
+                         "".join(groups_html) or
                          '<div class="empty-note" style="grid-column:1/-1">'
                          '%s <a href="/day">%s</a></div>' % (
                              esc(_("No rooms on this day yet.")),
@@ -200,7 +217,11 @@ def page_rooms(req):
     attention = _attention(req) if day == req.today() else ""
     return req.page(_("Rooms"), '<style>a.status-tile{text-decoration:none;'
                     'color:inherit;transition:transform .1s}a.status-tile:'
-                    'hover{transform:translateY(-2px)}.board-split{display:'
+                    'hover{transform:translateY(-2px)}.bd-floor+.bd-floor{'
+                    'margin-top:16px}.bd-floor h4{margin:0 0 8px;font-size:'
+                    '12px;letter-spacing:.06em;text-transform:uppercase;'
+                    'color:var(--muted)}.bd-floor h4 .sub{text-transform:'
+                    'none;letter-spacing:0;font-weight:500}.board-split{display:'
                     'grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);'
                     'gap:14px;align-items:start}.board-split>.rc{order:2;'
                     'margin:0}.board-split .rc-g{grid-template-columns:1fr;'
@@ -1070,7 +1091,10 @@ def act_ticket_create(req):
     services.create_ticket(req.conn, req.account, req.f("title"),
                            req.f("details"), req.f("urgency") or "normal",
                            req.f("room") or None)
-    raise Redirect("/tickets", ("ok", _("Ticket created.")))
+    back = req.f("back")
+    if not (back.startswith("/") and not back.startswith("//")):
+        back = "/tickets"
+    raise Redirect(back, ("ok", _("Ticket created.")))
 
 
 def act_ticket_assign(req):

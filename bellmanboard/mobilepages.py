@@ -925,6 +925,27 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
                     [(k, _(services.KIND_LABEL[k]))
                      for k in services.ROOM_KINDS], r["kind"]),
                 esc(_("Save"))))))
+    if _can(acc, "tickets.create"):
+        open_t = conn.execute(
+            "SELECT title, urgency FROM tickets WHERE hotel_id=? AND "
+            "room_id=? AND status<>'closed' AND deleted_at='' ORDER BY id",
+            (acc["hotel_id"], r["room_id"])).fetchall()
+        groups.append((_("Repair"), (
+            '<form method="post" action="/tickets/create" class="rc-rush">%s'
+            '<input type="hidden" name="room" value="%d"><input type="hidden"'
+            ' name="back" value="%s"><input name="title" required maxlength='
+            '"200" placeholder="%s" aria-label="%s" style="min-width:220px;'
+            'flex:1"><select name="urgency" aria-label="%s">%s</select>'
+            '<button class="btn small navy" type="submit">%s</button></form>'
+            '%s' % (
+                csrf_field(acc), r["room_id"], esc(back),
+                esc(_("What is broken, e.g. the tap leaks")),
+                esc(_("What is broken")), esc(_("Urgency")), opts(
+                    [("normal", _("Normal")), ("urgent", _("Urgent")),
+                     ("low", _("Low"))], "normal"),
+                esc(_("Send to Maintenance")),
+                '<span class="sub">%s</span>' % esc(_("Open: %s") % "; ".join(
+                    t["title"] for t in open_t)) if open_t else ""))))
     if not groups:
         return ""
     return ('<style>%s</style><section class="rc" id="rc"><h3>%s</h3>'

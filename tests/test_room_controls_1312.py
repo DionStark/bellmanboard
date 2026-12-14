@@ -144,6 +144,25 @@ class RoomControlsTest(unittest.TestCase):
         nxt, _m = hk.current(self.conn, maria)
         self.assertTrue(nxt is None or nxt["id"] != so["id"])
 
+    def test_repair_ticket_from_the_room_panel(self):
+        back = "/rooms?room=%d" % self.dr
+        st, html, _h, _d = self.c.request("GET", back)
+        self.assertIn("Send to Maintenance", html)
+        rid = self.conn.execute("SELECT room_id FROM day_rooms WHERE id=?",
+                                (self.dr,)).fetchone()[0]
+        st, _t, h, _d = self.c.post("/tickets/create", {
+            "title": "Tap leaks", "urgency": "urgent", "room": rid,
+            "back": back})
+        self.assertEqual(st, 303)
+        self.assertIn("/rooms?room=", h.get("Location", ""))
+        self.assertEqual(self.conn.execute(
+            "SELECT urgency FROM tickets WHERE room_id=? AND title='Tap "
+            "leaks'", (rid,)).fetchone()[0], "urgent")
+
+    def test_board_grouped_by_floor(self):
+        st, html, _h, _d = self.c.request("GET", "/rooms")
+        self.assertIn('class="bd-floor"', html)
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services
