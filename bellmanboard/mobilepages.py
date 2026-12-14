@@ -777,6 +777,52 @@ def panel_room(req, card_route=False):
                     subtitle=day, head_actions=action)
 
 
+def _ooo_why(req, r, back):
+    """Why the room is out of sale and what to do (owner, 13.12)."""
+    from .web import post_button
+    acc, conn = req.account, req.conn
+    since = conn.execute(
+        "SELECT started_at FROM room_ooo_periods WHERE room_id=? AND "
+        "ended_at IS NULL ORDER BY id DESC LIMIT 1",
+        (r["room_id"],)).fetchone()
+    when = clock.human(conn, acc["hotel_id"], since[0]) if since else ""
+    tickets = conn.execute(
+        "SELECT t.id, t.title, t.status, a.full_name AS who FROM tickets t "
+        "LEFT JOIN accounts a ON a.id=t.assignee_id WHERE t.room_id=? AND "
+        "t.triage='ooo' AND t.status<>'closed' AND t.deleted_at=''",
+        (r["room_id"],)).fetchall()
+    parts = []
+    if tickets and _can(acc, "tickets.view"):
+        for t in tickets:
+            acts = ""
+            if _can(acc, "tickets.manage"):
+                acts = post_button(acc, "/tickets/close", {
+                    "id": t["id"], "back": back},
+                    _("Repair done: close it, room back on sale"),
+                    "btn small navy")
+            parts.append(
+                '<div style="width:100%%"><b>%s</b> <span class="sub">%s · %s'
+                '</span></div><div class="rc-b">%s<a class="btn small" href="'
+                '/tickets">%s</a></div>' % (
+                    esc(t["title"]), esc(_(t["status"].replace(
+                        "_", " ").capitalize())),
+                    esc(t["who"] or _("nobody assigned")), acts,
+                    esc(_("Open the repair"))))
+        reason = _("A repair keeps it out of sale")
+    elif tickets:
+        reason = _("A repair keeps it out of sale")
+    else:
+        reason = _("Put out of sale by hand in Room stock")
+        parts.append('<span class="sub">%s</span>' % esc(_(
+            "When the room can be sold again, the owner puts it back in "
+            "Room stock. If something is broken, report it below so "
+            "Maintenance gets it.")))
+    return ('<div style="width:100%%"><span class="pill red"><span class='
+            '"dot"></span>%s</span> <span class="sub">%s</span></div>%s' % (
+                esc(reason), esc(_("since %s") % when) if when else "",
+                "".join(parts)))
+
+
 RC_CSS = (
     ".rc{background:var(--panel);border:1px solid var(--line);border-radius:"
     "14px;padding:16px 18px;margin-bottom:14px}.rc h3{margin:0 0 4px}.rc>"
@@ -807,6 +853,21 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
     def toggle(url, data, label_on, label_off, on):
         return post_button(acc, url, data, label_on if on else label_off,
                            "btn small on" if on else "btn small")
+    if r["out_of_order"]:
+        groups.append((_("Out of sale"), _ooo_why(req, r, back)))
+    work = []
+    if _can(acc, "rooms.clean") and r["status"] == "pending" and \
+            not r["dnd"]:
+        work.append(post_button(acc, "/rooms/start", {"id": r["id"]},
+                                _("Start cleaning")))
+    if _can(acc, "rooms.clean") and r["status"] == "in_progress":
+        work.append(post_button(acc, "/rooms/finish", {"id": r["id"]},
+                                _("Finish cleaning"), "btn small navy"))
+    if _can(acc, "inspections.perform") and r["status"] == "awaiting_check":
+        work.append('<a class="btn small navy" href="/inspect/%d">%s</a>' % (
+            r["id"], esc(_("Check with photo"))))
+    if work:
+        groups.append((_("Cleaning"), "".join(work)))
     if _can(acc, "rooms.status"):
         st = r["status"]
         groups.append((_("Status"), "".join((

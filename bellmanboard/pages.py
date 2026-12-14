@@ -186,7 +186,8 @@ def page_rooms(req):
                          '%s <a href="/day">%s</a></div>' % (
                              esc(_("No rooms on this day yet.")),
                              esc(_("Load the day")))))
-    manage = _rooms_actions(req, shown, day)
+    # "Work on the board" (a second list of the same rooms) is gone
+    # (owner, 13.12): everything it did is in the room panel
     # The manager's tools, named for what they do and always in sight
     # (owner, 13.12: "if I know it exists and can't find it, how will a
     # user?")
@@ -239,182 +240,9 @@ def page_rooms(req):
                     'var(--ink);font-size:14px}.mgr-tools a:hover{outline:'
                     '2px solid #2f5aa8}</style>'
                     + toolbar + attention + _date_form("/rooms", day) +
-                    '<div class="grid grid-6 mt">%s</div>' % tiles + board
-                    + manage, subtitle="%s · %s" % (acc["hotel_name"], day),
+                    '<div class="grid grid-6 mt">%s</div>' % tiles + board,
+                    subtitle="%s · %s" % (acc["hotel_name"], day),
                     head_actions=actions)
-
-
-def _rooms_actions(req, rows, day):
-    acc, conn = req.account, req.conn
-    can_assign = roles_mod.has_cap(acc, "rooms.assign")
-    can_clean = roles_mod.has_cap(acc, "rooms.clean")
-    can_check = roles_mod.has_cap(acc, "inspections.perform")
-    can_status = roles_mod.has_cap(acc, "rooms.status")
-    can_dnd = roles_mod.has_cap(acc, "dnd.manage")
-    can_photo = roles_mod.has_cap(acc, "photos.upload")
-    if not any((can_assign, can_clean, can_check, can_status, can_dnd)):
-        return ""
-    keepers = services.people_for_assignment(conn, acc, ("HOUSEKEEPER",)) \
-        if can_assign else []
-    out, pending_assign = [], []
-    for r in rows:
-        acts = []          # main buttons; the rest go under "More"
-        more = []
-        if can_clean and r["status"] == "pending" and not r["dnd"]:
-            acts.append(post_button(acc, "/rooms/start",
-                                    {"id": r["id"]}, _("Start")))
-        if can_clean and r["status"] == "in_progress":
-            acts.append(post_button(acc, "/rooms/finish",
-                                    {"id": r["id"]}, _("Finish"),
-                                    "btn small navy"))
-        if can_check and r["status"] == "awaiting_check":
-            acts.append('<a class="btn small navy" href="/inspect/%d">%s</a>'
-                        % (r["id"], esc(_("Check with photo"))))
-        if can_dnd and r["status"] != "done":
-            more.append(post_button(acc, "/rooms/flag", {
-                "id": r["id"], "flag": "dnd", "value": "0" if r["dnd"]
-                else "1"}, _("DND off") if r["dnd"] else _("DND")))
-        if can_status:
-            more.append(post_button(acc, "/rooms/flag", {
-                "id": r["id"], "flag": "urgent",
-                "value": "0" if r["urgent"] else "1"},
-                _("Not urgent") if r["urgent"] else _("Urgent")))
-            if r["status"] == "pending":
-                more.append(post_button(acc, "/rooms/priority", {
-                    "id": r["id"], "on": "0" if r["priority"] else "1",
-                    "back": "/rooms?date=%s" % day},
-                    _("Normal order") if r["priority"] else _("Priority")))
-                more.append(post_button(acc, "/rooms/park", {
-                    "id": r["id"], "on": "0" if r["parked"] else "1",
-                    "back": "/rooms?date=%s" % day},
-                    _("Release") if r["parked"] else _("Guests in: hold")))
-                more.append(
-                    '<form method="post" action="/rooms/after" style="display:'
-                    'inline-flex;gap:4px;align-items:center">%s<input type='
-                    '"hidden" name="id" value="%d"><input type="hidden" name='
-                    '"back" value="/rooms?date=%s"><input type="time" name='
-                    '"at" value="%s" aria-label="%s" style="width:110px">'
-                    '<button class="btn small" type="submit">%s</button>'
-                    '</form>' % (csrf_field(acc), r["id"], esc(day),
-                                 esc(clock.local_hm(conn, acc["hotel_id"],
-                                                    r["not_before"]) or ""),
-                                 esc(_("Clean after")), esc(_("Clean after"))))
-            more.append(post_button(acc, "/rooms/flag", {
-                "id": r["id"], "flag": "occupied",
-                "value": "0" if r["occupied"] else "1"},
-                _("Vacant") if r["occupied"] else _("Occupied")))
-        # Only a room not started yet can change hands; the others show
-        # the name.  One Save for the whole list (owner, 13.12: a select
-        # and an Assign button on every row was too heavy).
-        who = r["assignee_name"] or _("Unassigned")
-        if can_assign and keepers and r["status"] == "pending":
-            assign = ('<select name="p%d" form="assign-all" aria-label="%s">'
-                      '%s</select>' % (r["id"], esc(_("Assigned to")),
-                                       options([(k["id"], k["full_name"])
-                                                for k in keepers],
-                                               r["assignee_id"],
-                                               _("Unassigned"))))
-            pending_assign.append(r["id"])
-        else:
-            assign = '<span class="%s">%s</span>' % (
-                "sub" if not r["assignee_name"] else "", esc(who))
-        photo = ""
-        if can_photo and r["status"] in ("in_progress", "awaiting_check",
-                                          "done"):
-            photo = ('<form method="post" action="/photos/upload" '
-                     'enctype="multipart/form-data" class="inline">%s'
-                     '<input type="hidden" name="id" value="%d">'
-                     '<select name="phase"><option value="before">%s</option>'
-                     '<option value="after" selected>%s</option></select> '
-                     '<input type="file" name="photo" accept="image/*" '
-                     'capture="environment" required> <button class="btn '
-                     'small" type="submit">%s</button></form>'
-                     % (csrf_field(acc), r["id"], esc(_("Before")),
-                        esc(_("After")), esc(_("Upload"))))
-        _st, label, colour = display_state(r)
-        marks = "".join(pill(t, c) for t, c, on in (
-            (_("Priority"), "gold", r["priority"]),
-            (_("On hold") + ((" " + _("until") + " " + clock.local_hm(
-                conn, acc["hotel_id"], r["hold_until"]))
-                if r["hold_until"] else ""), "gray", r["parked"]),
-            (_("Paused"), "gray", r["paused_at"]),
-            (_("Pinned"), "blue", r["pinned"]),
-            (_("after %s") % clock.local_hm(conn, acc["hotel_id"],
-                                             r["not_before"]), "amber",
-             r["not_before"] and r["status"] == "pending")) if on)
-        if photo:
-            more.append(photo)
-        if more:
-            acts.append('<details class="more"><summary class="btn small">'
-                        '%s</summary><div class="more-body">%s</div>'
-                        '</details>' % (esc(_("More")), "".join(more)))
-        out.append('<tr><td class="wb-room"><b>%s</b></td><td>%s %s'
-                   '<span class="wb-kind">%s</span></td><td>%s</td><td '
-                   'class="wb-acts">%s</td></tr>' % (
-                       esc(r["number"]), pill(label, colour), marks,
-                       esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
-                       assign, "".join(acts)))
-    from . import hk
-    crew = hk.on_shift(conn, acc["hotel_id"], None)
-    crew_txt = ", ".join(
-        "%s (%s%s)" % (p["full_name"], _({"rooms": "Rooms", "laundry":
-                                          "Laundry", "areas": "Public Areas"}
-                                         .get(p["activity"], "")),
-                       ", " + _("break") if p["on_break"] else "")
-        for p in crew) or _("nobody yet")
-    unassigned = sum(1 for r in rows if not r["assignee_id"]
-                     and r["status"] != "done")
-    save = ""
-    if pending_assign:
-        save = ('<form id="assign-all" method="post" action="/rooms/assign-'
-                'many" class="wb-save">%s<input type="hidden" name="back" '
-                'value="/rooms?date=%s"><button class="btn gold" type="submit"'
-                '>%s</button><span class="sub">%s</span></form>' % (
-                    csrf_field(acc), esc(day), esc(_("Save assignments")),
-                    esc(_("The system plans housekeepers' rooms by itself. "
-                          "Assigning a room by hand pins it to that "
-                          "person."))))
-    body = ('<div class="table-wrap"><table class="wb-list"><thead><tr><th>'
-            '%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>%s'
-            '</tbody></table></div>%s' % (
-                esc(_("Room")), esc(_("Status")), esc(_("Assigned to")),
-                "".join(out), save)) if out else (
-        '<div class="empty-note">%s</div>' % esc(_("No rooms on this day "
-                                                     "yet.")))
-    return ('<style>%s</style><details class="card wb"%s><summary><span '
-            'class="wb-title">%s</span><span class="sub">%s</span><span '
-            'class="sub wb-crew">%s: %s</span></summary>%s</details>' % (
-                WB_CSS, " open" if req.query.get("work") == "1" else "",
-                esc(_("Work on the board")),
-                esc(_("%d rooms · %d unassigned") % (len(rows), unassigned)),
-                esc(_("On shift")), esc(crew_txt), body))
-
-
-WB_CSS = (
-    ".wb{margin-top:14px;padding:14px 18px}.wb>summary{cursor:pointer;list-style:none;display:"
-    "flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline}.wb>summary::-"
-    "webkit-details-marker{display:none}.wb>summary::before{content:'▸';"
-    "color:var(--muted)}.wb[open]>summary::before{content:'▾'}.wb-title{"
-    "font-weight:700;font-size:15px}.wb-crew{margin-left:auto}"
-    ".wb-list{width:100%;border-collapse:collapse;margin-top:12px;font-size:"
-    "13.5px}.wb-list th{text-align:left;font-size:11.5px;letter-spacing:.05em"
-    ";text-transform:uppercase;color:var(--muted);padding:6px 8px;border-"
-    "bottom:1px solid var(--line)}.wb-list td{padding:6px 8px;border-bottom:"
-    "1px solid var(--line-soft);vertical-align:middle}.wb-list tr:hover td{"
-    "background:var(--line-soft)}.wb-room b{font-size:15px}.wb-kind{color:"
-    "var(--muted);font-size:12.5px;margin-left:6px}.wb-list select{padding:"
-    "5px 8px;font-size:13px;max-width:220px;border:1px solid var(--line);"
-    "border-radius:7px;background:var(--panel);color:var(--ink);font-family:"
-    "inherit}.wb-acts{text-align:right;"
-    "white-space:nowrap}.wb-acts>*{margin-left:4px}.wb-save{position:sticky;"
-    "bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;"
-    "background:var(--panel);padding:10px 12px;margin-top:10px;border:1px "
-    "solid var(--line);border-radius:12px}"
-    "@media (max-width:640px){.wb-list thead{display:none}.wb-list tr{"
-    "display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:8px 0;"
-    "border-bottom:1px solid var(--line-soft)}.wb-list td{border:0;padding:"
-    "0}.wb-list td:nth-child(3),.wb-acts{grid-column:1/-1;text-align:left}"
-    ".wb-list select{max-width:100%;width:100%}.wb-crew{margin-left:0}}")
 
 
 def act_room_assign_many(req):
@@ -1109,14 +937,20 @@ def act_ticket_triage(req):
     raise Redirect("/tickets")
 
 
+def _ticket_back(req):
+    back = req.f("back")
+    return back if back.startswith("/") and not back.startswith("//") \
+        else "/tickets"
+
+
 def act_ticket_start(req):
     services.work_ticket(req.conn, req.account, req.f("id"), "in_progress")
-    raise Redirect("/tickets")
+    raise Redirect(_ticket_back(req))
 
 
 def act_ticket_close(req):
     services.work_ticket(req.conn, req.account, req.f("id"), "closed")
-    raise Redirect("/tickets", ("ok", _("Ticket closed.")))
+    raise Redirect(_ticket_back(req), ("ok", _("Ticket closed.")))
 
 
 def act_ticket_delete(req):
@@ -2137,36 +1971,54 @@ def page_reports(req):
                 % (csrf_field(acc), t["id"],
                    esc(_("Delete this template for good. Past reports "
                          "stay.")), esc(_("Delete template"))))
-            extra = ('<details><summary>%s</summary><div class="mt"><div '
-                     'class="sub">%s</div>%s</div><details class="mt"><summary'
-                     '>%s</summary>%s</details><details class="mt"><summary>'
-                     '%s</summary>%s</details></details>'
-                     % (esc(_("Template settings")),
+            just = req.query.get("learned") == str(t["id"])
+            filled = sum(1 for row in layout_rows if row.get("metric"))
+            numbers = sum(1 for row in layout_rows if not row.get("heading"))
+            learned = ('<div class="sub" style="margin-top:6px">%s</div>' %
+                       esc(_("Learned %d rows: %d are filled from the "
+                             "system, %d need you to choose the data.") % (
+                                 len(layout_rows), filled,
+                                 max(0, numbers - filled))))
+            extra = (learned + '<details%s><summary>%s</summary><div class='
+                     '"mt"><div class="sub">%s</div>%s</div><details class='
+                     '"mt"%s><summary>%s</summary>%s</details><details class='
+                     '"mt"><summary>%s</summary>%s</details></details>'
+                     % (" open" if just else "", esc(_("Template settings")),
                         esc(_("Who can generate it")), role_btns,
+                        " open" if just else "",
                         esc(_("What fills each row")), mapping,
                         esc(_("Rename, new sample, schedule, delete")), care))
         blocks.append(
-            '<article class="rp-tpl"><div><h4>%s</h4><span class="sub">%s'
+            '<article class="rp-tpl" id="tpl-%d"><div><h4>%s</h4><span class="sub">%s'
             '</span></div>%s<div>%s</div>%s</article>' % (
-                esc(t["name"]), esc(_("%d rows · from %s") % (
+                t["id"], esc(t["name"]), esc(_("%d rows · from %s") % (
                     len(layout_rows), t["source_name"] or "—")), gen, hist,
                 extra))
     upload = ""
     if manage:
+        # owner, 13.12: the hotel's own report is the point of Reports --
+        # upload its sample, the system learns where each line's data
+        # comes from and fills it in from then on
         upload = (
-            '<details class="rp-fold"><summary>%s</summary><form method="post"'
-            ' action="/reports/upload" enctype="multipart/form-data">%s%s%s'
-            '<button class="btn navy" type="submit">%s</button></form>'
-            '</details>' % (
-                esc(_("Add a template")), csrf_field(acc), field(
-                    _("Template name"), '<input name="name" required>'),
-                field(_("Sample of a finished report (.xlsx, .csv or text)"),
-                      '<input type="file" name="sample" accept=".xlsx,.csv,'
-                      '.txt,.md" required>',
-                      _("The system learns the rows and matches each to "
-                        "the hotel's data. Rows it cannot fill say "
-                        "\"no data\".")),
-                esc(_("Upload template"))))
+            '<section class="rp-own"><div><h3>%s</h3><ol><li>%s</li><li>%s'
+            '</li><li>%s</li></ol></div><form method="post" action="/reports'
+            '/upload" enctype="multipart/form-data">%s<input name="name" '
+            'required placeholder="%s" aria-label="%s"><input type="file" '
+            'name="sample" accept=".xlsx,.csv,.txt,.md" required aria-label='
+            '"%s"><button class="btn gold" type="submit">%s</button></form>'
+            '</section>' % (
+                esc(_("Your hotel's own report")),
+                esc(_("Upload a finished report you use today (End of Day, "
+                      "Housekeeping report…) as .xlsx, .csv or text.")),
+                esc(_("The system reads every line and finds where its data "
+                      "is in BellmanBoard; you check and correct the "
+                      "matches.")),
+                esc(_("From then on one click makes the report with today's "
+                      "real numbers, in your own layout.")),
+                csrf_field(acc), esc(_("Name, e.g. End of Day report")),
+                esc(_("Template name")),
+                esc(_("Sample of a finished report (.xlsx, .csv or text)")),
+                esc(_("Upload and learn"))))
     tpls = ""
     if blocks:
         tpls = ('<div class="st-h" style="display:flex;gap:10px;align-items:'
@@ -2182,8 +2034,8 @@ def page_reports(req):
     # owner, 13.12: what people come for first (the summary, a period
     # report), then the archive, then templates; rare tools folded
     return req.page(_("Reports"), '<style>%s</style>' % reportpages.RP_CSS
-                    + reportpages.quick_actions(req)
-                    + reportpages.archive_card(req) + tpls + upload
+                    + upload + reportpages.quick_actions(req) + tpls
+                    + reportpages.archive_card(req)
                     + reportpages.tools_fold(req))
 
 
@@ -2191,10 +2043,10 @@ def act_report_upload(req):
     if "sample" not in req.files:
         raise ValueError(_("Choose a file."))
     filename, data = req.files["sample"]
-    reports.create_template(req.conn, req.account, req.f("name"), filename,
-                            data)
-    raise Redirect("/reports", ("ok", _("Template learned. Check the rows "
-                                        "and assign it to roles.")))
+    tid = reports.create_template(req.conn, req.account, req.f("name"),
+                                  filename, data)
+    raise Redirect("/reports?learned=%d#tpl-%d" % (tid, tid), ("ok", _(
+        "Template learned. Check the rows and assign it to roles.")))
 
 
 def act_report_assign(req):

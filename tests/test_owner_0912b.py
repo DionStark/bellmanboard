@@ -269,7 +269,7 @@ class Owner0912bTest(unittest.TestCase):
         st, body, _h, _d = c.request("GET", "/reports")
         self.assertEqual(st, 200)
         self.assertIn("My templates", body)
-        self.assertIn("Add a template", body)
+        self.assertIn("/reports/upload", body)
         self.assertIn('name="period"', body)
         # generate with a named period
         st = c.post("/reports/generate",

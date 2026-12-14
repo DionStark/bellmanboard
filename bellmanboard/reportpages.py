@@ -220,6 +220,16 @@ def page_mobile_report(req):
 # ----------------------------------------------------------- the desktop
 
 RP_CSS = (
+    ".rp-own{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)"
+    ";gap:16px;align-items:center;background:var(--panel);border:1px solid "
+    "var(--gold);border-radius:14px;padding:16px 18px;margin-bottom:16px}"
+    ".rp-own h3{margin:0 0 6px;font-size:16px}.rp-own ol{margin:0;padding-"
+    "left:18px;font-size:13px;color:var(--muted);line-height:1.5}.rp-own "
+    "form{display:flex;flex-direction:column;gap:8px}.rp-own input{padding:"
+    "8px 10px;border-radius:8px;border:1px solid var(--line);background:"
+    "var(--panel);color:var(--ink);font:inherit;font-size:13px}.rp-own "
+    ".btn{align-self:flex-start}@media (max-width:760px){.rp-own{grid-"
+    "template-columns:1fr}}"
     ".rp-top{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,"
     "1fr));gap:12px;margin-bottom:16px}.rp-act{background:var(--panel);border"
     ":1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex"

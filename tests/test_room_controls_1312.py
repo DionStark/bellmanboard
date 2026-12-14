@@ -163,6 +163,29 @@ class RoomControlsTest(unittest.TestCase):
         st, html, _h, _d = self.c.request("GET", "/rooms")
         self.assertIn('class="bd-floor"', html)
 
+    def test_out_of_sale_says_why_and_what_to_do(self):
+        from helpers import acct
+        from bellmanboard import services
+        gm = acct(self.conn, self.ids["gm"])
+        rid = self.conn.execute("SELECT room_id FROM day_rooms WHERE id=?",
+                                (self.dr,)).fetchone()[0]
+        tid = services.create_ticket(self.conn, gm, "Pipe burst", "",
+                                     "urgent", rid)
+        self.conn.execute("UPDATE tickets SET triage='ooo' WHERE id=?",
+                          (tid,))
+        services._sync_room_ooo(self.conn, rid)
+        self.conn.commit()
+        st, html, _h, _d = self.c.request("GET", "/rooms?room=%d" % self.dr)
+        self.assertIn("A repair keeps it out of sale", html)
+        self.assertIn("Pipe burst", html)
+        self.assertIn("Repair done: close it, room back on sale", html)
+        self.assertNotIn("Work on the board", html)
+
+    def test_reports_upload_is_first(self):
+        st, html, _h, _d = self.c.request("GET", "/reports")
+        self.assertLess(html.index("/reports/upload"),
+                        html.index("Report archive"))
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services
