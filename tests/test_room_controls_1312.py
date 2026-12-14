@@ -55,6 +55,17 @@ class RoomControlsTest(unittest.TestCase):
         self.assertIn("status_set_ready", log)
         self.assertIn("status_set_to_clean", log)
 
+    def test_tools_are_in_sight(self):
+        st, html, _h, _d = self.c.request("GET", "/rooms")
+        for href in ('href="/plans"', 'href="/training"', "/day?date="):
+            self.assertIn(href, html)
+        self.assertIn("send help", html)
+        st, html, _h, _d = self.c.request("GET", "/rooms/%d" % self.dr)
+        self.assertIn("Send help", html)
+        st, html, _h, _d = self.c.request("GET", "/plans")
+        self.assertIn("Trainers today", html)
+        self.assertIn('href="/training"', html)
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services

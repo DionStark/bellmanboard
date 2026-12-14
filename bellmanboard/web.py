@@ -656,7 +656,8 @@ def esc(value):
 NAV = [
     ("/rooms", "Rooms", "rooms.view", "fom-rooms", "Operations"),
     ("/day", "Plan the day", "day.manage", "fom-today", "Operations"),
-    ("/plans", "Plans", "rooms.assign", "fom-today", "Operations"),
+    ("/plans", "Housekeepers' plans", "rooms.assign", "fom-today",
+     "Operations"),
     ("/hk-setup", "Housekeeping", "laundry.manage", "fom-handover",
      "Operations"),
     ("/inspect", "Room checks (phone)", "inspections.perform",
@@ -769,9 +770,9 @@ NAV_GROUPS = [
     # then the setup.  The first four stay the phone's bottom bar.
     # owner, 13.12: Today and Rooms were half the same page -- one
     # section now: the live board first, planning the day next to it
-    ("Today", "fom-today", ["/rooms", "/day", "/floorplan",
+    ("Today", "fom-today", ["/rooms", "/plans", "/day", "/floorplan",
                             "/guest-requests", "/alerts", "/announcements",
-                            "/plans", "/hk-setup", "/lost-found"]),
+                            "/hk-setup", "/lost-found"]),
     # owner, 09.12: housekeepers' photos must be easy to find; checks
     # and photo remarks are the same kind of thing -- proof of the work
     ("Photos", "fom-evidence", ["/photos", "/room-inspections",

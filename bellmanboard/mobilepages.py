@@ -860,6 +860,26 @@ def _room_controls(req, r, day):
                 '</button></form>' % (csrf_field(acc), r["id"], opts(
                     [(k["id"], k["full_name"]) for k in keepers],
                     r["assignee_id"], _("Unassigned")), esc(_("Assign"))))))
+    if _can(acc, "rooms.assign") and r["status"] in ("pending",
+                                                     "in_progress"):
+        from . import hk
+        on = [p for p in hk.on_shift(conn, acc["hotel_id"], "rooms")
+              if p["id"] != r["assignee_id"] and not p["on_break"]]
+        helpers = hk.helpers_of(conn, r["id"])
+        groups.append((_("Send help"), (
+            ('<form method="post" action="/plans/help">%s<input type="hidden"'
+             ' name="id" value="%d"><select name="who" aria-label="%s">%s'
+             '</select><button class="btn small navy" type="submit">%s'
+             '</button></form>' % (
+                 csrf_field(acc), r["id"], esc(_("Send help")), opts(
+                     [(p["id"], p["full_name"]) for p in on]),
+                 esc(_("Send help"))) if on else
+             '<span class="sub">%s</span>' % esc(
+                 _("Nobody else is free on a Rooms shift now."))) +
+            ('<span class="sub">%s</span>' % esc(_("helped by %s") % ", ".join(
+                helpers)) if helpers else "") +
+            '<span class="sub">%s</span>' % esc(_(
+                "Her own room pauses and resumes after.")))))
     if _can(acc, "day.manage") and r["status"] == "pending":
         groups.append((_("Type"), (
             '<form method="post" action="/day/kind">%s<input type="hidden" '

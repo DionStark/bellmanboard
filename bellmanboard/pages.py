@@ -132,14 +132,28 @@ def page_rooms(req):
                              esc(_("No rooms on this day yet.")),
                              esc(_("Load the day")))))
     manage = _rooms_actions(req, shown, day)
+    # The manager's tools, named for what they do and always in sight
+    # (owner, 13.12: "if I know it exists and can't find it, how will a
+    # user?")
+    tools = [(href, label, hint) for cap, href, label, hint in (
+        ("day.manage", "/day?date=%s" % day, _("Plan the day"),
+         _("types of rooms, DND, guests in, PMS file")),
+        ("rooms.assign", "/plans", _("Housekeepers' plans"),
+         _("order of rooms, hand a room over, send help")),
+        ("training.manage", "/training", _("Assign a trainer"),
+         _("a trainer and a new employee for a day")),
+        ("rooms.status", "/alerts", _("Alerts"),
+         _("everything that needs a decision"))) if
+        roles_mod.has_cap(acc, cap)]
+    toolbar = ('<nav class="mgr-tools">%s</nav>' % "".join(
+        '<a href="%s"><b>%s</b><span>%s</span></a>' % (
+            esc(h), esc(lab), esc(hint)) for h, lab, hint in tools)) \
+        if tools else ""
     actions = ""
     if roles_mod.has_cap(acc, "tv.view"):
         actions = ('<a class="btn" href="/rooms/tv" target="bellman-tv" '
                    'rel="noopener">%s</a>' % esc(_("Open on a second "
                                                     "screen")))
-    if roles_mod.has_cap(acc, "day.manage"):
-        actions = ('<a class="btn gold" href="/day?date=%s">%s</a>' % (
-            esc(day), esc(_("Plan the day")))) + actions
     if day == req.today():
         actions = ('<span class="updated-stamp">%s · <a href="/rooms">%s'
                    '</a></span>' % (esc(_("Updated %s") % clock.hotel_now(
@@ -149,8 +163,16 @@ def page_rooms(req):
     return req.page(_("Rooms"), '<style>a.status-tile{text-decoration:none;'
                     'color:inherit;transition:transform .1s}a.status-tile:'
                     'hover{transform:translateY(-2px)}a.status-tile.on{'
-                    'outline:2px solid #2f5aa8;outline-offset:1px}</style>'
-                    + attention + _date_form("/rooms", day) +
+                    'outline:2px solid #2f5aa8;outline-offset:1px}.mgr-tools'
+                    '{display:grid;grid-template-columns:repeat(auto-fit,'
+                    'minmax(200px,1fr));gap:8px;margin:0 0 14px}.mgr-tools a'
+                    '{display:flex;flex-direction:column;gap:2px;padding:10px'
+                    ' 14px;border-radius:12px;border:1px solid var(--line);'
+                    'background:var(--panel);text-decoration:none;color:'
+                    'var(--muted);font-size:12px}.mgr-tools a b{color:'
+                    'var(--ink);font-size:14px}.mgr-tools a:hover{outline:'
+                    '2px solid #2f5aa8}</style>'
+                    + toolbar + attention + _date_form("/rooms", day) +
                     '<div class="grid grid-6 mt">%s</div>' % tiles + board
                     + manage, subtitle="%s · %s" % (acc["hotel_name"], day),
                     head_actions=actions)

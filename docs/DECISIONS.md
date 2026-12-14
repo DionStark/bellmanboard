@@ -1282,3 +1282,9 @@ and 320.
   /rooms/status, cap rooms.status, logged and sent to the PMS), DND,
   guests in, urgent, clean first (priority), hold, clean after a time,
   housekeeper, type.
+- Owner, 13.12 late: the manager's tools are in sight. On Rooms a bar of
+  four named doors -- Plan the day, Housekeepers' plans (order, hand a
+  room over, send help), Assign a trainer, Alerts. The room card can send
+  a housekeeper to help on that room. The plans page shows today's
+  trainers with a link to assign one. "Plans" is now called
+  "Housekeepers' plans" and sits right after Rooms.

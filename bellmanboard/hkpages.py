@@ -1516,14 +1516,27 @@ def page_plans(req):
         table([_("Room"), _("Type"), _("Why it waits"), ""], pool_rows,
               _("Every room is in somebody's queue.")),
         _("Not in any queue"))
-    return req.page(_("Plans"), body, subtitle=_(
+    tr_today = hk.trainings(conn, acc["hotel_id"], today)
+    head = ('<div class="card" style="padding:12px 16px;margin-bottom:14px;'
+            'display:flex;flex-wrap:wrap;gap:10px;align-items:center"><b>%s'
+            '</b><span class="sub">%s</span><span style="flex:1"></span>%s'
+            '</div>' % (
+                esc(_("Trainers today")), esc(", ".join(
+                    "%s → %s" % (t["trainer"], t["trainee"] or "—")
+                    for t in tr_today) or _("nobody")),
+                '<a class="btn small" href="/training">%s</a>' % esc(
+                    _("Assign a trainer")) if roles_mod.has_cap(
+                        acc, "training.manage") else ""))
+    body = head + body
+    return req.page(_("Housekeepers' plans"), body, subtitle=_(
         "The system makes the plan; you can change the order or hand a room "
         "to someone. Changed rooms keep your order."))
 
 
 def act_plans_help(req):
     hk.send_help(req.conn, req.account, req.f("id"), req.f("who"))
-    raise Redirect("/plans", ("ok", _("Help is on the way.")))
+    raise Redirect(req.h._back_target(req.path),
+                   ("ok", _("Help is on the way.")))
 
 
 def page_training(req):
