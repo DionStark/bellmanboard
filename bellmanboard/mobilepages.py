@@ -853,13 +853,40 @@ def _room_controls(req, r, day):
     if _can(acc, "rooms.assign") and r["status"] == "pending":
         keepers = services.people_for_assignment(conn, acc, ("HOUSEKEEPER",))
         if keepers:
+            from . import hk as hk_mod
+            on_ids = {p["id"] for p in hk_mod.on_shift(
+                conn, acc["hotel_id"], "rooms")}
+            people = sorted(keepers, key=lambda k: (k["id"] not in on_ids,
+                                                    k["full_name"]))
+            popts = opts([(k["id"], k["full_name"] + (
+                "" if k["id"] in on_ids else " · " + _("not on shift")))
+                for k in people], r["assignee_id"])
+            groups.append((_("Give to a housekeeper"), (
+                '<form method="post" action="/rooms/rush" class="rc-rush">%s'
+                '<input type="hidden" name="id" value="%d"><select name="who"'
+                ' aria-label="%s">%s</select><label class="rc-opt"><input '
+                'type="radio" name="when" value="next" checked> %s</label>'
+                '<label class="rc-opt"><input type="radio" name="when" value='
+                '"now"> %s</label><button class="btn small gold" type="submit'
+                '">%s</button></form><span class="sub">%s</span>' % (
+                    csrf_field(acc), r["id"], esc(_("Housekeeper")), popts,
+                    esc(_("as her next room")),
+                    esc(_("right now: pause her current room")),
+                    esc(_("Give, with priority")), esc(_(
+                        "The room stays hers (the system will not move it); "
+                        "she gets a notification."))))))
             groups.append((_("Housekeeper"), (
                 '<form method="post" action="/rooms/assign">%s<input type='
                 '"hidden" name="id" value="%d"><select name="person">%s'
-                '</select><button class="btn small navy" type="submit">%s'
-                '</button></form>' % (csrf_field(acc), r["id"], opts(
-                    [(k["id"], k["full_name"]) for k in keepers],
-                    r["assignee_id"], _("Unassigned")), esc(_("Assign"))))))
+                '</select><button class="btn small" type="submit">%s'
+                '</button></form><span class="sub">%s</span>' % (
+                    csrf_field(acc), r["id"], opts(
+                        [(k["id"], k["full_name"]) for k in keepers],
+                        r["assignee_id"], _("Back to the system")),
+                    esc(_("Save")), esc(_(
+                        "Without priority. \"Back to the system\" takes "
+                        "the room away from her; the system plans it "
+                        "again."))))))
     if _can(acc, "rooms.assign") and r["status"] in ("pending",
                                                      "in_progress"):
         from . import hk

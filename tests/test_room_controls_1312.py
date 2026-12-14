@@ -66,6 +66,50 @@ class RoomControlsTest(unittest.TestCase):
         self.assertIn("Trainers today", html)
         self.assertIn('href="/training"', html)
 
+    def _maria_cleaning(self):
+        from helpers import acct
+        from bellmanboard import hk
+        maria = acct(self.conn, self.ids["maria"])
+        hk.start_shift(self.conn, maria, "rooms")
+        room, _m = hk.current(self.conn, maria)
+        hk.start_room(self.conn, maria, room["id"])
+        return maria, room["id"]
+
+    def test_give_room_now_pauses_her_current_room(self):
+        from bellmanboard import hk
+        maria, cur = self._maria_cleaning()
+        target = self.conn.execute(
+            "SELECT d.id FROM day_rooms d JOIN rooms r ON r.id=d.room_id "
+            "WHERE d.hotel_id=? AND d.status='pending' AND d.id<>? LIMIT 1",
+            (self.ids["hotel"], cur)).fetchone()[0]
+        st, html, _h, _d = self.c.request("GET", "/rooms/%d" % target)
+        self.assertIn("/rooms/rush", html)
+        self.assertEqual(self.c.post("/rooms/rush", {
+            "id": target, "who": self.ids["maria"], "when": "now"})[0], 303)
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT paused_at FROM day_rooms WHERE id=?", (cur,)
+        ).fetchone()[0])
+        room, mode = hk.current(self.conn, maria)
+        self.assertEqual((room["id"], mode), (target, "urgent"))
+        row = self.conn.execute("SELECT * FROM day_rooms WHERE id=?",
+                                (target,)).fetchone()
+        self.assertEqual((row["assignee_id"], row["pinned"], row["priority"]),
+                         (self.ids["maria"], 1, 1))
+
+    def test_give_room_next(self):
+        from helpers import acct
+        from bellmanboard import hk
+        maria = acct(self.conn, self.ids["maria"])
+        hk.start_shift(self.conn, maria, "rooms")
+        rooms = [r[0] for r in self.conn.execute(
+            "SELECT id FROM day_rooms WHERE hotel_id=? AND status='pending' "
+            "ORDER BY id DESC", (self.ids["hotel"],))]
+        target = rooms[0]
+        self.assertEqual(self.c.post("/rooms/rush", {
+            "id": target, "who": self.ids["maria"], "when": "next"})[0], 303)
+        room, mode = hk.current(self.conn, maria)
+        self.assertEqual((room["id"], mode), (target, "next"))
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services

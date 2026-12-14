@@ -1533,6 +1533,16 @@ def page_plans(req):
         "to someone. Changed rooms keep your order."))
 
 
+def act_rush(req):
+    name, number = hk.rush_room(req.conn, req.account, req.f("id"),
+                                req.f("who"), req.f("when") == "now")
+    raise Redirect(req.h._back_target(req.path), ("ok", (
+        _("%s goes to room %s now.") if req.f("when") == "now" else
+        _("Room %s is %s's next room.")) % ((name, number)
+                                             if req.f("when") == "now"
+                                             else (number, name))))
+
+
 def act_plans_help(req):
     hk.send_help(req.conn, req.account, req.f("id"), req.f("who"))
     raise Redirect(req.h._back_target(req.path),
@@ -1781,6 +1791,7 @@ def _register(app):
     app.add(P, "/hk/note/read", CAP, act_note_read)
     app.add(P, "/hk/help/done", CAP, act_help_done)
     app.add(P, "/plans/help", "HOTEL:rooms.assign", act_plans_help)
+    app.add(P, "/rooms/rush", "HOTEL:rooms.assign", act_rush)
     app.add(G, "/training", "HOTEL:training.manage", page_training)
     app.add(P, "/training/add", "HOTEL:training.manage", act_training_add)
     app.add(P, "/training/delete", "HOTEL:training.manage",

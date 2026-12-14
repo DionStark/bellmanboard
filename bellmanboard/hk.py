@@ -1494,6 +1494,41 @@ def _pause_current(conn, hotel_id, person_id):
                  "urgent=0", (hotel_id, person_id))
 
 
+def rush_room(conn, account, day_room_id, person_id, now=False):
+    """A manager gives one room to one housekeeper by hand, as a priority
+    (owner, 13.12: "Maria is the fastest -- 302 must be ready now").
+    now=False: it is her very next room.  now=True: her current cleaning
+    pauses and she goes to it at once; the paused room resumes after."""
+    services.require_cap(account, "rooms.assign")
+    hid = account["hotel_id"]
+    dr = services._row(conn, "day_rooms", day_room_id, hid)
+    if dr["status"] != "pending":
+        raise ValueError(_("cleaning already started"))
+    person = conn.execute("SELECT * FROM accounts WHERE id=? AND hotel_id=? "
+                          "AND role='HOUSEKEEPER' AND active=1",
+                          (int(person_id), hid)).fetchone()
+    if person is None:
+        raise PermissionError("pick a housekeeper of this hotel")
+    services.assign_room(conn, account, dr["id"], person["id"])  # pins
+    if now:
+        _pause_current(conn, hid, person["id"])
+    conn.execute("UPDATE day_rooms SET offered=0 WHERE hotel_id=? AND "
+                 "assignee_id=? AND status='pending' AND id<>?",
+                 (hid, person["id"], dr["id"]))
+    conn.execute("UPDATE day_rooms SET priority=1, priority_manual="
+                 "priority_manual | 1, offered=1, queue_pos=-1, urgent=? "
+                 "WHERE id=?", (1 if now else dr["urgent"], dr["id"]))
+    number = services._room_number(conn, dr["room_id"])
+    services._log(conn, account, dr["date"], "room_rushed", dr["room_id"],
+                  details="%s%s" % (person["full_name"],
+                                    " (now)" if now else " (next)"))
+    services.notify(conn, hid, person["id"], (
+        _("Urgent: go to room %s now") if now else
+        _("Your next room: %s (priority)")) % number, "/hk")
+    conn.commit()
+    return person["full_name"], number
+
+
 def send_help(conn, account, day_room_id, helper_id):
     """A manager sends a housekeeper to help on someone's room (a room
     that must be ready fast).  Her own room is paused and resumed after."""
