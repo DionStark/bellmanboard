@@ -1,7 +1,7 @@
 """Stock pages (owner decisions 09.12): purchase list, orders, stock
 count, floor requests, suppliers, item history -- in the panel (menu
 Stock) and on the phone (/m/stock).  The service layer is stock.py."""
-from . import services, stock, xlsxio
+from . import services, stock, stockui, xlsxio
 from . import roles as roles_mod
 from .i18n import _
 from .web import (Redirect, Response, card, csrf_field, esc, field, options,
@@ -32,28 +32,48 @@ def _when(req, iso_text):
 # ---------------------------------------------------------- purchase list
 
 def page_purchase(req):
+    """What to buy, grouped by supplier -- one card is one order."""
     acc, conn = req.account, req.conn
     rows = stock.purchase_list(conn, acc)
-    trs = [[esc(r["name"]), esc(r["category"] or ""),
-            "%d / %d" % (r["stock"], r["par_level"]),
-            "<b>%d %s</b>" % (r["need"], esc(r["unit"])),
-            esc(r["supplier"] or _("no supplier"))] for r in rows]
+    by_sup, order = {}, []
+    for r in rows:
+        key = r["supplier"] or ""
+        if key not in by_sup:
+            by_sup[key] = []
+            order.append(key)
+        by_sup[key].append(r)
+    cards = []
+    for key in order:
+        lines = "".join(
+            '<div class="st-li"><div class="grow"><b>%s</b><span class="sub"'
+            ' style="display:block">%s · %s %d / %d</span></div><div style="'
+            'width:110px">%s</div><div class="st-qty"><b>%d</b> %s</div>'
+            '</div>' % (esc(r["name"]), esc(r["category"] or ""),
+                        esc(_("in stock")), r["stock"], r["par_level"],
+                        stockui.bar(r["stock"], r["par_level"]), r["need"],
+                        esc(r["unit"])) for r in by_sup[key])
+        cards.append(
+            '<section class="st-list"><div class="st-li" style="background:'
+            'var(--line-soft)"><div class="grow"><b>%s</b></div><span class='
+            '"sub">%s</span></div>%s</section>' % (
+                esc(key or _("No supplier yet")),
+                esc(_("%d items") % len(by_sup[key])), lines))
     acts = ""
     if rows:
-        acts = ('<div style="display:flex;gap:8px;flex-wrap:wrap" class="mt">'
-                '<a class="btn" href="/supplies/purchase.xlsx">%s</a>%s%s'
-                '</div>' % (esc(_("Download (Excel)")), post_button(
-                    acc, "/supplies/purchase/mail", {}, _("E-mail it to me"),
-                    "btn"), post_button(acc, "/supplies/orders/make", {},
-                                        _("Make orders from the list"),
-                                        "btn navy") if _can(
-                                            acc, "supplies.stock") else ""))
-    body = card(table([_("Item"), _("Category"), _("In stock / par"),
-                       _("To buy"), _("Supplier")], trs,
-                      _("Nothing is below par.")) + acts,
-                _("Purchase list"),
-                _("Everything below its par level and how much brings it "
-                  "back to par."))
+        acts = ('<div class="st-tools"><span class="sub">%s</span><span '
+                'class="sp"></span><a class="btn" href="/supplies/purchase.'
+                'xlsx">%s</a>%s%s</div>' % (
+                    esc(_("Everything below its par level and how much "
+                          "brings it back to par.")),
+                    esc(_("Download (Excel)")), post_button(
+                        acc, "/supplies/purchase/mail", {},
+                        _("E-mail it to me"), "btn"),
+                    post_button(acc, "/supplies/orders/make", {},
+                                _("Make orders from the list"), "btn gold")
+                    if _can(acc, "supplies.stock") else ""))
+    body = (stockui.strip(req, "/supplies/purchase") + acts + (
+        "".join(cards) or card('<div class="empty-note">%s</div>' % esc(
+            _("Nothing is below par.")))))
     return req.page(_("Purchase list"), body, active="/supplies/purchase")
 
 
@@ -76,7 +96,7 @@ def act_purchase_mail(req):
 
 def page_orders(req):
     acc, conn = req.account, req.conn
-    out = []
+    live, past = [], []
     for o in stock.orders(conn, acc):
         label, colour = _ORDER.get(o["status"], (o["status"], "gray"))
         lines = stock.order_lines(conn, o["id"])
@@ -102,18 +122,46 @@ def page_orders(req):
                            acc, "/supplies/orders/status", {
                                "id": o["id"], "status": "cancelled"},
                            _("Cancel"), "btn small danger")))
-        out.append([
-            "#%d" % o["id"], pill(_(label), colour),
-            esc(o["supplier"] or _("no supplier")),
-            esc(", ".join("%s × %d" % (l["name"], l["received_qty"]
-                                       if l["received_qty"] is not None
-                                       else l["qty"]) for l in lines)),
-            esc(_when(req, o["created_at"])), acts])
-    body = card(table([_("Order"), _("Status"), _("Supplier"), _("Lines"),
-                       _("Made"), ""], out, _("No orders yet. Make them from "
-                                              "the purchase list.")),
-                _("Orders"), _("Draft → sent → received. Receiving adds the "
-                               "quantities to stock."))
+        chips = "".join(
+            '<span class="st-chip">%s<b>× %d</b></span>' % (
+                esc(l["name"]), l["received_qty"] if l["received_qty"]
+                is not None else l["qty"]) for l in lines)
+        if o["status"] in ("draft", "sent"):
+            live.append(
+                '<article class="st-card %s"><div class="st-h"><h4>%s</h4>%s'
+                '</div><div class="st-meta"><span>#%d</span><span>%s</span>'
+                '<span>%s</span></div><div class="st-chips">%s</div><div '
+                'class="st-foot">%s</div></article>' % (
+                    "open" if o["status"] == "draft" else "sent",
+                    esc(o["supplier"] or _("no supplier")),
+                    pill(_(label), colour), o["id"],
+                    esc(_when(req, o["created_at"])),
+                    esc(_("%d lines") % len(lines)), chips, acts))
+        else:
+            past.append(
+                '<div class="st-li"><span>#%d</span>%s<div class="grow"><b>'
+                '%s</b><span class="sub" style="display:block">%s</span>'
+                '</div><span class="sub">%s</span></div>' % (
+                    o["id"], pill(_(label), colour),
+                    esc(o["supplier"] or _("no supplier")),
+                    esc(", ".join("%s × %d" % (l["name"], l["received_qty"]
+                                              if l["received_qty"] is not
+                                              None else l["qty"])
+                                  for l in lines)),
+                    esc(_when(req, o["created_at"]))))
+    body = (stockui.strip(req, "/supplies/orders") +
+            '<div class="st-h"><h3>%s</h3><span class="sub">%s</span></div>'
+            % (esc(_("On the way")), esc(_(
+                "Draft → sent → received. Receiving adds the quantities to "
+                "stock."))) +
+            ('<div class="st-cards">%s</div>' % "".join(live) if live else
+             card('<div class="empty-note">%s</div>' % esc(_(
+                 "No orders yet. Make them from the purchase list.")))) +
+            ('<details class="st-fold"><summary>%s · %d</summary><div class='
+             '"st-list">%s</div></details>' % (esc(_("Received and "
+                                                     "cancelled")),
+                                               len(past), "".join(past))
+             if past else ""))
     return req.page(_("Orders"), body, active="/supplies/orders")
 
 
@@ -148,25 +196,47 @@ def _count_form(req, action_back):
         return None, post_button(acc, "/supplies/count/start", {
             "back": action_back}, _("Start a stock count"), "btn gold")
     rows = stock.count_lines(conn, acc, c["id"])
-    inputs = "".join(
-        '<label style="display:flex;gap:10px;align-items:center;padding:6px '
-        '0;border-bottom:1px solid var(--line-soft,#e7ecf3)"><span style="'
-        'flex:1">%s<span class="sub" style="display:block">%s · %s %d</span>'
-        '</span><input type="number" min="0" name="c%d" value="%s" '
-        'inputmode="numeric" style="width:90px" aria-label="%s"></label>'
-        % (esc(r["name"]), esc(r["category"] or ""), esc(_("system:")),
-           r["stock"], r["item_id"], "" if r["counted"] is None
-           else r["counted"], esc(r["name"])) for r in rows)
+    groups, order = {}, []
+    for r in rows:
+        key = r["category"] or _("No category")
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(r)
+    secs = []
+    for key in order:
+        lines = "".join(
+            '<label class="st-count%s"><span><b>%s</b><span class="sub sys" '
+            'style="display:block">%s %d %s</span></span><span class="sub '
+            'sys" style="text-align:right">%s</span><input type="number" '
+            'min="0" name="c%d" value="%s" inputmode="numeric" aria-label='
+            '"%s"></label>' % (
+                "" if r["counted"] is None else (
+                    " done" if r["counted"] == r["stock"] else " diff"),
+                esc(r["name"]), esc(_("system:")), r["stock"],
+                esc(r["unit"]), esc("" if r["counted"] is None else (
+                    "%+d" % (r["counted"] - r["stock"]))), r["item_id"],
+                "" if r["counted"] is None else r["counted"], esc(r["name"]))
+            for r in groups[key])
+        secs.append('<details class="st-sec" open><summary>%s <span class='
+                    '"sub">%s</span></summary>%s</details>' % (
+                        esc(key), esc(_("%d items") % len(groups[key])),
+                        lines))
     done = sum(1 for r in rows if r["counted"] is not None)
-    form = ('<form method="post" action="/supplies/count/save" style="display:'
-            'flex;flex-direction:column;gap:4px">%s<input type="hidden" name='
-            '"id" value="%d"><input type="hidden" name="back" value="%s">%s'
-            '<button class="btn navy mt" type="submit">%s</button></form>%s'
-            % (csrf_field(acc), c["id"], esc(action_back), inputs,
-               esc(_("Save")), post_button(acc, "/supplies/count/close", {
-                   "id": c["id"], "back": action_back},
-                   _("Close the count and book the differences"),
-                   "btn gold mt")))
+    pct = int(done * 100 / len(rows)) if rows else 0
+    form = ('<style>%s</style><div class="st-progress"><i style="width:%d%%">'
+            '</i></div>'
+            '<form method="post" action="/supplies/count/save">%s<input '
+            'type="hidden" name="id" value="%d"><input type="hidden" name='
+            '"back" value="%s">%s<div class="st-tools"><button class="btn '
+            'navy" type="submit">%s</button><span class="sp"></span>%s</div>'
+            '</form>' % (stockui.CSS, pct, csrf_field(acc), c["id"],
+                         esc(action_back),
+                         "".join(secs), esc(_("Save")), post_button(
+                             acc, "/supplies/count/close", {
+                                 "id": c["id"], "back": action_back},
+                             _("Close the count and book the differences"),
+                             "btn gold")))
     return (c, done, len(rows)), form
 
 
@@ -177,7 +247,9 @@ def page_count(req):
     title = _("Stock count")
     if info:
         sub = _("%d of %d items counted.") % (info[1], info[2]) + " " + sub
-    return req.page(title, card(form, title, sub), active="/supplies/count")
+    return req.page(title, stockui.strip(req, "/supplies/count") +
+                    '<div class="st-h"><span class="sub">%s</span></div>%s'
+                    % (esc(sub), form), active="/supplies/count")
 
 
 def act_count_start(req):
@@ -211,28 +283,45 @@ def act_count_close(req):
 def page_requests(req):
     acc, conn = req.account, req.conn
     rows = stock.requests(conn, acc, open_only=False)
-    trs = []
+    open_cards, done = [], []
     for r in rows:
         what = (r["item"] or "") + ((" × %d" % r["qty"]) if r["qty"] else "")
-        acts = ""
-        if r["status"] == "open" and _can(acc, "supplies.stock"):
-            acts = post_button(acc, "/supplies/requests/done",
-                               {"id": r["id"]}, _("Done"), "btn small")
-            if r["item_id"] and r["qty"]:
-                acts += post_button(acc, "/supplies/requests/done", {
-                    "id": r["id"], "issue": "1"},
-                    _("Done, take from stock"), "btn small navy")
-        trs.append([esc(what or r["text"]), esc(r["text"] if what else ""),
-                    esc(r["place"]), esc(r["who"]),
-                    esc(_when(req, r["created_at"])),
-                    pill(_("Done"), "green") if r["status"] == "done"
-                    else pill(_("Open"), "gold"), acts])
-    body = card(table([_("What"), _("Note"), _("Where"), _("From"),
-                       _("When"), _("Status"), ""], trs,
-                      _("No requests from the floors.")),
-                _("Requests from the floors"),
-                _("Housekeepers and supervisors press \"Running low\" in "
-                  "their app; you get a notification."))
+        if r["status"] == "open":
+            acts = ""
+            if _can(acc, "supplies.stock"):
+                if r["item_id"] and r["qty"]:
+                    acts += post_button(acc, "/supplies/requests/done", {
+                        "id": r["id"], "issue": "1"},
+                        _("Done, take from stock"), "btn small navy")
+                acts += post_button(acc, "/supplies/requests/done",
+                                    {"id": r["id"]}, _("Done"), "btn small")
+            open_cards.append(
+                '<article class="st-card open"><h4>%s</h4>%s<div class="st-'
+                'meta"><span>%s</span><span>%s</span><span>%s</span></div>'
+                '<div class="st-foot">%s</div></article>' % (
+                    esc(what or r["text"]),
+                    '<div>%s</div>' % esc(r["text"]) if what and r["text"]
+                    else "", esc(r["place"] or "—"), esc(r["who"]),
+                    esc(_when(req, r["created_at"])), acts))
+        elif len(done) < 30:
+            done.append(
+                '<div class="st-li">%s<div class="grow"><b>%s</b><span class='
+                '"sub" style="display:block">%s · %s</span></div><span class='
+                '"sub">%s</span></div>' % (
+                    pill(_("Done"), "green"), esc(what or r["text"]),
+                    esc(r["place"] or "—"), esc(r["who"]),
+                    esc(_when(req, r["created_at"]))))
+    body = (stockui.strip(req, "/supplies/requests") +
+            '<div class="st-h"><h3>%s · %d</h3><span class="sub">%s</span>'
+            '</div>' % (esc(_("Open")), len(open_cards), esc(_(
+                "Housekeepers and supervisors press \"Running low\" in "
+                "their app; you get a notification."))) +
+            ('<div class="st-cards">%s</div>' % "".join(open_cards)
+             if open_cards else card('<div class="empty-note">%s</div>' %
+                                     esc(_("No requests from the floors.")))) +
+            ('<details class="st-fold"><summary>%s</summary><div class="st-'
+             'list">%s</div></details>' % (esc(_("Done recently")),
+                                          "".join(done)) if done else ""))
     return req.page(_("Floor requests"), body, active="/supplies/requests")
 
 
@@ -247,25 +336,43 @@ def act_request_done(req):
 def page_suppliers(req):
     acc, conn = req.account, req.conn
     rows = stock.suppliers(conn, acc)
-    trs = [[esc(s["name"]), esc(s["contact"]), esc(s["phone"]),
-            esc(s["email"]), str(conn.execute(
-                "SELECT COUNT(*) FROM supply_items WHERE supplier_id=?",
-                (s["id"],)).fetchone()[0])] for s in rows]
-    body = card(table([_("Supplier"), _("Contact"), _("Phone"), _("E-mail"),
-                       _("Items")], trs, _("No suppliers yet.")),
-                _("Suppliers"), _("Give each item its supplier on the "
-                                  "item's page (click its name in Stock)."))
+    cards = []
+    for sup in rows:
+        n = conn.execute("SELECT COUNT(*) FROM supply_items WHERE "
+                         "supplier_id=?", (sup["id"],)).fetchone()[0]
+        contact = "".join(x for x in (
+            '<span>%s</span>' % esc(sup["contact"]) if sup["contact"]
+            else "",
+            '<a href="tel:%s">☎ %s</a>' % (esc(sup["phone"]),
+                                           esc(sup["phone"]))
+            if sup["phone"] else "",
+            '<a href="mailto:%s">✉ %s</a>' % (esc(sup["email"]),
+                                              esc(sup["email"]))
+            if sup["email"] else ""))
+        cards.append('<article class="st-card ok"><div class="st-h"><h4>%s'
+                     '</h4><span class="sub">%s</span></div><div class="st-'
+                     'meta">%s</div></article>' % (
+                         esc(sup["name"]), esc(_("%d items") % n),
+                         contact or esc(_("No contact details yet."))))
+    body = (stockui.strip(req, "/supplies/suppliers") +
+            '<div class="st-h"><span class="sub">%s</span></div>' % esc(_(
+                "Give each item its supplier on the item's page (click its "
+                "name in Stock).")) +
+            ('<div class="st-cards">%s</div>' % "".join(cards) if cards
+             else card('<div class="empty-note">%s</div>' % esc(
+                 _("No suppliers yet.")))))
     if _can(acc, "supplies.manage"):
-        body += card(
-            '<form method="post" action="/supplies/suppliers" class="grid '
-            'grid-2">%s%s%s%s%s<div><button class="btn gold" type="submit">'
-            '%s</button></div></form>' % (
-                csrf_field(acc),
+        body += (
+            '<details class="st-fold"><summary>%s</summary><form method="'
+            'post" action="/supplies/suppliers" class="grid grid-2">%s%s%s%s'
+            '%s<div><button class="btn gold" type="submit">%s</button></div>'
+            '</form></details>' % (
+                esc(_("New supplier")), csrf_field(acc),
                 field(_("Name"), '<input name="name" required maxlength="120">'),
                 field(_("Contact person"), '<input name="contact">'),
                 field(_("Phone"), '<input name="phone">'),
                 field(_("E-mail"), '<input name="email" type="email">'),
-                esc(_("Add supplier"))), _("New supplier"))
+                esc(_("Add supplier"))))
     return req.page(_("Suppliers"), body, active="/supplies/suppliers")
 
 

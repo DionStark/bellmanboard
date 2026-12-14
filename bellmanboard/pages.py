@@ -1145,39 +1145,71 @@ def page_supplies(req):
     can_stock = roles_mod.has_cap(acc, "supplies.stock")
     items = services.list_supplies(conn, acc, include_inactive=can_manage)
     low = [i for i in items if i["active"] and i["stock"] < i["par_level"]]
-    rows = []
+    from . import stockui
+    # Grouped by category, a level bar per item, the change folded away
+    # (owner, 13.12: "one long list").
+    groups, order = {}, []
     for it in items:
-        acts = []
-        if can_stock and it["active"]:
-            acts.append(
-                '<form method="post" action="/supplies/move" class="inline">'
-                '%s<input type="hidden" name="id" value="%d"><select '
-                'name="reason">%s</select><input type="number" name="qty" '
-                'value="1" min="1" style="width:70px"> <button class="btn '
-                'small" type="submit">%s</button></form>'
-                % (csrf_field(acc), it["id"], options(
-                    [("restock", _("Restock +")), ("use", _("Use −")),
-                     ("adjust", _("Correct −"))]), esc(_("Save"))))
-        if can_manage:
-            acts.append(post_button(acc, "/supplies/toggle", {
+        key = it["category_name"] or _("No category")
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(it)
+    secs = []
+    for key in order:
+        rows, n_low = [], 0
+        for it in groups[key]:
+            move = ""
+            if can_stock and it["active"]:
+                move = (
+                    '<form method="post" action="/supplies/move" class='
+                    '"inline">%s<input type="hidden" name="id" value="%d">'
+                    '<select name="reason">%s</select><input type="number" '
+                    'name="qty" value="1" min="1" style="width:70px"> '
+                    '<button class="btn small navy" type="submit">%s</button>'
+                    '</form>' % (csrf_field(acc), it["id"], options(
+                        [("restock", _("Restock +")), ("use", _("Use −")),
+                         ("adjust", _("Correct −"))]), esc(_("Save"))))
+            toggle = post_button(acc, "/supplies/toggle", {
                 "id": it["id"], "active": "0" if it["active"] else "1"},
-                _("Deactivate") if it["active"] else _("Activate")))
-        state = pill(_("below par"), "red") if it in low else ""
-        if not it["active"]:
-            state = pill(_("inactive"), "gray")
-        rows.append([esc(it["category_name"] or "—"),
-                     esc(it["subcategory_name"] or ""),
-                     '<a href="/supplies/item/%d">%s</a>' % (it["id"],
-                                                            esc(it["name"])),
-                     "%s %s" % (esc(it["stock"]), esc(it["unit"])),
-                     esc(it["par_level"]), state,
-                     row_edit(_("Change"), (_("Stock movement"),
-                                            acts[0] if can_stock and
-                                            it["active"] else ""),
-                              ("", acts[-1] if can_manage else ""))])
-    body = card(table([_("Category"), _("Subcategory"), _("Item"),
-                       _("In stock"), _("Par"), "", ""], rows),
-                _("Stock"), _("%d items below par") % len(low))
+                _("Deactivate") if it["active"] else _("Activate")) \
+                if can_manage else ""
+            is_low = it in low
+            n_low += is_low
+            state = pill(_("below par"), "red") if is_low else ""
+            if not it["active"]:
+                state = pill(_("inactive"), "gray")
+            rows.append(
+                '<div class="st-row%s"><div class="st-name"><a href="/'
+                'supplies/item/%d">%s</a><span class="sub">%s</span></div>'
+                '%s<div class="st-qty"><b>%s</b> / %s %s</div><div class='
+                '"st-act">%s%s</div></div>' % (
+                    " low" if is_low else "", it["id"], esc(it["name"]),
+                    esc(it["subcategory_name"] or ""),
+                    stockui.bar(it["stock"], it["par_level"]),
+                    esc(it["stock"]), esc(it["par_level"]), esc(it["unit"]),
+                    state, row_edit(_("Change"), (_("Stock movement"), move),
+                                    ("", toggle))))
+        secs.append(
+            '<details class="st-sec%s" open><summary>%s <span class="sub">'
+            '%s</span><span class="st-r">%s</span></summary>%s</details>' % (
+                " has-low" if n_low else "", esc(key),
+                esc(_("%d items") % len(groups[key])),
+                pill(_("%d below par") % n_low, "red") if n_low else "",
+                "".join(rows)))
+    tools = (
+        '<div class="st-tools"><label class="chip"><input type="radio" '
+        'name="sf" id="sf-all" checked>%s · %d</label><label class="chip">'
+        '<input type="radio" name="sf" id="sf-low">%s · %d</label><span '
+        'class="sp"></span>%s</div>' % (
+            esc(_("All items")), len(items), esc(_("Below par")), len(low),
+            '<a class="btn" href="/supplies/purchase">%s</a>' % esc(
+                _("Purchase list")) if low else ""))
+    body = (stockui.strip(req, "/supplies") + '<div class="st-page">%s%s'
+            '</div>' % (tools, "".join(secs) or card(
+                '<div class="empty-note">%s</div>' % esc(
+                    _("No items yet.")))))
+    manage = ""
     if can_manage:
         cats = conn.execute("SELECT * FROM supply_categories WHERE "
                             "hotel_id=? ORDER BY name",
@@ -1189,7 +1221,7 @@ def page_supplies(req):
         copts = options([(c["id"], c["name"]) for c in cats], blank="—")
         sopts = options([(s["id"], "%s · %s" % (s["cat"], s["name"]))
                          for s in subs], blank="—")
-        body += (
+        manage += (
             '<div class="grid grid-3">%s%s%s</div>'
             % (card('<form method="post" action="/supplies/category">%s%s'
                     '<button class="btn navy" type="submit">%s</button>'
@@ -1230,8 +1262,11 @@ def page_supplies(req):
                    [(s["id"], "%s · %s" % (s["cat"], s["name"]))
                     for s in subs], it["subcategory_id"], "—"),
                esc(_("Save"))))] for it in items]
-        body += card(table([_("Item"), _("Edit")], edit_rows),
-                     _("Edit items"))
+        manage += card(table([_("Item"), _("Edit")], edit_rows),
+                       _("Edit items"))
+        body += ('<details class="st-fold"><summary>%s</summary>%s'
+                 '</details>' % (esc(_("Add and edit items, categories")),
+                                 manage))
     return req.page(_("Supplies"), body)
 
 
