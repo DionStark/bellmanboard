@@ -161,8 +161,10 @@ def page_mail(req):
     if chk and "at" in chk:
         when = _("checked %d min ago") % ((time.time() - chk["at"]) // 60)
     actions = ('<span class="updated-stamp">%s</span> <a class="btn small '
-               'soft" href="/operator/mail?fresh=1">%s</a>'
-               % (esc(when), esc(_("Check again"))))
+               'soft" href="/operator/mail?fresh=1">%s</a> <a class="btn small '
+               'soft" href="/operator/outbox">%s</a>'
+               % (esc(when), esc(_("Check again")),
+                  esc(_("Sending queue"))))
     return req.page(_("Mail server"), "".join(body), active="/operator/mail",
                     subtitle="%s · %s" % (cfg["domain"], cfg["host"]),
                     head_actions=actions)

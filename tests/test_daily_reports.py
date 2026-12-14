@@ -851,18 +851,27 @@ class DailyReportsTest(unittest.TestCase):
         self.assertNotIn("Daily summary", body)
 
     def test_settings_fallback_time(self):
+        """Owner, 13.12: hotel operations settings are the owner's and the
+        system administrator's, not the GM's."""
         c = Client(self.port)
         c.login("gm@test.example")
         st, body, _h, _d = c.request("GET", "/settings")
-        self.assertIn('name="report_fallback"', body)
-        self.assertIn("next morning", body)
+        self.assertNotIn('name="report_fallback"', body)
         hotel = self.conn.execute("SELECT * FROM hotels WHERE id=?",
                                   (self.hid,)).fetchone()
-        st = c.post("/settings/hotel", {
-            "tz": hotel["timezone"], "spots": 2, "win_from": "09:00",
-            "win_to": "17:00", "day_report": "23:30",
-            "report_fallback": "05:30"})[0]
-        self.assertEqual(st, 303)
+        form = {"hotel": self.hid, "tz": hotel["timezone"], "spots": 2,
+                "win_from": "09:00", "win_to": "17:00",
+                "day_report": "23:30", "report_fallback": "05:30"}
+        self.assertIn(c.post("/admin/hotels/ops", form)[0], (403, 404))
+        for who, page in (("owner@test.example", "/admin/hotels/%d"),
+                          ("operator@test.example", "/operator/hotel/%d")):
+            o = Client(self.port)
+            o.login(who)
+            st, body, _h, _d = o.request("GET", page % self.hid)
+            self.assertEqual(st, 200, who)
+            self.assertIn('name="report_fallback"', body)
+            self.assertIn("next morning", body)
+            self.assertEqual(o.post("/admin/hotels/ops", form)[0], 303)
         self.assertEqual(self.conn.execute(
             "SELECT report_fallback_time FROM hotels WHERE id=?",
             (self.hid,)).fetchone()[0], "05:30")

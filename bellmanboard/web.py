@@ -129,62 +129,7 @@ a.brand{text-decoration:none;color:inherit}
 @media (max-width:520px){.login-card{margin:4vh 12px;padding:22px 18px}}
 .bb-notice{padding:9px 16px;font-size:14px;font-weight:600;text-align:center;line-height:1.35}
 .bb-notice.down{background:#2f5aa8;color:#fff}.bb-notice.plan{background:#f8efdb;color:#6b4a06}
-@media (prefers-color-scheme: dark){
-:root{--bg:#0e1420;--panel:#172031;--ink:#e4e9f2;--muted:#a3afc2;--faint:#8e9bb1;--line:#2a3549;--line-soft:#222c3e;--navy:#dfe7f6;--navy-2:#c5d3ee;
---green-bg:#163525;--amber-bg:#3a2f16;--blue-bg:#1c2b47;--violet-bg:#2a2244;--gray-bg:#232c3b;--red-bg:#3a1d1b;--green:#6fd39b;--amber:#f0c060;--blue:#8fb0ec;--violet:#b9a2ee;--red:#ff8a7e;--gray:#aab5c7;
---shadow:none}
-body{background:var(--bg);color:var(--ink)}
-.topbar,.sidebar,.card,.bb-kpis,.attn-box,.view .card,.invite-card{background:var(--panel) !important}
-.hotel-chip,.btn,.field select,.field input,.field textarea,input,select,textarea,.empty-note,.compare-hero,.seg,.role-switch{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
-.btn.navy{background:#3557a0 !important;border-color:#3557a0 !important;color:#fff !important}
-.btn.gold{background:#a37a25 !important;border-color:#a37a25 !important;color:#fff !important}
-.btn.soft{background:#222e44 !important;color:#d3ddef !important}
-.btn.danger{color:#ff8a7e !important}
-.nav-item{color:var(--ink)}.nav-item:hover,.nav-item.active{background:#22304a !important}
-.subtabs a:not(.btn):hover{background:#22304a}.subtabs a.on{background:#2a3a5a !important;color:#fff !important}
-.monogram{border-color:#33405a;background:#24365e !important}
-.row-edit[open] summary,.tabs-more[open] summary{background:#3557a0 !important;color:#fff !important}
-.attn-box{border-color:#2a3549 !important}.attn-title{color:#9aa7bc !important}
-.view-head h1,.card h3,.brand-name{color:#eef2f8}
-th{color:var(--faint)}td{border-color:var(--line-soft)}
-table.cards>tbody>tr:nth-child(even)>td{background:#1a2436}
-table.cards>tbody>tr:hover>td{background:#1f2b40}
-table.cards>thead>tr>th{background:var(--panel)}
-@media (max-width:860px){table:not(.keep-table)>tbody>tr{background:var(--panel) !important}}
-.room{background:#1b2537}.room .rt,.room .rb{color:#a3afc2}
-.room.st-ready{background:#163525;border-color:#245b3c}.room.st-toclean{background:#3a2f16;border-color:#5d4a1f}
-.room.st-cleaning{background:#1c2b47;border-color:#2f4a7c}.room.st-stayover{background:#2a2244;border-color:#463a73}
-.room.st-dnd{background:#232c3b;border-color:#36425a}.room.st-oos{background:#3a1d1b;border-color:#6a312c}
-.room.st-toclean .rn{color:#f0c060}
-.status-tile.green{border-color:#245b3c}.status-tile.amber{border-color:#5d4a1f}.status-tile.blue{border-color:#2f4a7c}
-.status-tile.violet{border-color:#463a73}.status-tile.gray{border-color:#36425a}.status-tile.red{border-color:#6a312c}
-.attn{background:#3a2f16;border-color:#5d4a1f}.attn b{color:#f0c060}
-.bb-tip,.bb-tooltip{background:#0b1220 !important}
-[data-tip]::after{background:#e8eef8 !important;color:#14234a !important}
-.bb-wkd{background:rgba(255,255,255,.035)}.bb-band{background:rgba(111,211,155,.09)}
-.bb-ref span{background:#1b2537;color:#c5d0e2}
-.row-edit-body{background:#131c2b}
-.tip-i{border-color:#4a5873;color:#a3afc2}
-.flash.ok{background:#163525;color:#86e0ab}.flash.err{background:#3a1d1b;color:#ff9b90}
-.invite-qr svg,.invite-qr{background:#fff;border-radius:8px}
-.attn-row{border-color:#253045}.attn-row.red{color:#ff8f84}
-table.cards>tbody>tr:nth-child(even)>td{background:#1a2436 !important}
-table.cards>tbody>tr:hover>td{background:#1f2b40 !important}
-table.cards>thead>tr>th{background:var(--panel) !important}
-.bb-tile{background:#1b2537 !important;border-color:#2c384d !important}
-.bb-chart path[stroke="#1f2a44"],.bb-chart path[stroke="#0d2149"]{stroke:#c5d3ee}
-.bb-chart .bb-pt[style*="#1f2a44"]{background:#c5d3ee !important}
-.main a:not(.btn):not(.nav-item):not(.attn-row):not(.room){color:#8fb0ec}
-.tabs-more summary{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
-.day-rooms tr.group td{background:#1d2738 !important;color:#a3afc2 !important}
-.seg input:checked+span{background:#3557a0 !important;color:#fff !important}
-.seg span{border-color:#33405a !important}
-.mobile-nav{background:#131b29 !important;border-color:#2a3549 !important}
-.mobile-nav a{color:#a3afc2 !important}.mobile-nav a.active{background:#22304a !important;color:#fff !important}
-.me-link{background:#3557a0 !important;color:#fff !important}
-.bell{background:none !important}
-@media (max-width:860px){.topbar .hotel-chip{background:none !important;border:0 !important}}
-}
+
 .bb-band{position:absolute;left:0;right:0;background:rgba(23,122,69,.08);border-top:1px solid rgba(23,122,69,.22);border-bottom:1px solid rgba(23,122,69,.22);pointer-events:none}
 .bb-band span{position:absolute;right:4px;top:2px;font-size:10.5px;font-weight:600;color:#2f7a4f;letter-spacing:.04em}
 .bb-wkd{position:absolute;top:0;bottom:0;background:rgba(31,42,68,.035);pointer-events:none}
@@ -614,7 +559,66 @@ media (max-width:640px){
 .bb-dash table:not(.keep-table)>tbody>tr>td:first-child{grid-column:1/-1;font-size:14.5px}
 .bb-dash tbody tr:hover td{background:none}
 }
-
+/* Dark theme last, so it wins over every light rule above (owner,
+   13.12: the edit panels opened white in the dark theme). */
+@media (prefers-color-scheme: dark){
+:root{--bg:#0e1420;--panel:#172031;--ink:#e4e9f2;--muted:#a3afc2;--faint:#8e9bb1;--line:#2a3549;--line-soft:#222c3e;--navy:#dfe7f6;--navy-2:#c5d3ee;
+--green-bg:#163525;--amber-bg:#3a2f16;--blue-bg:#1c2b47;--violet-bg:#2a2244;--gray-bg:#232c3b;--red-bg:#3a1d1b;--green:#6fd39b;--amber:#f0c060;--blue:#8fb0ec;--violet:#b9a2ee;--red:#ff8a7e;--gray:#aab5c7;
+--shadow:none}
+body{background:var(--bg);color:var(--ink)}
+.topbar,.sidebar,.card,.bb-kpis,.attn-box,.view .card,.invite-card{background:var(--panel) !important}
+.hotel-chip,.btn,.field select,.field input,.field textarea,input,select,textarea,.empty-note,.compare-hero,.seg,.role-switch{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
+.btn.navy{background:#3557a0 !important;border-color:#3557a0 !important;color:#fff !important}
+.btn.gold{background:#a37a25 !important;border-color:#a37a25 !important;color:#fff !important}
+.btn.soft{background:#222e44 !important;color:#d3ddef !important}
+.btn.danger{color:#ff8a7e !important}
+.nav-item{color:var(--ink)}.nav-item:hover,.nav-item.active{background:#22304a !important}
+.subtabs a:not(.btn):hover{background:#22304a}.subtabs a.on{background:#2a3a5a !important;color:#fff !important}
+.monogram{border-color:#33405a;background:#24365e !important}
+.row-edit[open] summary,.tabs-more[open] summary{background:#3557a0 !important;color:#fff !important}
+.attn-box{border-color:#2a3549 !important}.attn-title{color:#9aa7bc !important}
+.view-head h1,.card h3,.brand-name{color:#eef2f8}
+th{color:var(--faint)}td{border-color:var(--line-soft)}
+table.cards>tbody>tr:nth-child(even)>td{background:#1a2436}
+table.cards>tbody>tr:hover>td{background:#1f2b40}
+table.cards>thead>tr>th{background:var(--panel)}
+@media (max-width:860px){table:not(.keep-table)>tbody>tr{background:var(--panel) !important}}
+.room{background:#1b2537}.room .rt,.room .rb{color:#a3afc2}
+.room.st-ready{background:#163525;border-color:#245b3c}.room.st-toclean{background:#3a2f16;border-color:#5d4a1f}
+.room.st-cleaning{background:#1c2b47;border-color:#2f4a7c}.room.st-stayover{background:#2a2244;border-color:#463a73}
+.room.st-dnd{background:#232c3b;border-color:#36425a}.room.st-oos{background:#3a1d1b;border-color:#6a312c}
+.room.st-toclean .rn{color:#f0c060}
+.status-tile.green{border-color:#245b3c}.status-tile.amber{border-color:#5d4a1f}.status-tile.blue{border-color:#2f4a7c}
+.status-tile.violet{border-color:#463a73}.status-tile.gray{border-color:#36425a}.status-tile.red{border-color:#6a312c}
+.attn{background:#3a2f16;border-color:#5d4a1f}.attn b{color:#f0c060}
+.bb-tip,.bb-tooltip{background:#0b1220 !important}
+[data-tip]::after{background:#e8eef8 !important;color:#14234a !important}
+.bb-wkd{background:rgba(255,255,255,.035)}.bb-band{background:rgba(111,211,155,.09)}
+.bb-ref span{background:#1b2537;color:#c5d0e2}
+.row-edit-body,.more-body{background:#131c2b;border-color:#2a3549}
+.btn.danger{background:#2a1a1c !important;border-color:#5a2a2a !important;color:#ff9b90 !important}
+.tabs-more summary{background:#1b2537}
+.tip-i{border-color:#4a5873;color:#a3afc2}
+.flash.ok{background:#163525;color:#86e0ab}.flash.err{background:#3a1d1b;color:#ff9b90}
+.invite-qr svg,.invite-qr{background:#fff;border-radius:8px}
+.attn-row{border-color:#253045}.attn-row.red{color:#ff8f84}
+table.cards>tbody>tr:nth-child(even)>td{background:#1a2436 !important}
+table.cards>tbody>tr:hover>td{background:#1f2b40 !important}
+table.cards>thead>tr>th{background:var(--panel) !important}
+.bb-tile{background:#1b2537 !important;border-color:#2c384d !important}
+.bb-chart path[stroke="#1f2a44"],.bb-chart path[stroke="#0d2149"]{stroke:#c5d3ee}
+.bb-chart .bb-pt[style*="#1f2a44"]{background:#c5d3ee !important}
+.main a:not(.btn):not(.nav-item):not(.attn-row):not(.room){color:#8fb0ec}
+.tabs-more summary{background:#1b2537 !important;color:var(--ink) !important;border-color:#33405a !important}
+.day-rooms tr.group td{background:#1d2738 !important;color:#a3afc2 !important}
+.seg input:checked+span{background:#3557a0 !important;color:#fff !important}
+.seg span{border-color:#33405a !important}
+.mobile-nav{background:#131b29 !important;border-color:#2a3549 !important}
+.mobile-nav a{color:#a3afc2 !important}.mobile-nav a.active{background:#22304a !important;color:#fff !important}
+.me-link{background:#3557a0 !important;color:#fff !important}
+.bell{background:none !important}
+@media (max-width:860px){.topbar .hotel-chip{background:none !important;border:0 !important}}
+}
 """
 
 

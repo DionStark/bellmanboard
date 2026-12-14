@@ -504,35 +504,9 @@ def page_settings(req):
     hotel = conn.execute("SELECT * FROM hotels WHERE id=?",
                          (acc["hotel_id"],)).fetchone()
     blocks = []
-    if roles_mod.has_cap(acc, "settings.manage"):
-        blocks.append(card(
-            '<form method="post" action="/settings/hotel">%s%s%s%s%s%s%s<button '
-            'class="btn navy" type="submit">%s</button></form>'
-            % (csrf_field(acc), field(_("Time zone"), '<select name="tz">%s'
-                                      '</select>' % options(
-                                          [(z, z) for z in TIMEZONES],
-                                          hotel["timezone"])),
-               field(_("Random spot checks per day"), '<input type="number" '
-                     'name="spots" min="0" max="10" value="%d">'
-                     % hotel["spot_checks_per_day"]),
-               field(_("Spot-check window from"), '<input type="time" '
-                     'name="win_from" value="%s">'
-                     % esc(hotel["spot_window_start"])),
-               field(_("to"), '<input type="time" name="win_to" value="%s">'
-                     % esc(hotel["spot_window_end"])),
-               field(_("Daily summary to the GM at"), '<input type="time" '
-                     'name="day_report" value="%s">'
-                     % esc(hotel["day_report_time"]),
-                     _("Hotel time. The GM gets the day's summary under the "
-                       "bell and by e-mail.")),
-               field(_("Daily reports without a night audit at"),
-                     '<input type="time" name="report_fallback" '
-                     'value="%s">' % esc(hotel["report_fallback_time"]),
-                     _("The next morning, hotel time. A closed night "
-                       "audit builds the day's reports at once; this is "
-                       "the time they are built when no audit was "
-                       "closed.")), esc(_("Save"))),
-            _("Hotel"), hotel["name"]))
+    # Time zone, spot-check window and report times are the platform's
+    # settings, not the GM's (owner, 13.12): they live on the owner's
+    # hotel card and the system administrator's hotel page.
     if roles_mod.has_cap(acc, "standards.manage"):
         std_rows = [[esc(s["name"]), esc(_(services.KIND_LABEL.get(
             s["kind"], s["kind"]))), esc(s["building"] or _("all")), (
@@ -779,10 +753,53 @@ def _integrations_block(req, hotel):
     return "".join(parts)
 
 
-def act_settings_hotel(req):
+def hotel_ops_form(req, hotel, back):
+    """Hotel time zone, spot checks and report times -- owner and system
+    administrator only (owner, 13.12)."""
     acc = req.account
-    services.set_hotel_timezone(req.conn, acc, acc["hotel_id"],
-                                req.f("tz"))
+    return card(
+        '<form method="post" action="/admin/hotels/ops">%s<input type='
+        '"hidden" name="hotel" value="%d"><input type="hidden" name="back" '
+        'value="%s"><div class="grid grid-3">%s%s%s%s%s%s</div><button '
+        'class="btn navy" type="submit">%s</button></form>'
+        % (csrf_field(acc), hotel["id"], esc(back),
+           field(_("Time zone"), '<select name="tz">%s</select>' % options(
+               [(z, z) for z in TIMEZONES], hotel["timezone"])),
+           field(_("Random spot checks per day"), '<input type="number" '
+                 'name="spots" min="0" max="10" value="%d">'
+                 % hotel["spot_checks_per_day"]),
+           field(_("Spot-check window from"), '<input type="time" '
+                 'name="win_from" value="%s">'
+                 % esc(hotel["spot_window_start"])),
+           field(_("to"), '<input type="time" name="win_to" value="%s">'
+                 % esc(hotel["spot_window_end"])),
+           field(_("Daily summary to the GM at"), '<input type="time" '
+                 'name="day_report" value="%s">'
+                 % esc(hotel["day_report_time"]),
+                 _("Hotel time. The GM gets the day's summary under the "
+                   "bell and by e-mail.")),
+           field(_("Daily reports without a night audit at"),
+                 '<input type="time" name="report_fallback" '
+                 'value="%s">' % esc(hotel["report_fallback_time"]),
+                 _("The next morning, hotel time. A closed night "
+                   "audit builds the day's reports at once; this is "
+                   "the time they are built when no audit was "
+                   "closed.")), esc(_("Save"))),
+        _("Hotel operations settings"),
+        _("Owner and system administrator only"))
+
+
+def act_settings_hotel(req):
+    try:
+        hid = int(req.f("hotel"))
+    except ValueError:
+        raise ValueError(_("Choose a hotel."))
+    if req.conn.execute("SELECT 1 FROM hotels WHERE id=?",
+                        (hid,)).fetchone() is None:
+        raise ValueError(_("Choose a hotel."))
+    tz = req.f("tz")
+    if not clock.valid_tz(tz):
+        raise ValueError("unknown time zone")
     spots = int(req.f("spots") or 2)
     if not 0 <= spots <= 10:
         raise ValueError(_("Spot checks per day must be 0-10."))
@@ -796,12 +813,15 @@ def act_settings_hotel(req):
         raise ValueError(_("Enter the time as HH:MM."))
     req.conn.execute(
         "UPDATE hotels SET spot_checks_per_day=?, spot_window_start=?, "
-        "spot_window_end=?, day_report_time=?, report_fallback_time=? "
-        "WHERE id=?",
-        (spots, w_from[:5], w_to[:5], rep, fallback, acc["hotel_id"]))
+        "spot_window_end=?, day_report_time=?, report_fallback_time=?, "
+        "timezone=? WHERE id=?",
+        (spots, w_from[:5], w_to[:5], rep, fallback, tz, hid))
     req.conn.commit()
-    req.audit("hotel_settings")
-    raise Redirect("/settings", ("ok", _("Saved.")))
+    req.audit("hotel_settings", target=hid)
+    back = req.f("back")
+    if not back.startswith(("/admin/hotels", "/operator/hotel/")):
+        back = "/admin/hotels/%d" % hid
+    raise Redirect(back, ("ok", _("Saved.")))
 
 
 def act_standard_add(req):
@@ -1379,6 +1399,7 @@ def hotel_settings_html(req, h, chains):
            field(_("to"), '<input type="date" name="to" required>'),
            esc(_("Set GM vacation")),
            _pms_block(req, h["id"], "/admin/hotels/%d" % h["id"]))
+        + hotel_ops_form(req, h, "/admin/hotels/%d" % h["id"])
         + _hierarchy_body(req, h["id"], "/admin/hotels"))
 
 
@@ -1702,7 +1723,7 @@ def page_operator(req):
             (esc(_("Server time (UTC)")), esc(clock.iso()[11:16]),
              esc(clock.iso()[:10]))])
     tools = ('<div class="q-actions">%s <a class="btn small" href="/operator/'
-             'bundle">%s</a> <a class="btn small" href="/operator/mail">%s</a>'
+             'bundle">%s</a> <a class="btn small" href="/operator/outbox">%s</a>'
              '</div><form method="get" action="/operator/request" class="mt" '
              'style="display:flex;gap:10px;align-items:end">%s<button '
              'class="btn navy" type="submit">%s</button></form>'
@@ -1888,6 +1909,8 @@ def page_operator_hotel(req):
                 [esc(a["at"][:16]), esc(a["full_name"] or "—"),
                  esc(a["action"]), esc(a["target"])] for a in snap["audit"]]),
                 _("Audit log")) +
+            (hotel_ops_form(req, h, "/operator/hotel/%d" % hid)
+             if roles_mod.has_cap(req.account, "platform.tech") else "") +
             card(table([_("Who"), _("Action"), _("Room"), _("Details")], [
                 [esc(j["full_name"]), esc(j["action"]),
                  esc(j["room_number"]), esc(j["details"])]
@@ -2144,7 +2167,7 @@ def register(app):
     app.add(P, "/staff/details", "HOTEL:staff.manage", act_staff_details)
     app.add(G, "/settings", ("settings.view", "standards.manage"),
             page_settings)
-    app.add(P, "/settings/hotel", "HOTEL:settings.manage",
+    app.add(P, "/admin/hotels/ops", ("hotels.manage", "platform.tech"),
             act_settings_hotel)
     app.add(P, "/settings/hierarchy", "HOTEL:settings.manage",
             act_hierarchy)
@@ -2209,7 +2232,8 @@ def register(app):
     app.add(P, "/operator/backup", "platform.tech", act_operator_backup)
     app.add(P, "/operator/cleanup", "platform.tech", act_operator_cleanup)
     app.add(G, "/operator/bundle", "platform.tech", operator_bundle)
-    app.add(G, "/operator/mail", "platform.tech", page_operator_mail)
+    # the product's sending queue (the mail server page is /operator/mail)
+    app.add(G, "/operator/outbox", "platform.tech", page_operator_mail)
     app.add(G, "/operator/hotels", "platform.view_hotels",
             page_operator_hotels)
     app.add(G, r"/operator/hotel/(?P<id>\d+)", "platform.view_hotels",

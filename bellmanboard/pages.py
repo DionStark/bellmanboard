@@ -307,8 +307,7 @@ WB_CSS = (
     "white-space:nowrap}.wb-acts>*{margin-left:4px}.wb-save{position:sticky;"
     "bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;"
     "background:var(--panel);padding:10px 12px;margin-top:10px;border:1px "
-    "solid var(--line);border-radius:12px;box-shadow:0 -6px 18px rgba(13,"
-    "33,73,.08)}"
+    "solid var(--line);border-radius:12px}"
     "@media (max-width:640px){.wb-list thead{display:none}.wb-list tr{"
     "display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:8px 0;"
     "border-bottom:1px solid var(--line-soft)}.wb-list td{border:0;padding:"
@@ -649,7 +648,12 @@ DAY_CSS = (
     "checked),.dtile.k-stayover,.dtile.k-stayover_full{border-left-color:"
     "var(--violet)}.dtile:has(option[value=vacant_clean]:checked),"
     ".dtile.k-vacant_clean{border-left-color:var(--green)}"
-    ".dtile.work{background:var(--line-soft)}"
+    ".dtile.work{background:var(--line-soft);text-decoration:none;color:"
+    "inherit;cursor:pointer;transition:transform .1s,box-shadow .1s}"
+    "a.dtile.work:hover{transform:translateY(-1px);box-shadow:0 4px 14px "
+    "rgba(13,33,73,.15);outline:2px solid #2f5aa8}.dt-go{font-size:11.5px;"
+    "font-weight:600;color:var(--blue);margin-top:auto;opacity:0}"
+    "a.dtile.work:hover .dt-go,a.dtile.work:focus .dt-go{opacity:1}"
     ".dtile.work.st-ready{background:var(--green-bg)}.dtile.work.st-cleaning"
     "{background:var(--blue-bg)}.dtile.work.st-stayover{background:"
     "var(--violet-bg)}.dtile.work.st-dnd{background:var(--gray-bg)}"
@@ -662,10 +666,10 @@ DAY_CSS = (
     ".day-rooms:has(#dv-work:checked) .dfloor:not(.has-work),"
     ".day-rooms:has(#dv-edit:checked) .dtile.work,"
     ".day-rooms:has(#dv-edit:checked) .dfloor:not(.has-edit){display:none}"
-    ".dsave{position:sticky;bottom:12px;z-index:5;margin:14px 0 0;padding:"
+    ".dsave{margin:14px 0 0;padding:"
     "10px 12px;background:var(--panel);border:1px solid var(--line);"
     "border-radius:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:"
-    "center;box-shadow:0 -6px 18px rgba(13,33,73,.08)}.dsave .sub{flex:1;"
+    "center}.dsave .sub{flex:1;"
     "min-width:160px}"
     ".dfold{padding:14px 18px;margin-top:14px}.dfold>summary{cursor:pointer;"
     "font-weight:700;list-style:none}.dfold>summary .sub{font-weight:500;"
@@ -744,10 +748,17 @@ def _day_rooms_table(req, day, board):
             for key in keys:
                 fl[key] += 1
                 n[key] += 1
+        # a room already in work opens its card, where its marks, person
+        # and status are changed (owner, 13.12: "clicking does nothing")
+        tag = ('a href="/rooms/%d?date=%s" title="%s"' % (
+            cur["id"], esc(day), esc(_("Open the room card to change it")))
+            if locked else "div")
         fl["tiles"].append(
-            '<div class="dtile %s"><div class="dt-top"><span class="dt-num">'
-            '%s</span>%s</div>%s<div class="dt-flags">%s</div></div>' % (
-                cls, esc(room["number"]), top, kind_html, flags))
+            '<%s class="dtile %s"><div class="dt-top"><span class="dt-num">'
+            '%s</span>%s</div>%s<div class="dt-flags">%s</div>%s</%s>' % (
+                tag, cls, esc(room["number"]), top, kind_html, flags,
+                '<span class="dt-go">%s ›</span>' % esc(_("Open"))
+                if locked else "", "a" if locked else "div"))
     blocks = []
     for where in order:
         fl = floors[where]
@@ -765,11 +776,14 @@ def _day_rooms_table(req, day, board):
              ("edit", _("Can change"), n["edit"]),
              ("work", _("In work"), n["work"]),
              ("free", _("Not today"), n["free"]))
-    bar = '<div class="dbar" role="group" aria-label="%s">%s</div>' % (
+    bar = ('<div class="dbar" role="group" aria-label="%s">%s<span class="sp">'
+           '</span><button class="btn gold small" type="submit">%s</button>'
+           '</div>') % (
         esc(_("Show")), "".join(
             '<label><input type="radio" name="view" id="dv-%s" value="%s"%s>'
             '%s · %d</label>' % (k, k, " checked" if k == "all" else "",
-                                 esc(lab), cnt) for k, lab, cnt in views))
+                                 esc(lab), cnt) for k, lab, cnt in views),
+        esc(_("Save the day")))
     return card(
         '<form method="post" action="/day/manual" class="day-rooms">%s'
         '<input type="hidden" name="date" value="%s">%s%s<div class="dsave">'

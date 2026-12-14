@@ -269,7 +269,7 @@ class IntegrationsOpsTest(unittest.TestCase):
                  "/history", "/staff", "/payroll", "/room-stock",
                  "/settings", "/profile", "/admin/hotels",
                  "/admin/operators", "/operator", "/operator/errors",
-                 "/operator/hotels", "/operator/audit", "/operator/mail",
+                 "/operator/hotels", "/operator/audit", "/operator/outbox",
                  "/stats/person/%d" % self.ids["maria"],
                  "/operator/hotel/%d" % self.ids["hotel"], "/nope"]
         for key in ("gm", "agm", "om", "rdm", "fom", "ehk", "hks", "fos",
