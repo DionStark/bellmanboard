@@ -75,10 +75,13 @@ def page_rooms(req):
     counts = {k: 0 for k, *_r in TILE_ORDER}
     for r in rows:
         counts[display_state(r)[0]] += 1
+    # the counters are the filter too (owner, 13.12: one control, not two)
     tiles = "".join(
-        '<div class="card status-tile %s"><div class="n">%d</div>'
-        '<div class="l">%s</div><div class="d">%s</div></div>'
-        % (cls, counts[k], esc(_(label)), esc(_(desc)))
+        '<a class="card status-tile %s%s" href="/rooms?date=%s&amp;b=%s&amp;'
+        's=%s"><div class="n">%d</div><div class="l">%s</div><div class="d">'
+        '%s</div></a>' % (cls, " on" if s_filter == k else "", esc(day),
+                          esc(b_filter), "all" if s_filter == k else k,
+                          counts[k], esc(_(label)), esc(_(desc)))
         for k, label, desc, cls in TILE_ORDER)
     buildings = sorted({r["building"] or "" for r in rows})
     bseg = seg("/rooms", "b", [("all", _("All buildings"))] + [
@@ -86,9 +89,9 @@ def page_rooms(req):
                          sum(1 for r in rows if (r["building"] or "") == b)))
         for b in buildings], b_filter, {"date": day, "s": s_filter}) \
         if len(buildings) > 1 else ""
-    sseg = seg("/rooms", "s", [("all", _("All statuses"))] + [
-        (k, _(label)) for k, label, _d, _c in TILE_ORDER], s_filter,
-        {"date": day, "b": b_filter})
+    sseg = ('<a class="btn small" href="/rooms?date=%s&amp;b=%s">%s</a>' % (
+        esc(day), esc(b_filter), esc(_("Show all"))) if s_filter != "all"
+        else "")
     shown = [r for r in rows
              if (b_filter == "all" or (r["building"] or "") == b_filter)
              and (s_filter == "all" or display_state(r)[0] == s_filter)]
@@ -130,13 +133,20 @@ def page_rooms(req):
         actions = ('<a class="btn" href="/rooms/tv" target="bellman-tv" '
                    'rel="noopener">%s</a>' % esc(_("Open on a second "
                                                     "screen")))
+    if roles_mod.has_cap(acc, "day.manage"):
+        actions = ('<a class="btn gold" href="/day?date=%s">%s</a>' % (
+            esc(day), esc(_("Plan the day")))) + actions
     if day == req.today():
         actions = ('<span class="updated-stamp">%s · <a href="/rooms">%s'
                    '</a></span>' % (esc(_("Updated %s") % clock.hotel_now(
                        req.conn, acc["hotel_id"]).strftime("%H:%M")),
                        esc(_("refresh")))) + actions
     attention = _attention(req) if day == req.today() else ""
-    return req.page(_("Rooms"), attention + _date_form("/rooms", day) +
+    return req.page(_("Rooms"), '<style>a.status-tile{text-decoration:none;'
+                    'color:inherit;transition:transform .1s}a.status-tile:'
+                    'hover{transform:translateY(-2px)}a.status-tile.on{'
+                    'outline:2px solid #2f5aa8;outline-offset:1px}</style>'
+                    + attention + _date_form("/rooms", day) +
                     '<div class="grid grid-6 mt">%s</div>' % tiles + board
                     + manage, subtitle="%s · %s" % (acc["hotel_name"], day),
                     head_actions=actions)
@@ -531,7 +541,7 @@ def page_day(req):
     laundry = ""
     if roles_mod.has_cap(acc, "laundry.view"):
         laundry = _laundry_block(req, day)
-    return req.page(_("Day"), '<style>%s</style>' % DAY_CSS
+    return req.page(_("Plan the day"), '<style>%s</style>' % DAY_CSS
                     + _date_form("/day", day) + summary + manual
                     + upload + laundry, subtitle="%s · %s" % (
                         hotel["name"], human_dates(day)))

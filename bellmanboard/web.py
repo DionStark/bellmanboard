@@ -655,7 +655,7 @@ def esc(value):
 # (path, label, capability, etalon icon key, section)
 NAV = [
     ("/rooms", "Rooms", "rooms.view", "fom-rooms", "Operations"),
-    ("/day", "Day", "day.manage", "fom-today", "Operations"),
+    ("/day", "Plan the day", "day.manage", "fom-today", "Operations"),
     ("/plans", "Plans", "rooms.assign", "fom-today", "Operations"),
     ("/hk-setup", "Housekeeping", "laundry.manage", "fom-handover",
      "Operations"),
@@ -767,10 +767,11 @@ NAV_GROUPS = [
     # happens today, the rooms, proof of the work, repairs, what a shift
     # leaves for the next -- then stock and people, then the numbers,
     # then the setup.  The first four stay the phone's bottom bar.
-    ("Today", "fom-today", ["/day", "/plans", "/guest-requests",
-                            "/alerts", "/announcements"]),
-    ("Rooms", "fom-rooms", ["/rooms", "/floorplan", "/hk-setup",
-                            "/lost-found"]),
+    # owner, 13.12: Today and Rooms were half the same page -- one
+    # section now: the live board first, planning the day next to it
+    ("Today", "fom-today", ["/rooms", "/day", "/floorplan",
+                            "/guest-requests", "/alerts", "/announcements",
+                            "/plans", "/hk-setup", "/lost-found"]),
     # owner, 09.12: housekeepers' photos must be easy to find; checks
     # and photo remarks are the same kind of thing -- proof of the work
     ("Photos", "fom-evidence", ["/photos", "/room-inspections",
@@ -801,7 +802,7 @@ NAV_GROUPS = [
 
 # the sidebar's quiet headings: which zone each section sits in
 NAV_ZONES = {
-    "Today": "Work now", "Rooms": "Work now", "Photos": "Work now",
+    "Today": "Work now", "Photos": "Work now",
     "Repairs": "Work now", "Shift log": "Work now",
     "Stock": "Supplies and people", "People": "Supplies and people",
     "Statistics": "Analysis", "Reports": "Analysis",

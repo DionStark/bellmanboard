@@ -2456,6 +2456,8 @@ FR_EXTRA.update({
     'Owner and system administrator only': 'Propriétaire et administrateur système uniquement',
     'Sending queue': "File d'envoi",
     'Open the room card to change it': 'Ouvrir la fiche de la chambre pour la modifier',
+    'Plan the day': 'Planifier la journée',
+    'Show all': 'Tout afficher',
     "Phone and hourly rate": "Téléphone et taux horaire",
     "New temporary password": "Nouveau mot de passe temporaire",
     "Shift log": "Journal du quart", "Work now": "Travail du jour",
