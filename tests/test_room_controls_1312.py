@@ -110,6 +110,15 @@ class RoomControlsTest(unittest.TestCase):
         room, mode = hk.current(self.conn, maria)
         self.assertEqual((room["id"], mode), (target, "next"))
 
+    def test_controls_open_on_the_board_itself(self):
+        st, html, _h, _d = self.c.request("GET", "/rooms")
+        self.assertIn("room=%d" % self.dr, html)         # tile opens here
+        st, html, _h, _d = self.c.request("GET", "/rooms?room=%d" % self.dr)
+        self.assertEqual(st, 200)
+        self.assertIn('id="rc"', html)
+        self.assertIn("/rooms/rush", html)
+        self.assertIn("Room 102", html)
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services

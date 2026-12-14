@@ -2517,6 +2517,7 @@ FR_EXTRA.update({
     'Give, with priority': 'Confier, en priorité',
     'The room stays hers (the system will not move it); she gets a notification.': 'La chambre reste à elle (le système ne la déplace pas) ; elle reçoit une notification.',
     'Without priority. "Back to the system" takes the room away from her; the system plans it again.': 'Sans priorité. « Rendre au système » lui retire la chambre ; le système la replanifie.',
+    'Photos, repairs, history': 'Photos, réparations, historique',
     "Phone and hourly rate": "Téléphone et taux horaire",
     "New temporary password": "Nouveau mot de passe temporaire",
     "Shift log": "Journal du quart", "Work now": "Travail du jour",

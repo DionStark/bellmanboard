@@ -4,6 +4,7 @@ rules."""
 import json
 import os
 from datetime import date as date_cls
+from urllib.parse import urlencode
 
 from . import clock, modules, payroll, pms, reports, services, stats
 from .charts import _MONTHS
@@ -96,6 +97,29 @@ def page_rooms(req):
              if (b_filter == "all" or (r["building"] or "") == b_filter)
              and (s_filter == "all" or display_state(r)[0] == s_filter)]
     sees_time = roles_mod.sees_timers(acc)
+    can_change = any(roles_mod.has_cap(acc, c) for c in (
+        "rooms.status", "dnd.manage", "rooms.assign", "day.manage"))
+    try:
+        picked = int(req.query.get("room", "0"))
+    except ValueError:
+        picked = 0
+    drawer = ""
+    sel = next((r for r in rows if r["id"] == picked), None)
+    if sel is not None and can_change:
+        from .mobilepages import _room_controls
+        close = "/rooms?%s" % esc(urlencode({"date": day, "b": b_filter,
+                                             "s": s_filter}))
+        st_, lab_, col_ = display_state(sel)
+        drawer = _room_controls(
+            req, sel, day, back="/rooms?" + urlencode({
+                "date": day, "b": b_filter, "s": s_filter,
+                "room": sel["id"]}), title=_("Room %s") % sel["number"] + " · " + lab_
+            + " · " + (sel["assignee_name"] or _("Unassigned")),
+            extra='<div class="rc-g"><b></b><div class="rc-b"><a class="btn '
+            'small" href="/rooms/%d?date=%s">%s</a><a class="btn small" '
+            'href="%s">%s</a></div></div>' % (
+                sel["id"], esc(day), esc(_("Photos, repairs, history")),
+                close, esc(_("Close"))))
     grid = []
     for r in shown:
         state, label, _c = display_state(r)
@@ -112,11 +136,22 @@ def page_rooms(req):
             flags.append("⚑")
         if r["occupied"]:
             flags.append("OCC")
+        if r["priority"] and r["status"] == "pending":
+            flags.append("↑")
+        if r["dnd"]:
+            flags.append("DND")
+        # a manager's click opens the room's controls right here on the
+        # board, not on another page (owner, 13.12: "no running between
+        # tabs for what I do many times a day")
+        href = ("/rooms?%s#rc" % esc(urlencode({
+            "date": day, "b": b_filter, "s": s_filter, "room": r["id"]}))
+            if can_change else "/rooms/%d" % r["id"])
         grid.append(
-            '<a class="room st-%s" href="/rooms/%d"><div class="rn">%s %s'
+            '<a class="room st-%s%s" href="%s"><div class="rn">%s %s'
             '</div><div class="rs">%s%s</div><div '
             'class="rb">%s</div>%s</a>'
-            % (state, r["id"], esc(r["number"]), esc(" ".join(flags)),
+            % (state, " picked" if r["id"] == picked else "", href,
+               esc(r["number"]), esc(" ".join(flags)),
                status_icon(state), esc(label), esc(bottom), timer))
     count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
     if roles_mod.has_cap(acc, "rooms.status") or \
@@ -125,8 +160,11 @@ def page_rooms(req):
                                  "priority or housekeeper")
     board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
-             '<div class="card card-pad"><div class="room-grid">%s</div>'
-             '</div>' % (bseg, sseg, esc(count_label), "".join(grid) or
+             '<div class="%s">%s<div class="card card-pad"><div class="room-'
+             'grid">%s</div></div></div>' % (
+                 bseg, sseg, esc(count_label),
+                 "board-split" if drawer else "", drawer,
+                         "".join(grid) or
                          '<div class="empty-note" style="grid-column:1/-1">'
                          '%s <a href="/day">%s</a></div>' % (
                              esc(_("No rooms on this day yet.")),
@@ -162,7 +200,14 @@ def page_rooms(req):
     attention = _attention(req) if day == req.today() else ""
     return req.page(_("Rooms"), '<style>a.status-tile{text-decoration:none;'
                     'color:inherit;transition:transform .1s}a.status-tile:'
-                    'hover{transform:translateY(-2px)}a.status-tile.on{'
+                    'hover{transform:translateY(-2px)}.board-split{display:'
+                    'grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);'
+                    'gap:14px;align-items:start}.board-split>.rc{order:2;'
+                    'margin:0}.board-split .rc-g{grid-template-columns:1fr;'
+                    'gap:6px}@media (max-width:1100px){.board-split{'
+                    'grid-template-columns:1fr}.board-split>.rc{order:0}}'
+                    '.room.picked{outline:'
+                    '3px solid #2f5aa8;outline-offset:2px}a.status-tile.on{'
                     'outline:2px solid #2f5aa8;outline-offset:1px}.mgr-tools'
                     '{display:grid;grid-template-columns:repeat(auto-fit,'
                     'minmax(200px,1fr));gap:8px;margin:0 0 14px}.mgr-tools a'

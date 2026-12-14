@@ -1288,3 +1288,11 @@ and 320.
   a housekeeper to help on that room. The plans page shows today's
   trainers with a link to assign one. "Plans" is now called
   "Housekeepers' plans" and sits right after Rooms.
+- Owner, 13.12 late: what a manager does many times a day happens on
+  the board itself. A click on a room opens its controls beside the
+  board (status, DND, guests in, urgent, priority, hold, clean after,
+  give to a housekeeper next or right now, back to the system, send
+  help, type); every action returns to the same board with the same
+  room open. "Give, with priority" pins the room to the person, puts it
+  first and, with "right now", pauses her current room (it resumes
+  after); she gets a notification.

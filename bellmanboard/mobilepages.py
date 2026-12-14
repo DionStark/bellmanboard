@@ -791,12 +791,12 @@ RC_CSS = (
     "@media (max-width:640px){.rc-g{grid-template-columns:1fr;gap:6px}}")
 
 
-def _room_controls(req, r, day):
+def _room_controls(req, r, day, title=None, extra="", back=None):
     """Everything a manager changes on one room, in one place (owner,
     13.12: "how does a manager set DND or raise the priority?")."""
     from .web import post_button, options as opts
     acc, conn = req.account, req.conn
-    back = "/rooms/%d?date=%s" % (r["id"], day)
+    back = back or "/rooms/%d?date=%s" % (r["id"], day)
     groups = []
 
     def toggle(url, data, label_on, label_off, on):
@@ -918,13 +918,13 @@ def _room_controls(req, r, day):
                 esc(_("Save"))))))
     if not groups:
         return ""
-    return ('<style>%s</style><section class="rc"><h3>%s</h3><span class='
-            '"sub">%s</span>%s</section>' % (
-                RC_CSS, esc(_("Change this room")), esc(_(
+    return ('<style>%s</style><section class="rc" id="rc"><h3>%s</h3>'
+            '<span class="sub">%s</span>%s%s</section>' % (
+                RC_CSS, esc(title or _("Change this room")), esc(_(
                     "Every change works at once and is written in the day "
                     "log.")), "".join(
                     '<div class="rc-g"><b>%s</b><div class="rc-b">%s</div>'
-                    '</div>' % (esc(t), h) for t, h in groups)))
+                    '</div>' % (esc(t), h) for t, h in groups), extra))
 
 
 def panel_room_card(req):
