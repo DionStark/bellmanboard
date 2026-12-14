@@ -457,7 +457,11 @@ class PhoneScreensTest(unittest.TestCase):
             self.assertEqual(st, 200, path)
             self.assertIn("/photos/file/%d" % pid, body, path)
         st, body, _h, _d = gm.request("GET", "/rooms")
-        self.assertIn('href="/rooms/%d"' % room["id"], body)
+        # a manager's click opens the room beside the board (13.12),
+        # with a link from there to its full card and photos
+        self.assertIn("room=%d" % room["id"], body)
+        st, body, _h, _d = gm.request("GET", "/rooms?room=%d" % room["id"])
+        self.assertIn('href="/rooms/%d?date=' % room["id"], body)
 
     def test_remark_through_the_phone_form(self):
         c = self.client("ehk@test.example")

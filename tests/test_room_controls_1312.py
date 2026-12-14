@@ -119,6 +119,29 @@ class RoomControlsTest(unittest.TestCase):
         self.assertIn("/rooms/rush", html)
         self.assertIn("Room 102", html)
 
+    def test_housekeeper_dnd_on_a_stayover_door(self):
+        """Owner, 13.12: she sees the DND sign on a stayover, presses DND
+        in her app and goes on; the board then says DND by itself."""
+        from helpers import acct
+        from bellmanboard import hk, services
+        from bellmanboard.pages import display_state
+        gm = acct(self.conn, self.ids["gm"])
+        maria = acct(self.conn, self.ids["maria"])
+        hk.start_shift(self.conn, maria, "rooms")
+        day = services.today(self.conn, gm)
+        so = next(r for r in services.day_board(self.conn, gm, day)
+                  if r["kind"] in hk.STAYOVER_KINDS)
+        hk.rush_room(self.conn, gm, so["id"], self.ids["maria"])
+        cur, _m = hk.current(self.conn, maria)
+        self.assertEqual(cur["id"], so["id"])
+        self.assertEqual(hk.door_button(cur), "dnd")
+        hk.mark_dnd(self.conn, maria, so["id"])
+        after = next(r for r in services.day_board(self.conn, gm, day)
+                     if r["id"] == so["id"])
+        self.assertEqual(display_state(after)[0], "dnd")
+        nxt, _m = hk.current(self.conn, maria)
+        self.assertTrue(nxt is None or nxt["id"] != so["id"])
+
     def test_housekeeper_cannot_set_status(self):
         from helpers import acct
         from bellmanboard import services
