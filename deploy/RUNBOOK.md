@@ -250,6 +250,16 @@ Run by hand: `sudo -u bellman /opt/bellmanboard/app/deploy/update.sh`.
 5. Mail app settings: IMAP `mail.bellmanboard.com` 993 SSL; SMTP 465 SSL or
    587 STARTTLS; user name = full address.
 
+The panel writes only the mail folder (systemd drop-in
+`/etc/systemd/system/bellmanboard.service.d/mail.conf`) and never uses
+sudo: after a mailbox change it touches `/etc/bellmanboard-mail/reload`
+and `bellmanboard-mail-reload.path` (root) runs `postfix reload`.
+Check: `systemctl status bellmanboard-mail-reload.path`,
+`systemctl show bellmanboard -p ReadWritePaths`.
+
+**Server installed before 13.12 evening:** run `setup-mail.sh` once more
+— it adds the drop-in and the path unit and removes the old sudoers line.
+
 A server move must carry `/var/vmail` (the mail itself) and
 `/etc/bellmanboard-mail` (mailboxes, DKIM key); then run setup-mail.sh on
 the new server and change the A record, PTR and SPF to the new IP.

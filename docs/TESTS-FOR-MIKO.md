@@ -267,3 +267,17 @@ Do not change the real domain records during other tests.
    Delete a test box: login stops working.
 7. The product's own emails (reports, password reset) arrive from
    no-reply@bellmanboard.com.
+
+### Re-check after the fixes of 13.12 evening
+
+1. `git pull` (or wait for the update), then
+   `sudo bash /opt/bellmanboard/app/deploy/mail/setup-mail.sh` again.
+2. `systemctl show bellmanboard -p ReadWritePaths` lists
+   `/opt/bellmanboard/data` and `/etc/bellmanboard-mail`;
+   `systemctl is-active bellmanboard-mail-reload.path` says active.
+3. Page: create a mailbox → green message, it is in the list; delete it →
+   gone. `journalctl -u bellmanboard-mail-reload -n 5` shows a reload
+   after each.
+4. Page → Service: ports 465 and 993 green (press "Check again").
+5. Owner and Operator open the page; GM and housekeeper get 403/404, as
+   before.

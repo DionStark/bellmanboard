@@ -1,0 +1,12 @@
+# The panel writes a time into /etc/bellmanboard-mail/reload after a
+# mailbox change; this unit (root) then reloads Postfix.  No sudo for the
+# panel: it runs with NoNewPrivileges.
+[Unit]
+Description=Reload Postfix when the BellmanBoard panel changes a mailbox
+
+[Path]
+PathChanged=/etc/bellmanboard-mail/reload
+Unit=bellmanboard-mail-reload.service
+
+[Install]
+WantedBy=multi-user.target

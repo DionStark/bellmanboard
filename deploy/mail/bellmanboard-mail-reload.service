@@ -1,0 +1,6 @@
+[Unit]
+Description=Reload Postfix after a BellmanBoard mailbox change
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/postfix reload

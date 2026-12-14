@@ -31,6 +31,7 @@ import socket
 import ssl
 import string
 import subprocess
+import time
 from datetime import datetime, timezone
 
 from . import clock, dnsquery
@@ -157,17 +158,38 @@ def _sync_maps(cfg, conn):
             for n in SERVICE_ALIASES] if svc else [])
 
 
-def reload_postfix(runner=None):
-    """Postfix reads its address tables at start: ask it to reload (the
-    sudoers line from setup-mail.sh allows exactly this).  Dovecot sees a
-    changed password file by itself."""
-    run = runner or subprocess.run
+RELOAD_FILE = "reload"
+
+
+def reload_postfix(runner=None, cfg=None):
+    """Postfix reads its address tables at start.  The panel runs with
+    NoNewPrivileges and a read-only system, so it cannot call sudo: it
+    writes a time into <mail dir>/reload, and the root-owned systemd path
+    unit bellmanboard-mail-reload.path runs `postfix reload` when that
+    file changes (setup-mail.sh installs it).  Dovecot sees a changed
+    password file by itself."""
+    cfg = cfg or config()
     try:
-        r = run(["sudo", "-n", "/usr/sbin/postfix", "reload"],
-                capture_output=True, text=True, timeout=20)
-        return r.returncode == 0
-    except (OSError, subprocess.SubprocessError):
+        _write(os.path.join(cfg["dir"], RELOAD_FILE),
+               ["%d" % time.time()])
+        return True
+    except OSError:
         return False
+
+
+def writable(cfg):
+    """Can the panel write the mail files?  False on a read-only mount
+    (the service's ProtectSystem) as much as on file modes."""
+    return all(os.access(os.path.join(cfg["dir"], f), os.W_OK)
+               for f in ("users", "mailboxes", "senders", "aliases"))
+
+
+def _need_writable(cfg):
+    if not writable(cfg):
+        raise MailError(
+            "The panel cannot write the mail files. System administrator: "
+            "run deploy/mail/setup-mail.sh again (it gives the panel write "
+            "access to the mail folder only), then restart bellmanboard.")
 
 
 def create_box(conn, cfg, actor, local, display_name, password, again,
@@ -177,6 +199,7 @@ def create_box(conn, cfg, actor, local, display_name, password, again,
         raise MailError("The mail service is not installed on this server.")
     address = address_of(cfg, local)
     check_password(password, again)
+    _need_writable(cfg)
     if conn.execute("SELECT 1 FROM mail_boxes WHERE address=? AND "
                     "deleted_at=''", (address,)).fetchone():
         raise MailError("This mailbox exists already.")
@@ -192,13 +215,14 @@ def create_box(conn, cfg, actor, local, display_name, password, again,
          actor["id"], clock.iso()))
     conn.commit()
     _sync_maps(cfg, conn)
-    return address, reload_postfix(runner)
+    return address, reload_postfix(runner, cfg)
 
 
 def reset_password(conn, cfg, actor, box_id, password, again):
     require(actor)
     box = _box(conn, box_id)
     check_password(password, again)
+    _need_writable(cfg)
     users = os.path.join(cfg["dir"], "users")
     lines = [ln for ln in _read(users)
              if not ln.startswith(box["address"] + ":")]
@@ -215,6 +239,7 @@ def delete_box(conn, cfg, actor, box_id, runner=None):
     if box["service"] and len(list_boxes(conn)) > 1:
         raise MailError("This mailbox receives postmaster@ and abuse@: "
                         "make another one the service mailbox first.")
+    _need_writable(cfg)
     users = os.path.join(cfg["dir"], "users")
     _write(users, [ln for ln in _read(users)
                    if not ln.startswith(box["address"] + ":")])
@@ -222,17 +247,18 @@ def delete_box(conn, cfg, actor, box_id, runner=None):
                  (clock.iso(), box["id"]))
     conn.commit()
     _sync_maps(cfg, conn)
-    return box["address"], reload_postfix(runner)
+    return box["address"], reload_postfix(runner, cfg)
 
 
 def make_service(conn, cfg, actor, box_id, runner=None):
     require(actor)
+    _need_writable(cfg)
     box = _box(conn, box_id)
     conn.execute("UPDATE mail_boxes SET service=0")
     conn.execute("UPDATE mail_boxes SET service=1 WHERE id=?", (box["id"],))
     conn.commit()
     _sync_maps(cfg, conn)
-    return box["address"], reload_postfix(runner)
+    return box["address"], reload_postfix(runner, cfg)
 
 
 def _box(conn, box_id):
@@ -419,10 +445,40 @@ def service_states(runner=None):
     return out
 
 
-def local_ports(connect=None):
+# 465 (SMTP) and 993 (IMAP) are encrypted from the first byte: a plain
+# connection waits for a greeting that never comes (Miko, live 13.12:
+# both were shown closed while they answered).  They are checked with a
+# TLS handshake, then the greeting inside it.
+TLS_PORTS = (465, 993)
+GREETING = {25: "220", 587: "220", 465: "220", 993: "* OK"}
+
+
+def _tls_connect(host, port, timeout):
+    """TLS handshake without judging the certificate (tls_state does
+    that), then the greeting."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw) as s:
+                s.settimeout(timeout)
+                banner = s.recv(200).decode("ascii", "replace")
+        return True, banner.strip()[:120]
+    except (OSError, ssl.SSLError) as exc:
+        return False, exc.__class__.__name__
+
+
+def local_ports(connect=None, tls_connect=None):
+    """{port: True when the service answers with its greeting}."""
     connect = connect or _connect
-    return {port: connect("127.0.0.1", port, 3)[0]
-            for port in (25, 465, 587, 993)}
+    tls_connect = tls_connect or _tls_connect
+    out = {}
+    for port in (25, 465, 587, 993):
+        ok, banner = (tls_connect if port in TLS_PORTS else connect)(
+            "127.0.0.1", port, 4)
+        out[port] = bool(ok and banner.startswith(GREETING[port]))
+    return out
 
 
 def tls_state(cfg, port=993, timeout=6):

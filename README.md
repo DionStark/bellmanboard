@@ -62,7 +62,7 @@ python3 -m unittest discover -s tests
 | `movepages.py` | server move: maintenance mode, export / import / verify, owner page `/operator/move` |
 | `mailserver.py`, `mailpages.py`, `dnsquery.py` | own mail for the domain: mailboxes, live DNS check (MX, SPF, DKIM, DMARC, PTR), port 25 / TLS checks, page `/operator/mail` (owner and system administrator only) |
 | `attention.py` | the folded "Needs attention now" block on the home pages |
-| `deploy/mail/` | `setup-mail.sh` (Postfix + Dovecot + OpenDKIM, run once as root) and the certificate sync timer |
+| `deploy/mail/` | `setup-mail.sh` (Postfix + Dovecot + OpenDKIM, run as root, safe to re-run), the certificate sync timer, the drop-in that lets the panel write only the mail folder, and the path unit that reloads Postfix after a mailbox change |
 
 Documents: `docs/DECISIONS.md` (owner decisions), `docs/ROLES.md`
 (who can do what), `docs/SECURITY.md`, `docs/PMS.md`,

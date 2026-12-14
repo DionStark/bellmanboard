@@ -45,6 +45,9 @@ for f in mailboxes senders aliases; do
   [ -f "$CONF/$f" ] || install -o bellman -g dovecot -m 0644 /dev/null "$CONF/$f"
 done
 [ -f "$CONF/users" ] || install -o bellman -g dovecot -m 0640 /dev/null "$CONF/users"
+[ -f "$CONF/reload" ] || install -o bellman -g bellman -m 0644 /dev/null "$CONF/reload"
+# files from an earlier run keep their owner: the panel must own them
+chown bellman "$CONF/mailboxes" "$CONF/senders" "$CONF/aliases" "$CONF/users" "$CONF/reload"
 install -d -o root -g root -m 0750 "$CONF/tls"
 if [ ! -f "$CONF/tls/fullchain.pem" ]; then
   # until the real certificate arrives (step 8) -- the panel says so
@@ -197,10 +200,17 @@ systemctl daemon-reload
 systemctl enable --now bellmanboard-mail-cert.timer
 /usr/local/sbin/bellmanboard-mail-cert "$HOST" || echo "(no certificate yet: set the A record of $HOST first, then it arrives by itself)"
 
-say "9. The panel may reload Postfix after a mailbox change"
-LINE="bellman ALL=(root) NOPASSWD: /usr/sbin/postfix reload"
-grep -qF "$LINE" /etc/sudoers.d/bellmanboard-mail 2>/dev/null || echo "$LINE" > /etc/sudoers.d/bellmanboard-mail
-chmod 440 /etc/sudoers.d/bellmanboard-mail && visudo -c >/dev/null
+say "9. The panel may write its mail folder, and Postfix reloads after a change"
+# The panel runs with ProtectSystem=strict and NoNewPrivileges: it gets
+# write access to $CONF only (a drop-in), and a root path unit reloads
+# Postfix when the panel touches $CONF/reload -- no sudo.
+install -d -m 0755 /etc/systemd/system/bellmanboard.service.d
+sed "s|/etc/bellmanboard-mail|$CONF|" $APP/app/deploy/mail/bellmanboard-mail.conf > /etc/systemd/system/bellmanboard.service.d/mail.conf
+sed "s|/etc/bellmanboard-mail|$CONF|" $APP/app/deploy/mail/bellmanboard-mail-reload.path > /etc/systemd/system/bellmanboard-mail-reload.path
+install -m 0644 $APP/app/deploy/mail/bellmanboard-mail-reload.service /etc/systemd/system/
+rm -f /etc/sudoers.d/bellmanboard-mail          # the earlier sudo way
+systemctl daemon-reload
+systemctl enable --now bellmanboard-mail-reload.path
 
 say "10. The product's own outgoing mail goes through this server"
 setenv() { if grep -qE "^$1=" "$ENVF"; then sed -i "s|^$1=.*|$1=$2|" "$ENVF"; else echo "$1=$2" >> "$ENVF"; fi; }

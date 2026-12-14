@@ -76,11 +76,22 @@ def _missing_steps(cfg, chk, boxes):
         steps.append((_("Not running: %s") % ", ".join(off), _(
             "System administrator: sudo systemctl restart %s; then look at "
             "journalctl -u %s.") % (" ".join(off), off[0])))
+    if not mailserver.writable(cfg):
+        steps.append((_("The panel cannot write the mail files in %s, so "
+                        "mailboxes cannot be created.") % cfg["dir"], _(
+            "System administrator: run deploy/mail/setup-mail.sh again (it "
+            "gives the panel write access to this folder only), then "
+            "sudo systemctl restart bellmanboard.")))
+    # checked from this server itself, so a firewall is never the cause
+    # here: a port that does not answer is a service not listening
     closed = [str(p) for p, ok in chk["ports"].items() if not ok]
     if closed:
-        steps.append((_("Ports not open here: %s") % ", ".join(closed), _(
-            "System administrator: check the services and the firewall "
-            "(ufw allow 25,465,587,993/tcp).")))
+        steps.append((_("No answer on this server on: %s") % ", ".join(
+            closed), _(
+            "System administrator: the mail service behind these ports is "
+            "not listening -- sudo ss -ltnp | grep -E ':(25|465|587|993) ', "
+            "then sudo systemctl restart postfix dovecot and look at "
+            "journalctl -u postfix -u dovecot.")))
     if chk["out25"]["state"] != "ok":
         steps.append((_("Outbound port 25 is blocked: this server cannot "
                         "hand mail to other mail servers."), _(
@@ -315,8 +326,9 @@ def _apps_card(cfg):
 def _done(req, msg, reloaded=True):
     if not reloaded:
         raise Redirect("/operator/mail", ("err", msg + " " + _(
-            "The mail server did not reload: ask the system administrator "
-            "to run sudo postfix reload.")))
+            "The mail server was not told to reload: the system "
+            "administrator runs sudo postfix reload, then checks "
+            "systemctl status bellmanboard-mail-reload.path.")))
     raise Redirect("/operator/mail", ("ok", msg))
 
 
@@ -357,8 +369,11 @@ def act_delete(req):
 
 
 def act_service(req):
-    address, ok = mailserver.make_service(req.conn, mailserver.config(),
-                                          req.account, req.f("id"))
+    try:
+        address, ok = mailserver.make_service(
+            req.conn, mailserver.config(), req.account, req.f("id"))
+    except mailserver.MailError as exc:
+        raise Redirect("/operator/mail", ("err", _(str(exc))))
     req.audit("mailbox_service", target=address)
     _done(req, _("postmaster@ and abuse@ now go to %s.") % address, ok)
 

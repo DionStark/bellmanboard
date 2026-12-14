@@ -1212,8 +1212,8 @@ and 320.
   services, ports, outbound port 25, PTR, TLS on the mail host and every DNS
   record live, and names the exact owner step for each missing piece.
 - The product outbox sends through this server (127.0.0.1:25).
-- The panel runs as `bellman`, never root; it may only run
-  `postfix reload` through one sudoers line.
+- The panel runs as `bellman`, never root (see the live fixes below for
+  how it tells Postfix to reload).
 
 ## Owner ask 13.12 — "Needs attention now" folds away
 
@@ -1239,3 +1239,23 @@ and 320.
   shift" and "I have read it and take the shift" record who and when
   (table handover_signoffs, schema 22). The night audit note is filed
   under its own topic and is important when it found a problem.
+
+
+## Miko's live acceptance 13.12 — two mail defects fixed (Issue #4)
+
+- **Creating a mailbox gave 500.** The panel service runs with
+  `ProtectSystem=strict` (read-only system, only its data folder
+  writable) and `NoNewPrivileges` (so its sudo line could never work).
+  Fix, narrow: `setup-mail.sh` installs a systemd drop-in
+  `bellmanboard.service.d/mail.conf` with `ReadWritePaths=` for the mail
+  folder only; file modes still apply (tls/ stays root-only). Postfix is
+  reloaded by a root path unit `bellmanboard-mail-reload.path` that
+  watches `<mail folder>/reload`, which the panel touches after a change.
+  The sudoers line is removed. If the folder is still not writable the
+  page names the step instead of failing.
+- **Ports 465 and 993 shown closed while open.** They are TLS from the
+  first byte; a plain connection waits for a greeting that never comes.
+  They are now checked with a TLS handshake and their greeting (465
+  `220`, 993 `* OK`); 25 and 587 as before. The check runs on the server
+  itself, so a firewall is never the cause: the firewall advice is gone,
+  the step now says the service is not listening and how to see it.

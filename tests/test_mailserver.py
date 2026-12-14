@@ -50,7 +50,7 @@ class MailServerTest(unittest.TestCase):
             "tls": {"state": "ok", "detail": "valid 80 more days"},
             "queue": 0}
         self.reload = mailserver.reload_postfix
-        mailserver.reload_postfix = lambda runner=None: True
+        mailserver.reload_postfix = lambda runner=None, cfg=None: True
         self.server, self.port = start_server(self.ids["_db"])
 
     def tearDown(self):
@@ -184,3 +184,112 @@ class MailServerTest(unittest.TestCase):
         self.assertEqual(open(os.path.join(self.dir, "users")).read(), "")
         self.assertEqual(open(os.path.join(self.dir, "mailboxes")).read(),
                          "")
+
+    # ---- Miko's live acceptance 13.12 (Issue #4)
+
+    def test_readonly_mail_folder_is_a_clear_message_not_500(self):
+        real = mailserver.writable
+        mailserver.writable = lambda cfg: False
+        try:
+            c = Client(self.port)
+            c.login("owner@test.example")
+            st, _t, _h, _d = c.post("/operator/mail/create", {
+                "local": "info", "name": "Info",
+                "password": "correct horse battery",
+                "again": "correct horse battery"})
+            self.assertEqual(st, 303)              # a message, not a 500
+            st, body, _h, _d = c.request("GET", "/operator/mail")
+            self.assertIn("cannot write the mail files", body)
+            self.assertIn("setup-mail.sh again", body)
+            self.assertIsNone(self.conn.execute(
+                "SELECT 1 FROM mail_boxes WHERE address LIKE 'info@%'"
+            ).fetchone())
+        finally:
+            mailserver.writable = real
+
+    def test_create_and_delete_tell_postfix_through_the_reload_file(self):
+        mailserver.reload_postfix = self.reload        # the real one
+        c = Client(self.port)
+        c.login("owner@test.example")
+        st, _t, _h, _d = c.post("/operator/mail/create", {
+            "local": "info", "name": "Info",
+            "password": "correct horse battery",
+            "again": "correct horse battery"})
+        self.assertEqual(st, 303)
+        stamp = os.path.join(self.dir, mailserver.RELOAD_FILE)
+        self.assertTrue(os.path.exists(stamp))
+        with open(os.path.join(self.dir, "mailboxes")) as fh:
+            self.assertIn("info@bellmanboard.com", fh.read())
+        bid = self.conn.execute("SELECT id FROM mail_boxes WHERE "
+                                "address='info@bellmanboard.com'"
+                                ).fetchone()[0]
+        os.remove(stamp)
+        st, _t, _h, _d = c.post("/operator/mail/delete",
+                                {"id": bid, "sure": "1"})
+        self.assertEqual(st, 303)
+        self.assertTrue(os.path.exists(stamp))
+        with open(os.path.join(self.dir, "users")) as fh:
+            self.assertNotIn("info@", fh.read())
+        with open(mailserver.__file__) as fh:      # no sudo: NoNewPrivileges
+            self.assertNotIn('"sudo"', fh.read())
+
+    def test_tls_ports_checked_with_a_handshake(self):
+        plain_asked = []
+
+        def plain(host, port, timeout):
+            plain_asked.append(port)
+            return True, "220 mail.bellmanboard.com ESMTP"
+
+        def tls(host, port, timeout):
+            return True, {465: "220 mail ESMTP",
+                          993: "* OK [CAPABILITY IMAP4rev1] ready"}[port]
+        got = mailserver.local_ports(plain, tls)
+        self.assertEqual(got, {25: True, 465: True, 587: True, 993: True})
+        self.assertEqual(sorted(plain_asked), [25, 587])
+
+    def test_real_tls_listener_answers(self):
+        import shutil
+        import socket
+        import ssl
+        import subprocess
+        import threading
+        if not shutil.which("openssl"):
+            self.skipTest("openssl not installed")
+        key = os.path.join(self.dir, "k.pem")
+        crt = os.path.join(self.dir, "c.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+                        "-nodes", "-keyout", key, "-out", crt, "-days", "1",
+                        "-subj", "/CN=mail.test"], check=True,
+                       capture_output=True)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(crt, key)
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _a = srv.accept()
+            with ctx.wrap_socket(conn, server_side=True) as s:
+                s.sendall(b"* OK ready\r\n")
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        ok, banner = mailserver._tls_connect("127.0.0.1", port, 5)
+        t.join(5)
+        srv.close()
+        self.assertTrue(ok)
+        self.assertTrue(banner.startswith("* OK"))
+        # a plain connection would have waited for nothing: the old bug
+        self.assertNotEqual(mailserver._connect, mailserver._tls_connect)
+
+    def test_closed_port_hint_has_no_firewall_advice(self):
+        key = (self.cfg["domain"], self.cfg["host"], self.cfg["ip"],
+               self.cfg["dir"])
+        mailpages._CACHE[key]["ports"] = {25: True, 465: False, 587: True,
+                                          993: False}
+        c = Client(self.port)
+        c.login("operator@test.example")
+        st, body, _h, _d = c.request("GET", "/operator/mail")
+        self.assertIn("465, 993", body)
+        self.assertNotIn("ufw", body)
+        self.assertNotIn("firewall", body.lower())
