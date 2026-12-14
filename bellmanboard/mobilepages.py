@@ -816,7 +816,9 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
             '<span class="sub">%s</span>' % esc(_(
                 "Set by hand; the day log keeps who and when."))))))
     marks = []
-    if _can(acc, "dnd.manage") and r["status"] != "done":
+    # always offered, ready rooms included: the sign can go up at any
+    # time (owner, 13.12: "where is the DND button?" on a ready room)
+    if _can(acc, "dnd.manage"):
         marks.append(toggle("/rooms/flag", {"id": r["id"], "flag": "dnd",
                                             "value": "0" if r["dnd"]
                                             else "1"},
@@ -832,6 +834,13 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
             _("Urgent — switch off"), _("Urgent"), r["urgent"]))
     if marks:
         groups.append((_("Marks"), "".join(marks)))
+    if r["status"] != "pending" and (_can(acc, "rooms.status") or
+                                     _can(acc, "rooms.assign")):
+        groups.append((_("Cleaning order"), '<span class="sub">%s</span>' %
+                       esc(_("The room is ready or being cleaned. Press "
+                             "\"To clean\" above to send it back to "
+                             "cleaning; then the order, the housekeeper "
+                             "and priority can be set here."))))
     if _can(acc, "rooms.status") and r["status"] == "pending":
         order = [
             toggle("/rooms/priority", {"id": r["id"], "on": "0" if

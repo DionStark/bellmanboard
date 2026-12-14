@@ -46,6 +46,8 @@ class RoomControlsTest(unittest.TestCase):
         self.assertEqual(self.c.post("/rooms/status", {
             "id": self.dr, "status": "done"})[0], 303)
         self.assertEqual(self.row()["status"], "done")
+        st, html, _h, _d = self.c.request("GET", "/rooms?room=%d" % self.dr)
+        self.assertIn('name="flag" value="dnd"', html)     # DND on a ready room
         self.assertEqual(self.c.post("/rooms/status", {
             "id": self.dr, "status": "pending"})[0], 303)
         self.assertEqual(self.row()["status"], "pending")

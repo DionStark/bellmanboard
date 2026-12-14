@@ -2518,6 +2518,7 @@ FR_EXTRA.update({
     'The room stays hers (the system will not move it); she gets a notification.': 'La chambre reste à elle (le système ne la déplace pas) ; elle reçoit une notification.',
     'Without priority. "Back to the system" takes the room away from her; the system plans it again.': 'Sans priorité. « Rendre au système » lui retire la chambre ; le système la replanifie.',
     'Photos, repairs, history': 'Photos, réparations, historique',
+    'The room is ready or being cleaned. Press "To clean" above to send it back to cleaning; then the order, the housekeeper and priority can be set here.': "La chambre est prête ou en cours de nettoyage. Appuyez sur « À nettoyer » ci-dessus pour la renvoyer au nettoyage ; l'ordre, la femme de chambre et la priorité se règlent alors ici.",
     "Phone and hourly rate": "Téléphone et taux horaire",
     "New temporary password": "Nouveau mot de passe temporaire",
     "Shift log": "Journal du quart", "Work now": "Travail du jour",
