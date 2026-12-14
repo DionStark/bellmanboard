@@ -1923,7 +1923,16 @@ def page_reports(req):
                     "btn small navy" if r in assigned else "btn small")
                 for r in enabled)
             mapping = table([_("Row"), _("Filled with")], [
-                [esc(row["label"]), (
+                [esc(row["label"]) + (
+                    ' <span class="sub">· %s</span>' % esc(_("cell %s") % row[
+                        "cell"]) if row.get("cell") else "") + (
+                    ' %s' % pill(_("the date"), "blue") if row.get("fill")
+                    == "date" else "") + (
+                    ' %s' % pill(_("not kept in BellmanBoard (money, "
+                                   "reservations) — stays as you fill it"),
+                                 "gray") if row.get("outside") else "") + (
+                    ' %s' % pill(_("your formula — Excel counts it"),
+                                 "gray") if row.get("formula") else ""), (
                     '<form method="post" action="/reports/map" class="inline">'
                     '%s<input type="hidden" name="id" value="%d"><input '
                     'type="hidden" name="row" value="%d"><select name="metric">'

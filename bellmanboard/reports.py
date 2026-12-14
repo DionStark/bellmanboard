@@ -22,46 +22,94 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 
 from . import clock, mailer, roles as roles_mod, services, stats, xlsxio
 
 NO_DATA = "no data"
 
+# What a line of a hotel's own report is about, by its words (13.12:
+# End of Day, House Status, housekeeping reports).  The most specific
+# words first; short words (OOO, DND, VC) only as whole words.
 KEYWORDS = [
+    ("occupancy_pct_end", ("occupancy", "occ %", "occ%", "% occupied")),
+    ("rooms_vacant_clean_end", ("vacant clean", "vacant ready",
+                                "clean vacant", "ready vacant", "vc",
+                                "vacant & clean", "vacant and clean")),
+    ("rooms_dirty_end", ("vacant dirty", "dirty", "not ready", "vd",
+                         "to be cleaned", "rooms to clean")),
+    ("rooms_out_of_order_end", ("out of order", "out-of-order", "ooo",
+                                "out of service", "oos", "blocked room")),
+    ("dnd_rooms", ("do not disturb", "dnd", "refused service",
+                   "service refused", "no service")),
     ("within_standard_pct", ("within standard", "within std", "on time")),
     ("avg_clean_minutes", ("average clean", "avg clean", "average time",
-                           "avg time")),
+                           "avg time", "minutes per room", "min/room",
+                           "mins per room")),
     ("over_standard", ("over standard", "late")),
-    ("cleans_checkout", ("check-out", "checkout", "departure")),
-    ("cleans_stayover", ("stayover", "stay-over", "stay over")),
-    ("cleans_arrival", ("arrival",)),
-    ("rooms_returned", ("returned", "re-clean", "reclean")),
+    ("rooms_returned", ("returned", "re-clean", "reclean", "rejected",
+                        "failed inspection")),
+    ("rooms_checked", ("inspected", "inspections done", "rooms checked")),
+    ("rooms_occupied_end", ("occupied", "in house", "in-house",
+                            "rooms sold", "sold rooms")),
+    ("rooms_departures", ("departure", "check-out", "checkout",
+                          "check out", "due out")),
+    ("rooms_arrivals", ("arrival", "due in", "check-in", "check in")),
+    ("rooms_stayovers", ("stayover", "stay-over", "stay over",
+                         "stay overs")),
+    ("rooms_total", ("total rooms", "rooms in hotel", "room inventory",
+                     "rooms available", "total inventory")),
+    ("staff_on_duty", ("room attendants", "housekeepers", "staff on duty",
+                       "attendants", "ra's", "employees")),
     ("tickets_opened", ("tickets opened", "repairs opened",
-                        "new tickets")),
+                        "new tickets", "work orders opened",
+                        "new work orders")),
     ("tickets_closed", ("tickets closed", "repairs closed", "repairs done",
-                        "fixed")),
+                        "fixed", "work orders closed",
+                        "work orders completed")),
+    ("tickets_urgent_open_end", ("urgent repairs", "urgent work orders")),
     ("tickets_open_now", ("open tickets", "open repairs", "pending repairs",
-                          "out of order")),
+                          "open work orders", "maintenance issues")),
+    ("guest_requests_late", ("late requests", "overdue requests")),
     ("guest_requests_total", ("guest request", "requests", "complaint")),
+    ("lost_found_new", ("lost and found", "lost & found", "lost/found")),
     ("laundry_loads", ("laundry loads", "loads")),
     ("laundry_minutes", ("laundry time", "laundry minutes", "laundry")),
     ("public_area_minutes", ("public area", "lobby", "zones")),
-    ("spot_checks_done", ("spot checks done", "spot check", "inspections")),
+    ("spot_checks_done", ("spot checks done", "spot check")),
     ("spot_checks_missed", ("missed",)),
     ("incidents", ("incident",)),
     ("minibar_revenue", ("minibar", "mini-bar", "mini bar")),
+    ("stock_below_par_end", ("below par", "low stock")),
     ("cleans_total", ("rooms cleaned", "total cleans", "cleaned",
-                      "total rooms", "cleans")),
+                      "rooms serviced", "serviced", "cleans")),
 ]
+# lines a hotel report carries that BellmanBoard does not keep (money,
+# reservations): said plainly, never filled with an invented number
+NOT_TRACKED = ("revenue", "adr", "revpar", "rate", "cash", "deposit",
+               "payment", "balance", "no show", "no-show", "cancellation",
+               "forecast", "budget", "tax", "folio", "credit card")
+
+
+def _has(low, word):
+    if len(word) <= 4 and word.isalpha():
+        return re.search(r"(?<![a-z])%s(?![a-z])" % re.escape(word),
+                         low) is not None
+    return word in low
 
 
 def guess_metric(label):
-    low = (label or "").lower()
+    low = " ".join((label or "").lower().replace("_", " ").split())
     for metric, words in KEYWORDS:
-        if any(w in low for w in words):
+        if any(_has(low, w) for w in words):
             return metric
     return ""
+
+
+def not_tracked(label):
+    low = (label or "").lower()
+    return any(_has(low, w) for w in NOT_TRACKED)
 
 
 def _rows_from_upload(filename, data):
@@ -74,10 +122,66 @@ def _rows_from_upload(filename, data):
     return [[line] for line in text.splitlines()][:2000]
 
 
+def _learn_cells(data):
+    """A hotel workbook, cell by cell: every text cell that names a figure
+    gets the cell beside it (right, else below) as the place to write the
+    number -- tables with several label/value pairs in a row included.
+    A cell with the hotel's own formula is left to the formula."""
+    cells = xlsxio.read_cells(data)
+    used, layout = set(xlsxio.merged_cells(data)), []
+    for ref in sorted(cells, key=lambda r: (xlsxio.split_ref(r)[1],
+                                            xlsxio.split_ref(r)[0])):
+        text, _f = cells[ref]
+        text = (text or "").strip()
+        if not text or _is_number(text) or ref in used:
+            continue
+        col, row = xlsxio.split_ref(ref)
+        target = None
+        for cand in (xlsxio.ref_of(col + 1, row), xlsxio.ref_of(col, row + 1)):
+            value, formula = cells.get(cand, ("", False))
+            if cand in used:
+                continue
+            if formula or value == "" or _is_number(value):
+                target = cand
+                break
+        metric = guess_metric(text)
+        # "Date", "Report date", "Business day:" -- a short label, not a
+        # title such as "End of Day Report"
+        is_date = not metric and len(text) <= 24 and re.fullmatch(
+            r"(report |business |audit |hotel )?(date|day)\s*:?",
+            text.lower()) is not None
+        if target is None or (not metric and not is_date and not
+                              _is_number(cells.get(target, ("",))[0])
+                              and not not_tracked(text)):
+            if col == 0 and len(text) <= 120:
+                layout.append({"label": text[:120], "metric": "",
+                               "heading": True})
+            continue
+        used.add(target)
+        entry = {"label": text[:120], "metric": metric, "heading": False,
+                 "cell": target}
+        if cells.get(target, ("", False))[1]:
+            entry["formula"] = True
+        if is_date:
+            entry["fill"] = "date"
+        elif not metric and not_tracked(text):
+            entry["outside"] = True
+        layout.append(entry)
+    if not any(not e.get("heading") for e in layout):
+        raise ValueError("the sample has no rows the system can read")
+    return layout[:300]
+
+
 def learn_layout(filename, data):
     """Learn the report's rows: each row keeps its label; a row whose
     other cells were numbers becomes a metric row with a guessed
-    metric; a row with only text is a heading."""
+    metric; a row with only text is a heading.  An .xlsx is learned cell
+    by cell so the hotel's own file can be filled in place."""
+    if (filename or "").lower().endswith(".xlsx"):
+        try:
+            return _learn_cells(data)
+        except ValueError:
+            pass                    # an odd workbook: learn it as rows
     layout = []
     for row in _rows_from_upload(filename, data):
         cells = [str(c).strip() for c in row]
@@ -107,12 +211,13 @@ def _is_number(value):
 def create_template(conn, account, name, filename, data):
     services.require_cap(account, "reports.manage_templates")
     layout = learn_layout(filename, data)
+    sample = data if any(r.get("cell") for r in layout) else None
     cur = conn.execute(
         "INSERT INTO report_templates(hotel_id, name, source_name, layout, "
-        "created_by, created_at) VALUES (?,?,?,?,?,?)",
+        "created_by, created_at, sample) VALUES (?,?,?,?,?,?,?)",
         (account["hotel_id"], services._text(name, 120, "name"),
          os.path.basename(filename or "")[:120], json.dumps(layout),
-         account["id"], clock.iso()))
+         account["id"], clock.iso(), sample))
     conn.commit()
     return cur.lastrowid
 
@@ -184,10 +289,12 @@ def replace_sample(conn, account, template_id, filename, data):
     tpl = services._row(conn, "report_templates", template_id,
                         account["hotel_id"])
     layout = learn_layout(filename, data)
+    sample = data if any(r.get("cell") for r in layout) else None
     conn.execute(
-        "UPDATE report_templates SET layout=?, source_name=? WHERE id=?",
+        "UPDATE report_templates SET layout=?, source_name=?, sample=? "
+        "WHERE id=?",
         (json.dumps(layout), os.path.basename(filename or "")[:120],
-         tpl["id"]))
+         sample, tpl["id"]))
     conn.commit()
 
 
@@ -357,9 +464,17 @@ def template_snapshot(conn, hotel_id, tpl, period_from, period_to):
             continue
         metric = row.get("metric") or ""
         value = values.get(metric) if metric else None
-        data.append({"label": row["label"],
-                     "value": NO_DATA if value is None else value,
-                     "metric": metric, "heading": False})
+        if row.get("fill") == "date":
+            value = period_to if period_from == period_to else \
+                "%s — %s" % (period_from, period_to)
+        item = {"label": row["label"],
+                "value": NO_DATA if value is None else value,
+                "metric": metric, "heading": False}
+        if row.get("cell"):
+            item["cell"] = row["cell"]
+            if row.get("formula"):
+                item["formula"] = True
+        data.append(item)
     return data
 
 
@@ -389,10 +504,21 @@ def write_template_file(conn, hotel_id, tpl, period_from, period_to, data,
     stored = stored_name or "report-%s.xlsx" % secrets.token_hex(12)
     path = os.path.join(storage_dir, os.path.basename(stored))
     tmp = path + ".tmp-%s" % secrets.token_hex(6)
-    with open(tmp, "wb") as fh:
-        fh.write(xlsxio.write_rows(
+    sample = tpl["sample"] if "sample" in tpl.keys() else None
+    if sample and any(d.get("cell") for d in data):
+        # the hotel's own workbook, its numbers written in place (a line
+        # BellmanBoard has no data for stays as the hotel left it)
+        # a figure BellmanBoard has no data for is left blank: the
+        # sample's own old number must never pass for today's
+        blob = xlsxio.fill_cells(bytes(sample), {
+            d["cell"]: ("" if d["value"] in (NO_DATA, None) else d["value"])
+            for d in data if d.get("cell") and not d.get("formula")})
+    else:
+        blob = xlsxio.write_rows(
             template_sheet(conn, hotel_id, tpl["name"], period_from,
-                           period_to, data, made_by), tpl["name"]))
+                           period_to, data, made_by), tpl["name"])
+    with open(tmp, "wb") as fh:
+        fh.write(blob)
     os.replace(tmp, path)
     return stored
 

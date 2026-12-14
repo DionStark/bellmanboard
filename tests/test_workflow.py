@@ -322,7 +322,9 @@ class WorkflowTest(unittest.TestCase):
             (run,)).fetchone()[0]
         with open(os.path.join(self.ids["_tmp"], stored), "rb") as fh:
             rows = xlsxio.read_rows(fh.read())
-        self.assertEqual(rows[0][0], "Weekly")
+        # the hotel's own file comes back, filled in place (13.12)
+        self.assertEqual(rows[0][0], "Housekeeping weekly")
+        self.assertEqual(rows[3], ["Coffee cups", ""])  # no data: blank
         fom = self.a("fom")
         with self.assertRaises(LookupError):
             reports.get_run_for_download(self.conn, fom, run)

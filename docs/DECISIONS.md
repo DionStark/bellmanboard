@@ -1296,3 +1296,25 @@ and 320.
   room open. "Give, with priority" pins the room to the person, puts it
   first and, with "right now", pauses her current room (it resumes
   after); she gets a notification.
+
+## Owner ask 13.12 late — the report generator works on the hotel's own file
+
+- A GM uploads the hotel's own report (End of Day, House Status...). An
+  .xlsx is learned cell by cell: each label that names a figure gets the
+  cell beside it (right, else below) -- several label/value pairs in one
+  row included; merged areas and the hotel's formulas are left alone.
+- The words of End of Day reports are understood: total rooms, occupied
+  / in house, occupancy %, vacant clean, vacant dirty, out of order,
+  DND / refused service, arrivals, departures, stayovers, inspected,
+  re-cleans, minutes per room, room attendants, work orders, guest
+  requests, lost & found... New figures: rooms in the hotel, occupied at
+  the end, occupancy at the end, vacant clean, not cleaned, arrivals,
+  departures, stayovers (tasks of the period), people who worked.
+- Money and reservations (revenue, ADR, RevPAR, cash, no-shows...) are
+  not kept in BellmanBoard: such lines are marked and left as the hotel
+  fills them -- never an invented number.
+- The report comes out as the hotel's own workbook (logo, colours,
+  borders, merged cells, formulas kept; Excel recalculates on opening)
+  with the numbers written in. The sample is stored with its template
+  (report_templates.sample, schema 23). A .csv / text sample still works
+  as before (rows).

@@ -254,7 +254,40 @@ def _department_metrics(conn, hotel_id, date_from, date_to, start, end):
     floor = conn.execute(
         "SELECT created_at, done_at FROM supply_requests WHERE hotel_id=? "
         "AND created_at<?", (hotel_id, end)).fetchall()
+    last = date_to
+    total = one("SELECT COUNT(*) FROM rooms WHERE hotel_id=?", (hotel_id,))
+    ooo = one("SELECT COUNT(DISTINCT room_id) FROM room_ooo_periods WHERE "
+              "hotel_id=? AND started_at<? AND (ended_at IS NULL OR "
+              "ended_at>=?)", (hotel_id, end, end))
+    occupied = one(
+        "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND date=? AND "
+        "(occupied=1 OR kind IN ('stayover', 'stayover_full'))",
+        (hotel_id, last))
+    kinds = {r[0]: r[1] for r in conn.execute(
+        "SELECT kind, COUNT(*) FROM day_rooms WHERE hotel_id=? AND date>=? "
+        "AND date<=? GROUP BY kind", (hotel_id, date_from, date_to))}
+    eod = {
+        "rooms_total": total,
+        "rooms_occupied_end": occupied,
+        "occupancy_pct_end": round(100.0 * occupied / (total - ooo), 1)
+        if total - ooo > 0 else None,
+        "rooms_vacant_clean_end": one(
+            "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND date=? AND "
+            "status='done' AND occupied=0 AND kind NOT IN ('stayover', "
+            "'stayover_full')", (hotel_id, last)),
+        "rooms_dirty_end": one(
+            "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND date=? AND "
+            "status<>'done'", (hotel_id, last)),
+        "rooms_departures": kinds.get("checkout", 0),
+        "rooms_arrivals": kinds.get("arrival", 0),
+        "rooms_stayovers": kinds.get("stayover", 0)
+        + kinds.get("stayover_full", 0),
+        "staff_on_duty": one(
+            "SELECT COUNT(DISTINCT account_id) FROM shifts WHERE hotel_id=? "
+            "AND date>=? AND date<=?", (hotel_id, date_from, date_to)),
+    }
     return {
+        **eod,
         "rooms_checked": one(
             "SELECT COUNT(*) FROM day_rooms WHERE hotel_id=? AND "
             "checked_at>=? AND checked_at<?", (hotel_id, start, end)),
@@ -362,6 +395,17 @@ METRIC_LABELS = {
     "remarks_open_end": "Photo remarks open at the end",
     "night_audit_problems": "Night audit problems",
     "night_audits_closed": "Night audits closed",
+    # end-of-day figures of the front office and housekeeping (13.12):
+    # the lines every End of Day / House Status report carries
+    "rooms_total": "Rooms in the hotel",
+    "rooms_occupied_end": "Rooms occupied (in house) at the end",
+    "occupancy_pct_end": "Occupancy at the end, %",
+    "rooms_vacant_clean_end": "Vacant and clean at the end",
+    "rooms_dirty_end": "Not cleaned (dirty) at the end",
+    "rooms_departures": "Departures (check-out rooms)",
+    "rooms_arrivals": "Arrivals",
+    "rooms_stayovers": "Stayovers",
+    "staff_on_duty": "People who worked a shift",
 }
 
 

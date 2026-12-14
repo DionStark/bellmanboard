@@ -1604,7 +1604,14 @@ def _m22_handover(conn):
                  "handover_comments(hotel_id, follow_up, resolved_at)")
 
 
-SCHEMA_VERSION = 22
+def _m23_report_sample(conn):
+    """Owner, 13.12: the report generator keeps the hotel's own .xlsx and
+    fills its cells; the sample file lives with its template."""
+    if "sample" not in _columns(conn, "report_templates"):
+        conn.execute("ALTER TABLE report_templates ADD COLUMN sample BLOB")
+
+
+SCHEMA_VERSION = 23
 MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (5, [_m5_hold_until]), (6, [_m6_photo_attempt]),
               (7, [_m7_ops_rules]), (8, [_m8_planning]), (9, [_m9_chains]),
@@ -1618,7 +1625,8 @@ MIGRATIONS = [(3, [_m3_planned_rooms]), (4, [_m4_housekeeping_app]),
               (17, [_m17_insights]),
               (18, [_m18_template_life]), (19, [_m19_ticket_taken]),
               (20, [_m20_web_push]), (21, [_m21_daily_reports]),
-              (22, [_m22_handover])]
+              (22, [_m22_handover]),
+              (23, [_m23_report_sample])]
 
 
 def _columns(conn, table):
