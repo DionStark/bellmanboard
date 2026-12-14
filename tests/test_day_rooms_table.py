@@ -26,7 +26,7 @@ class DayRoomsTableTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertNotIn("<textarea", html)
         self.assertNotIn("101 checkout", html)
-        self.assertIn('class="seg"', html)
+        self.assertIn('class="dtile', html)
         day = re.search(r'name="date" value="([0-9-]+)"', html).group(1)
         rooms = {r["number"]: r["id"] for r in self.conn.execute(
             "SELECT id, number FROM rooms WHERE hotel_id=?",
@@ -44,7 +44,8 @@ class DayRoomsTableTest(unittest.TestCase):
         self.assertIn(got[b][0], ("stayover", "stayover_full"))
         self.assertEqual(got[b][1], 1)
         st, html, _h, _d = self.c.request("GET", "/day?date=" + day)
-        self.assertIn('name="k%d" value="checkout" checked' % rooms[a], html)
+        self.assertRegex(html, r'name="k%d"[^>]*>(<option[^>]*>[^<]*</option>)*'
+                         r'<option value="checkout" selected>' % rooms[a])
 
     def test_no_typed_lists_anywhere(self):
         root = os.path.join(os.path.dirname(__file__), "..", "bellmanboard")

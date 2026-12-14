@@ -286,7 +286,7 @@ form.inline{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;max-wi
 .view-head h1{font-size:21px !important}
 .view-head>div:last-child{display:flex;flex-wrap:wrap;gap:6px}
 .subtabs{gap:6px !important;margin:0 0 12px !important}
-.subtabs a:not(.btn){border:1px solid var(--line);background:#fff;padding:8px 12px;min-height:36px;display:inline-flex;align-items:center}
+.subtabs a:not(.btn){border:1px solid var(--line);background:var(--panel);padding:8px 12px;min-height:36px;display:inline-flex;align-items:center}
 .subtabs .spacer{display:none}
 .subtabs a.far{display:none !important}
 .tabs-more{display:block !important;position:relative}

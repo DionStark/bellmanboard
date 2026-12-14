@@ -154,7 +154,7 @@ def _rooms_actions(req, rows, day):
         return ""
     keepers = services.people_for_assignment(conn, acc, ("HOUSEKEEPER",)) \
         if can_assign else []
-    out = []
+    out, pending_assign = [], []
     for r in rows:
         acts = []          # main buttons; the rest go under "More"
         more = []
@@ -201,16 +201,21 @@ def _rooms_actions(req, rows, day):
                 "id": r["id"], "flag": "occupied",
                 "value": "0" if r["occupied"] else "1"},
                 _("Vacant") if r["occupied"] else _("Occupied")))
-        assign = ""
-        if can_assign and keepers:
-            assign = ('<form method="post" action="/rooms/assign" '
-                      'class="inline">%s<input type="hidden" name="id" '
-                      'value="%d"><select name="person">%s</select> '
-                      '<button class="btn small" type="submit">%s</button>'
-                      '</form>' % (csrf_field(acc), r["id"], options(
-                          [(k["id"], k["full_name"]) for k in keepers],
-                          r["assignee_id"], _("Unassigned")),
-                          esc(_("Assign"))))
+        # Only a room not started yet can change hands; the others show
+        # the name.  One Save for the whole list (owner, 13.12: a select
+        # and an Assign button on every row was too heavy).
+        who = r["assignee_name"] or _("Unassigned")
+        if can_assign and keepers and r["status"] == "pending":
+            assign = ('<select name="p%d" form="assign-all" aria-label="%s">'
+                      '%s</select>' % (r["id"], esc(_("Assigned to")),
+                                       options([(k["id"], k["full_name"])
+                                                for k in keepers],
+                                               r["assignee_id"],
+                                               _("Unassigned"))))
+            pending_assign.append(r["id"])
+        else:
+            assign = '<span class="%s">%s</span>' % (
+                "sub" if not r["assignee_name"] else "", esc(who))
         photo = ""
         if can_photo and r["status"] in ("in_progress", "awaiting_check",
                                           "done"):
@@ -241,27 +246,98 @@ def _rooms_actions(req, rows, day):
             acts.append('<details class="more"><summary class="btn small">'
                         '%s</summary><div class="more-body">%s</div>'
                         '</details>' % (esc(_("More")), "".join(more)))
-        out.append(['<span style="white-space:nowrap">%s</span>'
-                    % esc(r["number"]), pill(label, colour) + " " + marks,
-                    esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
-                    "".join(acts), assign])
+        out.append('<tr><td class="wb-room"><b>%s</b></td><td>%s %s'
+                   '<span class="wb-kind">%s</span></td><td>%s</td><td '
+                   'class="wb-acts">%s</td></tr>' % (
+                       esc(r["number"]), pill(label, colour), marks,
+                       esc(_(services.KIND_LABEL.get(r["kind"], r["kind"]))),
+                       assign, "".join(acts)))
     from . import hk
     crew = hk.on_shift(conn, acc["hotel_id"], None)
-    crew_html = ('<div class="sub" style="margin-bottom:10px">%s: %s</div>'
-                 % (esc(_("On shift")), esc(", ".join(
-                     "%s (%s%s)" % (p["full_name"], _({"rooms": "Rooms",
-                                    "laundry": "Laundry", "areas":
-                                    "Public Areas"}.get(p["activity"], "")),
-                                    ", " + _("break") if p["on_break"]
-                                    else "") for p in crew)
-                     or _("nobody yet")))) if can_assign else ""
-    return card(crew_html + table(
-        [_("Room"), _("Status"), _("Type"), _("Actions"),
-         _("Assigned to")], out).replace('<table class="cards">',
-                                         '<table class="cards compact">', 1),
-        _("Work on the board"),
-        _("The system plans housekeepers' rooms by itself. Assigning a "
-          "room by hand pins it to that person."))
+    crew_txt = ", ".join(
+        "%s (%s%s)" % (p["full_name"], _({"rooms": "Rooms", "laundry":
+                                          "Laundry", "areas": "Public Areas"}
+                                         .get(p["activity"], "")),
+                       ", " + _("break") if p["on_break"] else "")
+        for p in crew) or _("nobody yet")
+    unassigned = sum(1 for r in rows if not r["assignee_id"]
+                     and r["status"] != "done")
+    save = ""
+    if pending_assign:
+        save = ('<form id="assign-all" method="post" action="/rooms/assign-'
+                'many" class="wb-save">%s<input type="hidden" name="back" '
+                'value="/rooms?date=%s"><button class="btn gold" type="submit"'
+                '>%s</button><span class="sub">%s</span></form>' % (
+                    csrf_field(acc), esc(day), esc(_("Save assignments")),
+                    esc(_("The system plans housekeepers' rooms by itself. "
+                          "Assigning a room by hand pins it to that "
+                          "person."))))
+    body = ('<div class="table-wrap"><table class="wb-list"><thead><tr><th>'
+            '%s</th><th>%s</th><th>%s</th><th></th></tr></thead><tbody>%s'
+            '</tbody></table></div>%s' % (
+                esc(_("Room")), esc(_("Status")), esc(_("Assigned to")),
+                "".join(out), save)) if out else (
+        '<div class="empty-note">%s</div>' % esc(_("No rooms on this day "
+                                                     "yet.")))
+    return ('<style>%s</style><details class="card wb"%s><summary><span '
+            'class="wb-title">%s</span><span class="sub">%s</span><span '
+            'class="sub wb-crew">%s: %s</span></summary>%s</details>' % (
+                WB_CSS, " open" if req.query.get("work") == "1" else "",
+                esc(_("Work on the board")),
+                esc(_("%d rooms · %d unassigned") % (len(rows), unassigned)),
+                esc(_("On shift")), esc(crew_txt), body))
+
+
+WB_CSS = (
+    ".wb{margin-top:14px;padding:14px 18px}.wb>summary{cursor:pointer;list-style:none;display:"
+    "flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline}.wb>summary::-"
+    "webkit-details-marker{display:none}.wb>summary::before{content:'▸';"
+    "color:var(--muted)}.wb[open]>summary::before{content:'▾'}.wb-title{"
+    "font-weight:700;font-size:15px}.wb-crew{margin-left:auto}"
+    ".wb-list{width:100%;border-collapse:collapse;margin-top:12px;font-size:"
+    "13.5px}.wb-list th{text-align:left;font-size:11.5px;letter-spacing:.05em"
+    ";text-transform:uppercase;color:var(--muted);padding:6px 8px;border-"
+    "bottom:1px solid var(--line)}.wb-list td{padding:6px 8px;border-bottom:"
+    "1px solid var(--line-soft);vertical-align:middle}.wb-list tr:hover td{"
+    "background:var(--line-soft)}.wb-room b{font-size:15px}.wb-kind{color:"
+    "var(--muted);font-size:12.5px;margin-left:6px}.wb-list select{padding:"
+    "5px 8px;font-size:13px;max-width:220px;border:1px solid var(--line);"
+    "border-radius:7px;background:var(--panel);color:var(--ink);font-family:"
+    "inherit}.wb-acts{text-align:right;"
+    "white-space:nowrap}.wb-acts>*{margin-left:4px}.wb-save{position:sticky;"
+    "bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;"
+    "background:var(--panel);padding:10px 12px;margin-top:10px;border:1px "
+    "solid var(--line);border-radius:12px;box-shadow:0 -6px 18px rgba(13,"
+    "33,73,.08)}"
+    "@media (max-width:640px){.wb-list thead{display:none}.wb-list tr{"
+    "display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:8px 0;"
+    "border-bottom:1px solid var(--line-soft)}.wb-list td{border:0;padding:"
+    "0}.wb-list td:nth-child(3),.wb-acts{grid-column:1/-1;text-align:left}"
+    ".wb-list select{max-width:100%;width:100%}.wb-crew{margin-left:0}}")
+
+
+def act_room_assign_many(req):
+    """One Save for the list: only the rooms whose person changed."""
+    acc, conn = req.account, req.conn
+    done = 0
+    for key, value in list(req.form.items()):
+        if not (isinstance(key, str) and key.startswith("p")
+                and key[1:].isdigit()):
+            continue
+        row = conn.execute("SELECT assignee_id, status FROM day_rooms WHERE "
+                           "id=? AND hotel_id=?", (int(key[1:]),
+                                                   acc["hotel_id"])
+                           ).fetchone()
+        if row is None or row["status"] != "pending":
+            continue
+        if str(row["assignee_id"] or "") == (value or ""):
+            continue
+        services.assign_room(conn, acc, int(key[1:]), value or None)
+        done += 1
+    back = req.f("back") or "/rooms"
+    if not back.startswith("/rooms"):
+        back = "/rooms"
+    raise Redirect(back, ("ok", _("%d rooms reassigned.") % done))
 
 
 def act_room_start(req):
@@ -409,6 +485,9 @@ def page_floorplan(req):
 # --------------------------------------------------------------------- day
 
 def page_day(req):
+    """Today: the day's rooms as compact tiles by floor (owner, 13.12: the
+    long table with a row per room was a wall of text).  Counts on top,
+    a filter, one sticky Save; the PMS file folds away."""
     acc, conn = req.account, req.conn
     day = _day(req)
     board = services.day_board(conn, acc, day)
@@ -422,25 +501,39 @@ def page_day(req):
                                                connection["last_sync_at"])
                                    or _("never"),
                                    connection["last_detail"] or "")
-    summary = card(
-        '<div class="sub">%s</div><div class="sub">%s: %s</div>'
-        % (esc(_("%d rooms on the board · %d unassigned") % (
-            len(board), sum(1 for r in board if not r["assignee_id"]))),
-           esc(_("PMS")), esc(status)), _("Day %s") % day)
+    kinds = {}
+    for r in board:
+        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    unassigned = sum(1 for r in board if not r["assignee_id"])
+    chips = "".join(
+        '<span class="dsum k-%s"><b>%d</b> %s</span>' % (
+            k, kinds[k], esc(_(services.KIND_LABEL[k])))
+        for k in services.ROOM_KINDS if kinds.get(k))
+    summary = (
+        '<div class="dsum-bar"><span class="dsum total"><b>%d</b> %s</span>'
+        '%s<span class="dsum %s"><b>%d</b> %s</span><span class="dsum-pms">'
+        '%s: %s</span></div>' % (
+            len(board), esc(_("rooms on the board")), chips,
+            "warn" if unassigned else "", unassigned,
+            esc(_("unassigned")), esc(_("PMS")), esc(status)))
     manual = _day_rooms_table(req, day, board)
-    upload = card(
-        '<form method="post" action="/day/upload" enctype="multipart/'
-        'form-data">%s%s<button class="btn navy" type="submit">%s</button>'
-        '</form>' % (csrf_field(acc), field(
-            _("PMS export file (.csv or .json)"),
-            '<input type="file" name="file" accept=".csv,.json,.txt" '
-            'required>', _("Read with the hotel's PMS profile (Settings → "
-                           "PMS). Rooms already in work are not changed.")),
-            esc(_("Upload"))), _("PMS file"))
+    upload = (
+        '<details class="card dfold"><summary>%s <span class="sub">%s'
+        '</span></summary><form method="post" action="/day/upload" '
+        'enctype="multipart/form-data" class="mt">%s%s<button class="btn '
+        'navy" type="submit">%s</button></form></details>' % (
+            esc(_("PMS file")), esc(_("Load the day from the PMS export")),
+            csrf_field(acc), field(
+                _("PMS export file (.csv or .json)"),
+                '<input type="file" name="file" accept=".csv,.json,.txt" '
+                'required>', _("Read with the hotel's PMS profile (Settings → "
+                               "PMS). Rooms already in work are not "
+                               "changed.")), esc(_("Upload"))))
     laundry = ""
     if roles_mod.has_cap(acc, "laundry.view"):
         laundry = _laundry_block(req, day)
-    return req.page(_("Day"), _date_form("/day", day) + summary + manual
+    return req.page(_("Day"), '<style>%s</style>' % DAY_CSS
+                    + _date_form("/day", day) + summary + manual
                     + upload + laundry, subtitle="%s · %s" % (
                         hotel["name"], human_dates(day)))
 
@@ -493,10 +586,105 @@ def _room_order(r):
             int(digits) if digits else 0, num)
 
 
+# Tile colour by the room's type; the board's status colours for rooms
+# already in work.  CSS only (no script on panel pages): the filter and
+# the colour of a tile follow the controls through :has().
+DAY_CSS = (
+    ".dsum-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;"
+    "margin:0 0 14px}.dsum{display:inline-flex;gap:6px;align-items:baseline;"
+    "padding:6px 12px;border-radius:999px;background:var(--panel);border:1px "
+    "solid var(--line);font-size:13px;color:var(--muted)}.dsum b{font-size:"
+    "15px;color:var(--ink)}.dsum.total{background:#2f5aa8;border-color:"
+    "#2f5aa8;color:#fff}.dsum.total b{color:#fff}.dsum.warn b{color:"
+    "var(--red)}.dsum-pms{font-size:12.5px;color:var(--muted);margin-left:"
+    "auto}"
+    ".dsum.k-checkout{border-left:4px solid var(--amber)}.dsum.k-arrival"
+    "{border-left:4px solid var(--blue)}.dsum.k-stayover,.dsum.k-stayover_"
+    "full{border-left:4px solid var(--violet)}.dsum.k-vacant_clean{border-"
+    "left:4px solid var(--green)}"
+    ".dbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:"
+    "0 0 12px}.dbar input{position:absolute;opacity:0;pointer-events:none}"
+    ".dbar label{padding:6px 12px;border-radius:999px;border:1px solid "
+    "var(--line);font-size:13px;cursor:pointer;color:var(--muted)}"
+    ".dbar label:has(input:checked){background:#2f5aa8;border-color:"
+    "#2f5aa8;color:#fff}.dbar label:has(input:focus-visible){outline:"
+    "2px solid var(--gold)}.dbar .sp{flex:1}"
+    ".dfloor{margin-top:14px}.dfloor>summary{cursor:pointer;font-weight:700;"
+    "font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:"
+    "var(--muted);padding:6px 0;list-style:none;display:flex;gap:10px;"
+    "align-items:center}.dfloor>summary::-webkit-details-marker{display:none}"
+    ".dfloor>summary::before{content:'▾';transition:transform .15s}"
+    ".dfloor:not([open])>summary::before{transform:rotate(-90deg)}"
+    ".dfloor>summary .sub{text-transform:none;letter-spacing:0;font-weight:"
+    "500}"
+    ".dgrid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,"
+    "minmax(196px,1fr))}"
+    ".dtile{position:relative;border:1px solid var(--line);border-left:4px "
+    "solid var(--line);border-radius:10px;padding:8px 10px;background:"
+    "var(--panel);display:flex;flex-direction:column;gap:6px;min-width:0}"
+    ".dt-top{display:flex;align-items:center;gap:8px;justify-content:"
+    "space-between}.dt-num{font-size:17px;font-weight:800;color:var(--ink)}"
+    ".dt-st{font-size:11.5px;color:var(--muted);display:inline-flex;gap:4px;"
+    "align-items:center;white-space:nowrap;overflow:hidden;text-overflow:"
+    "ellipsis}"
+    ".dtile select{width:100%;padding:5px 8px;font-size:13px;border-radius:"
+    "7px;border:1px solid var(--line);background:var(--panel);color:"
+    "var(--ink)}.dt-kind{font-size:13px;font-weight:600;color:var(--ink)}"
+    ".dt-flags{display:flex;gap:4px;flex-wrap:nowrap}.dflag{position:relative;"
+    "font-size:11px;padding:2px 7px;white-space:nowrap;border-radius:999px;border:1px solid "
+    "var(--line);color:var(--muted);cursor:pointer;user-select:none}"
+    ".dflag input{position:absolute;opacity:0;width:1px;height:1px}"
+    ".dflag:has(input:focus-visible){outline:2px solid var(--gold)}"
+    ".dflag:has(input:checked),.dflag.on{background:#2f5aa8;"
+    "border-color:#2f5aa8;color:#fff}.dflag.f-urgent:has(input:"
+    "checked),.dflag.f-urgent.on{background:var(--red);border-color:"
+    "var(--red);color:#fff}.dflag.on{cursor:default}"
+    ".dtile:has(option[value='']:checked){border-style:dashed;border-left-"
+    "style:solid;opacity:.72}.dtile:has(option[value='']:checked) .dt-flags"
+    "{display:none}"
+    ".dtile:has(option[value=checkout]:checked),.dtile.k-checkout{border-"
+    "left-color:var(--amber)}.dtile:has(option[value=arrival]:checked),"
+    ".dtile.k-arrival{border-left-color:var(--blue)}.dtile:has(option"
+    "[value=stayover]:checked),.dtile:has(option[value=stayover_full]:"
+    "checked),.dtile.k-stayover,.dtile.k-stayover_full{border-left-color:"
+    "var(--violet)}.dtile:has(option[value=vacant_clean]:checked),"
+    ".dtile.k-vacant_clean{border-left-color:var(--green)}"
+    ".dtile.work{background:var(--line-soft)}"
+    ".dtile.work.st-ready{background:var(--green-bg)}.dtile.work.st-cleaning"
+    "{background:var(--blue-bg)}.dtile.work.st-stayover{background:"
+    "var(--violet-bg)}.dtile.work.st-dnd{background:var(--gray-bg)}"
+    ".dtile.work.st-toclean{background:var(--amber-bg)}"
+    ".day-rooms:has(#dv-board:checked) .dtile:has(option[value='']:checked),"
+    ".day-rooms:has(#dv-board:checked) .dfloor:not(.has-board),"
+    ".day-rooms:has(#dv-free:checked) .dtile:not(:has(option[value='']:"
+    "checked)),.day-rooms:has(#dv-free:checked) .dfloor:not(.has-free),"
+    ".day-rooms:has(#dv-work:checked) .dtile:not(.work),"
+    ".day-rooms:has(#dv-work:checked) .dfloor:not(.has-work),"
+    ".day-rooms:has(#dv-edit:checked) .dtile.work,"
+    ".day-rooms:has(#dv-edit:checked) .dfloor:not(.has-edit){display:none}"
+    ".dsave{position:sticky;bottom:12px;z-index:5;margin:14px 0 0;padding:"
+    "10px 12px;background:var(--panel);border:1px solid var(--line);"
+    "border-radius:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:"
+    "center;box-shadow:0 -6px 18px rgba(13,33,73,.08)}.dsave .sub{flex:1;"
+    "min-width:160px}"
+    ".dfold{padding:14px 18px;margin-top:14px}.dfold>summary{cursor:pointer;"
+    "font-weight:700;list-style:none}.dfold>summary .sub{font-weight:500;"
+    "margin-left:8px}.dsum-bar{margin-top:14px}"
+    ".dfold>summary::-webkit-details-marker{display:none}"
+    ".dfold>summary::before{content:'▸ '}.dfold[open]>summary::before"
+    "{content:'▾ '}"
+    "@media (max-width:640px){.dgrid{grid-template-columns:repeat(2,minmax("
+    "0,1fr))}.dsum-pms{margin-left:0;width:100%}.dt-flags{flex-wrap:wrap}"
+    ".dfloor>summary{flex-wrap:wrap;gap:2px 10px}.dtile{padding:8px}}"
+    "@media (min-width:1600px){.dgrid{grid-template-columns:repeat(auto-"
+    "fill,minmax(190px,1fr))}}")
+
+
 def _day_rooms_table(req, day, board):
-    """The day's rooms as a table: a type per room (buttons) and the
-    DND / guests in / urgent marks. Replaces the old typed list
-    ('101 checkout'), owner decision 08.12."""
+    """The day's rooms as tiles by floor: number, state, type (a list) and
+    the DND / guests in / urgent marks as small toggles.  Rooms already
+    in work show their status and are not changed here.  Replaces the
+    typed list (08.12) and the long table (13.12)."""
     acc, conn = req.account, req.conn
     on_board = {r["number"]: r for r in board}
     rooms = sorted(conn.execute(
@@ -506,55 +694,93 @@ def _day_rooms_table(req, day, board):
     if not rooms:
         return card('<div class="empty-note">%s</div>' % esc(
             _("Add rooms in Room stock first.")), _("Rooms for the day"))
-    rows, group = [], None
+    floors, order = {}, []
+    n = {"board": 0, "free": 0, "work": 0, "edit": 0}
     for room in rooms:
         where = " · ".join(x for x in (room["building"],
                                        room["floor"] and _("Floor %s")
                                        % room["floor"]) if x)
-        if where != group:
-            group = where
-            if where:
-                rows.append('<tr class="group"><td colspan="3">%s</td></tr>'
-                            % esc(where))
+        if where not in floors:
+            floors[where] = {"tiles": [], "board": 0, "free": 0, "work": 0,
+                             "edit": 0}
+            order.append(where)
+        fl = floors[where]
         cur = on_board.get(room["number"])
         locked = cur is not None and cur["status"] != "pending"
-        choices = [] if cur is not None else [("", _("Not today"))]
-        choices += [(k, _(services.KIND_LABEL[k]))
-                    for k in services.ROOM_KINDS]
-        chosen = cur["kind"] if cur is not None else ""
+        rid = room["id"]
         if locked:
-            kind_html = '<span class="sub">%s · %s</span>' % (
-                esc(_(services.KIND_LABEL.get(cur["kind"], ""))),
-                esc(_("in work, not changed")))
+            state, label, _c = display_state(cur)
+            kind_html = '<div class="dt-kind">%s</div>' % esc(
+                _(services.KIND_LABEL.get(cur["kind"], "")))
+            flags = "".join(
+                '<span class="dflag on f-%s">%s</span>' % (f, esc(_(lab)))
+                for f, lab in DAY_FLAGS if cur[f])
+            top = '<span class="dt-st" title="%s">%s%s</span>' % (
+                esc(_("in work, not changed")), status_icon(state),
+                esc(label))
+            cls = "work k-%s st-%s" % (cur["kind"], state)
+            for key in ("board", "work"):
+                fl[key] += 1
+                n[key] += 1
         else:
-            kind_html = '<div class="seg">%s</div>' % "".join(
-                '<label><input type="radio" name="k%d" value="%s"%s>'
-                '<span>%s</span></label>' % (
-                    room["id"], k, " checked" if k == chosen else "",
-                    esc(label)) for k, label in choices)
-        flags = "".join(
-            '<label class="chk"><input type="checkbox" name="%s%d" '
-            'value="1"%s%s> %s</label>' % (
-                f, room["id"],
-                " checked" if cur is not None and cur[f] else "",
-                " disabled" if locked else "", esc(_(label)))
-            for f, label in DAY_FLAGS)
-        rows.append('<tr><td><b>%s</b></td><td>%s</td><td class="flags">%s'
-                    '</td></tr>' % (esc(room["number"]), kind_html, flags))
+            choices = [] if cur is not None else [("", _("Not today"))]
+            choices += [(k, _(services.KIND_LABEL[k]))
+                        for k in services.ROOM_KINDS]
+            chosen = cur["kind"] if cur is not None else ""
+            kind_html = '<select name="k%d" aria-label="%s">%s</select>' % (
+                rid, esc(_("Type for room %s") % room["number"]), "".join(
+                    '<option value="%s"%s>%s</option>' % (
+                        k, " selected" if k == chosen else "", esc(lab))
+                    for k, lab in choices))
+            flags = "".join(
+                '<label class="dflag f-%s"><input type="checkbox" '
+                'name="%s%d" value="1"%s>%s</label>' % (
+                    f, f, rid, " checked" if cur is not None and cur[f]
+                    else "", esc(_(lab))) for f, lab in DAY_FLAGS)
+            top = '<span class="dt-st">%s</span>' % esc(
+                _("Planned") if cur is not None else _("Not today"))
+            cls = "edit"
+            keys = ("board", "edit") if cur is not None else ("free", "edit")
+            for key in keys:
+                fl[key] += 1
+                n[key] += 1
+        fl["tiles"].append(
+            '<div class="dtile %s"><div class="dt-top"><span class="dt-num">'
+            '%s</span>%s</div>%s<div class="dt-flags">%s</div></div>' % (
+                cls, esc(room["number"]), top, kind_html, flags))
+    blocks = []
+    for where in order:
+        fl = floors[where]
+        has = " ".join("has-" + k for k in ("board", "free", "work", "edit")
+                       if fl[k])
+        blocks.append(
+            '<details class="dfloor %s" open><summary>%s <span class="sub">'
+            '%s</span></summary><div class="dgrid">%s</div></details>' % (
+                has, esc(where or _("Rooms")),
+                esc(_("%d rooms · %d on the board · %d in work") % (
+                    len(fl["tiles"]), fl["board"], fl["work"])),
+                "".join(fl["tiles"])))
+    views = (("all", _("All"), len(rooms)), ("board", _("On the board"),
+                                             n["board"]),
+             ("edit", _("Can change"), n["edit"]),
+             ("work", _("In work"), n["work"]),
+             ("free", _("Not today"), n["free"]))
+    bar = '<div class="dbar" role="group" aria-label="%s">%s</div>' % (
+        esc(_("Show")), "".join(
+            '<label><input type="radio" name="view" id="dv-%s" value="%s"%s>'
+            '%s · %d</label>' % (k, k, " checked" if k == "all" else "",
+                                 esc(lab), cnt) for k, lab, cnt in views))
     return card(
-        '<form method="post" action="/day/manual">%s<input type="hidden" '
-        'name="date" value="%s"><div class="table-wrap"><table '
-        'class="day-rooms"><thead><tr><th>%s</th><th>%s</th><th>%s</th>'
-        '</tr></thead><tbody>%s</tbody></table></div><div class="mt" '
-        'style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn '
-        'gold" type="submit">%s</button></div></form><div class="mt">%s'
-        '</div>' % (csrf_field(acc), esc(day), esc(_("Room")),
-                    esc(_("Type")), esc(_("Marks")), "".join(rows),
-                    esc(_("Save the day")),
-                    post_button(acc, "/day/all", {"date": day,
-                                                  "kind": "stayover"},
-                                _("Put every room on the board as "
-                                  "stayover"))),
+        '<form method="post" action="/day/manual" class="day-rooms">%s'
+        '<input type="hidden" name="date" value="%s">%s%s<div class="dsave">'
+        '<button class="btn gold" type="submit">%s</button><span class='
+        '"sub">%s</span></div></form><div class="mt">%s</div>' % (
+            csrf_field(acc), esc(day), bar, "".join(blocks),
+            esc(_("Save the day")),
+            esc(_("Changes are kept only after Save the day. Rooms in work "
+                  "are not changed here.")),
+            post_button(acc, "/day/all", {"date": day, "kind": "stayover"},
+                        _("Put every room on the board as stayover"))),
         _("Rooms for the day"))
 
 
@@ -627,35 +853,42 @@ def page_tickets(req):
         if can_manage else []
     cards = []
     for t in rows:
-        acts = []
-        if can_manage:
-            acts.append(
-                '<form method="post" action="/tickets/assign" class="inline">'
-                '%s<input type="hidden" name="id" value="%d"><select '
-                'name="person">%s</select> <button class="btn small" '
-                'type="submit">%s</button></form>'
-                % (csrf_field(acc), t["id"], options(
-                    [(p["id"], p["full_name"]) for p in techs],
-                    t["assignee_id"], _("Nobody")), esc(_("Assign"))))
-            acts.append(
-                '<form method="post" action="/tickets/triage" class="inline">'
-                '%s<input type="hidden" name="id" value="%d"><select '
-                'name="triage">%s</select> <button class="btn small" '
-                'type="submit">%s</button></form>'
-                % (csrf_field(acc), t["id"], options(
-                    [(k, _(v) or _("No triage"))
-                     for k, v in TRIAGE_LABEL.items()], t["triage"]),
-                    esc(_("Triage"))))
+        # One clean card per ticket (owner, 13.12): title and facts on
+        # the left, the next step as one button on the right, the rest
+        # (who, triage, delete) folded under Manage.
+        main, manage = [], []
         mine = t["assignee_id"] == acc["id"] or can_manage
         if t["status"] == "open" and mine:
-            acts.append(post_button(acc, "/tickets/start", {"id": t["id"]},
+            main.append(post_button(acc, "/tickets/start", {"id": t["id"]},
                                     _("Start")))
         if t["status"] in ("open", "in_progress") and mine:
-            acts.append(post_button(acc, "/tickets/close", {"id": t["id"]},
+            main.append(post_button(acc, "/tickets/close", {"id": t["id"]},
                                     _("Close"), "btn small navy"))
         if can_manage:
-            acts.append(post_button(acc, "/tickets/delete", {"id": t["id"]},
-                                    _("Delete"), "btn small danger"))
+            manage.append(
+                '<form method="post" action="/tickets/assign" class="tk-f">'
+                '%s<input type="hidden" name="id" value="%d"><label>%s'
+                '<select name="person">%s</select></label><button class="btn '
+                'small" type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"], esc(_("Assigned to")), options(
+                    [(p["id"], p["full_name"]) for p in techs],
+                    t["assignee_id"], _("Nobody")), esc(_("Save"))))
+            manage.append(
+                '<form method="post" action="/tickets/triage" class="tk-f">'
+                '%s<input type="hidden" name="id" value="%d"><label>%s'
+                '<select name="triage">%s</select></label><button class="btn '
+                'small" type="submit">%s</button></form>'
+                % (csrf_field(acc), t["id"], esc(_("Triage")), options(
+                    [(k, _(v) or _("No triage"))
+                     for k, v in TRIAGE_LABEL.items()], t["triage"]),
+                    esc(_("Save"))))
+            manage.append('<div class="tk-del">%s</div>' % post_button(
+                acc, "/tickets/delete", {"id": t["id"]}, _("Delete ticket"),
+                "btn small danger"))
+        if manage:
+            main.append('<details class="more tk-more"><summary class="btn '
+                        'small">%s</summary><div class="more-body">%s</div>'
+                        '</details>' % (esc(_("Manage")), "".join(manage)))
         colour = {"urgent": "red", "normal": "amber", "low": "gray"}.get(
             t["urgency"], "gray")
         tri = pill(_(TRIAGE_LABEL[t["triage"]]), "red") if t["triage"] \
@@ -663,22 +896,29 @@ def page_tickets(req):
         timer = ""
         if roles_mod.sees_timers(acc) and t["status"] == "in_progress" and \
                 t["started_at"]:
-            timer = " · ⏱ " + esc(_elapsed(t["started_at"]))
+            timer = '<span>⏱ %s</span>' % esc(_elapsed(t["started_at"]))
+        st_colour = {"open": "amber", "in_progress": "blue"}.get(
+            t["status"], "green")
+        photos = "".join(
+            '<a href="/tickets/photo/%d" target="_blank" rel="noopener">%s'
+            '</a>' % (ph["id"], esc(_("Photo"))) for ph in conn.execute(
+                "SELECT id FROM ticket_photos WHERE ticket_id=?",
+                (t["id"],)))
+        meta = "".join('<span>%s</span>' % esc(x) for x in (
+            "%s %s" % (_("Room"), t["room_number"] or "—"),
+            _("from %s") % t["creator_name"],
+            t["assignee_name"] or _("nobody assigned"))) + timer + photos
         cards.append(
-            '<div class="q-row"><span class="pill %s">%s</span>%s<div '
-            'class="q-main"><h4>%s</h4><p>%s %s · %s · %s · %s%s</p><p>%s</p>'
-            '</div><div class="q-actions">%s</div></div>'
-            % (colour, esc(_(t["urgency"].title())), tri, esc(t["title"]),
-               esc(_("Room")), esc(t["room_number"] or "—"),
-               esc(t["creator_name"]),
-               esc(t["assignee_name"] or _("nobody assigned")),
-               esc(_(t["status"].replace("_", " "))), timer,
-               esc(t["details"]) + "".join(
-                   ' <a href="/tickets/photo/%d" target="_blank" rel="noopener">'
-                   '%s</a>' % (ph["id"], esc(_("Photo")))
-                   for ph in conn.execute(
-                       "SELECT id FROM ticket_photos WHERE ticket_id=?",
-                       (t["id"],))), "".join(acts)))
+            '<article class="tk u-%s"><div class="tk-main"><div class='
+            '"tk-head"><h4>%s</h4>%s%s</div><div class="tk-meta">%s</div>%s'
+            '</div><div class="tk-side">%s<div class="tk-acts">%s</div></div>'
+            '</article>' % (
+                esc(t["urgency"]), esc(t["title"]),
+                pill(_(t["urgency"].title()), colour), tri, meta,
+                '<p class="tk-det">%s</p>' % esc(t["details"])
+                if t["details"] else "",
+                pill(_(t["status"].replace("_", " ").capitalize()),
+                     st_colour), "".join(main)))
     create = ""
     if roles_mod.has_cap(acc, "tickets.create"):
         rooms = services.list_rooms(conn, acc)
@@ -695,10 +935,34 @@ def page_tickets(req):
                      % options([("low", _("Low")), ("normal", _("Normal")),
                                 ("urgent", _("Urgent"))], "normal")),
                esc(_("Create ticket"))), _("New repair ticket"))
-    body = ('<div class="card card-pad">%s</div>' % "".join(cards)
+    body = ('<div class="tk-list">%s</div>' % "".join(cards)
             if cards else '<div class="empty-note">%s</div>'
             % esc(_("No open repair tickets.")))
-    return req.page(_("Repair tickets"), body + create)
+    return req.page(_("Repair tickets"), '<style>%s</style>' % TK_CSS
+                    + body + create)
+
+
+TK_CSS = (
+    ".tk-list{display:flex;flex-direction:column;gap:10px;margin-bottom:"
+    "16px}.tk{display:flex;gap:16px;align-items:flex-start;background:"
+    "var(--panel);border:1px solid var(--line);border-left:4px solid "
+    "var(--line);border-radius:12px;padding:14px 16px}.tk.u-urgent{border-"
+    "left-color:var(--red)}.tk.u-normal{border-left-color:var(--amber)}"
+    ".tk-main{flex:1;min-width:0}.tk-head{display:flex;flex-wrap:wrap;gap:"
+    "8px;align-items:center}.tk-head h4{margin:0;font-size:15.5px;color:"
+    "var(--ink);margin-right:4px}.tk-meta{display:flex;flex-wrap:wrap;gap:"
+    "4px 14px;margin-top:6px;font-size:13px;color:var(--muted)}.tk-meta a{"
+    "font-weight:600}.tk-det{margin:8px 0 0;font-size:13.5px;color:var(--ink"
+    ");line-height:1.45}.tk-side{display:flex;flex-direction:column;align-"
+    "items:flex-end;gap:10px;flex:none}.tk-acts{display:flex;gap:6px;align-"
+    "items:flex-start}.tk-more{position:relative}.tk-more .more-body{right:0;"
+    "left:auto;min-width:280px}.tk-f{display:flex;gap:8px;align-items:flex-"
+    "end;margin-bottom:10px}.tk-f label{display:flex;flex-direction:column;"
+    "gap:4px;font-size:12px;color:var(--muted);flex:1}.tk-f select{width:"
+    "100%}.tk-del{border-top:1px solid var(--line-soft);padding-top:10px}"
+    "@media (max-width:640px){.tk{flex-direction:column;gap:10px}.tk-side{"
+    "flex-direction:row;align-items:center;justify-content:space-between;"
+    "width:100%}.tk-more .more-body{min-width:240px}}")
 
 
 def act_ticket_create(req):
@@ -2010,6 +2274,8 @@ def register(app):
     app.add(P, "/rooms/finish", hp + "rooms.clean", act_room_finish)
     app.add(P, "/rooms/check", hp + "inspections.perform", act_room_check)
     app.add(P, "/rooms/assign", hp + "rooms.assign", act_room_assign)
+    app.add(P, "/rooms/assign-many", hp + "rooms.assign",
+            act_room_assign_many)
     app.add(P, "/rooms/flag", ("dnd.manage", "rooms.status"), act_room_flag)
     app.add(G, "/floorplan", hp + "floorplan.view", page_floorplan)
     app.add(G, "/day", hp + "day.manage", page_day)

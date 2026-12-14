@@ -141,6 +141,7 @@ CSS = (
     ".attn-fold>summary::-webkit-details-marker{display:none}"
     ".attn-fold>summary .attn-title{padding:0;margin-right:4px}"
     ".attn-count{font-size:12.5px;font-weight:700;padding:2px 9px;"
+    "white-space:nowrap;"
     "border-radius:999px}.attn-count.red{background:#f9e9e7;color:#a8322a}"
     ".attn-count.yellow{background:#f8efdb;color:#7a5406}"
     ".attn-chev{margin-left:auto;color:#66758e;transition:transform .15s}"
