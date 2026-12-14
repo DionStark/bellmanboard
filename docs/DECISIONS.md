@@ -1276,3 +1276,9 @@ and 320.
   top, then the archive as one list grouped by day with the filters in
   its header, then the templates as compact cards (settings folded);
   adding a template and rebuilding a day are folded at the bottom.
+
+- Owner, 13.12 late: a manager changes a room by hand from its card
+  (/rooms/<id>, a click on any tile): status Ready / To clean (new
+  /rooms/status, cap rooms.status, logged and sent to the PMS), DND,
+  guests in, urgent, clean first (priority), hold, clean after a time,
+  housekeeper, type.

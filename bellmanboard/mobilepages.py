@@ -758,6 +758,8 @@ def panel_room(req, card_route=False):
             [esc(_("Building")), esc(room["building"] or "—")],
             [esc(_("Floor")), esc(room["floor"] or "—")]]
     body = card(table([_("What"), _("Value")], rows), _("Room"))
+    if r is not None:
+        body = _room_controls(req, r, day) + body
     body += _room_tickets(req, room)
     if r is not None and _can(acc, "photos.view"):
         photos = room_photos(conn, acc, r["id"])
@@ -773,6 +775,109 @@ def panel_room(req, card_route=False):
     return req.page("%s %s" % (_("Room"), room["number"]), body,
                     active="/floorplan" if card_route else "/rooms",
                     subtitle=day, head_actions=action)
+
+
+RC_CSS = (
+    ".rc{background:var(--panel);border:1px solid var(--line);border-radius:"
+    "14px;padding:16px 18px;margin-bottom:14px}.rc h3{margin:0 0 4px}.rc>"
+    ".sub{margin-bottom:12px;display:block}.rc-g{display:grid;grid-template-"
+    "columns:170px 1fr;gap:10px 16px;align-items:center;padding:10px 0;"
+    "border-top:1px solid var(--line-soft)}.rc-g>b{font-size:13px;color:"
+    "var(--muted)}.rc-b{display:flex;flex-wrap:wrap;gap:6px;align-items:"
+    "center}.rc-b form{display:inline-flex;gap:6px;align-items:center}.rc-b "
+    ".btn.on{background:#2f5aa8 !important;border-color:#2f5aa8 !important;"
+    "color:#fff !important}.rc-b select,.rc-b input{padding:6px 9px;font-"
+    "size:13px}"
+    "@media (max-width:640px){.rc-g{grid-template-columns:1fr;gap:6px}}")
+
+
+def _room_controls(req, r, day):
+    """Everything a manager changes on one room, in one place (owner,
+    13.12: "how does a manager set DND or raise the priority?")."""
+    from .web import post_button, options as opts
+    acc, conn = req.account, req.conn
+    back = "/rooms/%d?date=%s" % (r["id"], day)
+    groups = []
+
+    def toggle(url, data, label_on, label_off, on):
+        return post_button(acc, url, data, label_on if on else label_off,
+                           "btn small on" if on else "btn small")
+    if _can(acc, "rooms.status"):
+        st = r["status"]
+        groups.append((_("Status"), "".join((
+            post_button(acc, "/rooms/status", {"id": r["id"],
+                                                "status": "done"},
+                        _("Ready"), "btn small on" if st == "done"
+                        else "btn small"),
+            post_button(acc, "/rooms/status", {"id": r["id"],
+                                                "status": "pending"},
+                        _("To clean"), "btn small on" if st == "pending"
+                        else "btn small"),
+            '<span class="sub">%s</span>' % esc(_(
+                "Set by hand; the day log keeps who and when."))))))
+    marks = []
+    if _can(acc, "dnd.manage") and r["status"] != "done":
+        marks.append(toggle("/rooms/flag", {"id": r["id"], "flag": "dnd",
+                                            "value": "0" if r["dnd"]
+                                            else "1"},
+                            _("DND on — switch off"), _("DND"), r["dnd"]))
+    if _can(acc, "rooms.status"):
+        marks.append(toggle("/rooms/flag", {
+            "id": r["id"], "flag": "occupied",
+            "value": "0" if r["occupied"] else "1"},
+            _("Guests in — switch off"), _("Guests in"), r["occupied"]))
+        marks.append(toggle("/rooms/flag", {
+            "id": r["id"], "flag": "urgent",
+            "value": "0" if r["urgent"] else "1"},
+            _("Urgent — switch off"), _("Urgent"), r["urgent"]))
+    if marks:
+        groups.append((_("Marks"), "".join(marks)))
+    if _can(acc, "rooms.status") and r["status"] == "pending":
+        order = [
+            toggle("/rooms/priority", {"id": r["id"], "on": "0" if
+                                       r["priority"] else "1", "back": back},
+                   _("Priority on — back to normal"),
+                   _("Clean first (priority)"), r["priority"]),
+            toggle("/rooms/park", {"id": r["id"], "on": "0" if r["parked"]
+                                   else "1", "back": back},
+                   _("On hold — release"), _("Hold: guests still in"),
+                   r["parked"]),
+            '<form method="post" action="/rooms/after">%s<input type="hidden"'
+            ' name="id" value="%d"><input type="hidden" name="back" value="'
+            '%s"><input type="time" name="at" value="%s" aria-label="%s">'
+            '<button class="btn small" type="submit">%s</button></form>' % (
+                csrf_field(acc), r["id"], esc(back), esc(clock.local_hm(
+                    conn, acc["hotel_id"], r["not_before"]) or ""),
+                esc(_("Clean after")), esc(_("Clean after")))]
+        groups.append((_("Cleaning order"), "".join(order)))
+    if _can(acc, "rooms.assign") and r["status"] == "pending":
+        keepers = services.people_for_assignment(conn, acc, ("HOUSEKEEPER",))
+        if keepers:
+            groups.append((_("Housekeeper"), (
+                '<form method="post" action="/rooms/assign">%s<input type='
+                '"hidden" name="id" value="%d"><select name="person">%s'
+                '</select><button class="btn small navy" type="submit">%s'
+                '</button></form>' % (csrf_field(acc), r["id"], opts(
+                    [(k["id"], k["full_name"]) for k in keepers],
+                    r["assignee_id"], _("Unassigned")), esc(_("Assign"))))))
+    if _can(acc, "day.manage") and r["status"] == "pending":
+        groups.append((_("Type"), (
+            '<form method="post" action="/day/kind">%s<input type="hidden" '
+            'name="id" value="%d"><select name="kind">%s</select><button '
+            'class="btn small" type="submit">%s</button></form>' % (
+                csrf_field(acc), r["id"], opts(
+                    [(k, _(services.KIND_LABEL[k]))
+                     for k in services.ROOM_KINDS], r["kind"]),
+                esc(_("Save"))))))
+    if not groups:
+        return ""
+    return ('<style>%s</style><section class="rc"><h3>%s</h3><span class='
+            '"sub">%s</span>%s</section>' % (
+                RC_CSS, esc(_("Change this room")), esc(_(
+                    "Every change works at once and is written in the day "
+                    "log.")), "".join(
+                    '<div class="rc-g"><b>%s</b><div class="rc-b">%s</div>'
+                    '</div>' % (esc(t), h) for t, h in groups)))
 
 
 def panel_room_card(req):

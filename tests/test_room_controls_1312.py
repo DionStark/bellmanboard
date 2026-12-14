@@ -1,0 +1,68 @@
+"""Owner, 13.12: a manager changes a room by hand from its card -- DND,
+guests in, urgent, priority, hold, clean-after, status, person, type."""
+import os
+import unittest
+
+from helpers import Client, load_board, make_fixture, start_server
+
+
+class RoomControlsTest(unittest.TestCase):
+    def setUp(self):
+        self.conn, self.ids = make_fixture()
+        load_board(self.conn, self.ids)
+        self.server, port = start_server(
+            self.ids["_db"], os.path.join(os.path.dirname(self.ids["_db"]),
+                                          "uploads"))
+        self.c = Client(port)
+        self.c.login("gm@test.example")
+        self.dr = self.conn.execute(
+            "SELECT d.id FROM day_rooms d JOIN rooms r ON r.id=d.room_id "
+            "WHERE d.hotel_id=? AND r.number='102'",
+            (self.ids["hotel"],)).fetchone()[0]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.conn.close()
+
+    def row(self):
+        return self.conn.execute("SELECT * FROM day_rooms WHERE id=?",
+                                 (self.dr,)).fetchone()
+
+    def test_card_has_controls_and_they_work(self):
+        st, html, _h, _d = self.c.request("GET", "/rooms/%d" % self.dr)
+        self.assertEqual(st, 200)
+        for text in ("Change this room", "/rooms/flag", "/rooms/priority",
+                     "/rooms/park", "/rooms/after", "/rooms/status",
+                     "Clean first (priority)"):
+            self.assertIn(text, html)
+        self.assertEqual(self.c.post("/rooms/flag", {
+            "id": self.dr, "flag": "dnd", "value": "1"})[0], 303)
+        self.assertEqual(self.row()["dnd"], 1)
+        self.assertEqual(self.c.post("/rooms/priority", {
+            "id": self.dr, "on": "1", "back": "/rooms/%d" % self.dr})[0],
+            303)
+        self.assertEqual(self.row()["priority"], 1)
+        self.assertEqual(self.c.post("/rooms/status", {
+            "id": self.dr, "status": "done"})[0], 303)
+        self.assertEqual(self.row()["status"], "done")
+        self.assertEqual(self.c.post("/rooms/status", {
+            "id": self.dr, "status": "pending"})[0], 303)
+        self.assertEqual(self.row()["status"], "pending")
+        log = [r[0] for r in self.conn.execute(
+            "SELECT action FROM day_log WHERE hotel_id=?",
+            (self.ids["hotel"],))]
+        self.assertIn("status_set_ready", log)
+        self.assertIn("status_set_to_clean", log)
+
+    def test_housekeeper_cannot_set_status(self):
+        from helpers import acct
+        from bellmanboard import services
+        maria = acct(self.conn, self.ids["maria"])
+        with self.assertRaises(PermissionError):
+            services.set_room_status_manual(self.conn, maria, self.dr,
+                                            "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

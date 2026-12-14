@@ -929,6 +929,36 @@ def set_room_flag(conn, account, day_room_id, flag, value):
     _replan(conn, account["hotel_id"])
 
 
+def set_room_status_manual(conn, account, day_room_id, status):
+    """A manager sets the status by hand (owner, 13.12): 'done' = ready,
+    'pending' = to clean again.  An open cleaning is closed; every
+    change is in the day log and goes to the PMS like a normal one."""
+    require_cap(account, "rooms.status")
+    dr = _row(conn, "day_rooms", day_room_id, account["hotel_id"])
+    now = _iso()
+    if status == "done":
+        conn.execute(
+            "UPDATE day_rooms SET status='done', finished_at=COALESCE("
+            "finished_at, ?), checked_by=?, checked_at=? WHERE id=?",
+            (now, account["id"], now, dr["id"]))
+        writeback, action = "inspected", "status_set_ready"
+    elif status == "pending":
+        conn.execute(
+            "UPDATE day_rooms SET status='pending', started_at=NULL, "
+            "finished_at=NULL, checked_by=NULL, checked_at=NULL, offered=0 "
+            "WHERE id=?", (dr["id"],))
+        writeback, action = "dirty", "status_set_to_clean"
+    else:
+        raise ValueError("unknown status")
+    conn.execute("UPDATE cleaning_sessions SET finished_at=? WHERE "
+                 "day_room_id=? AND finished_at IS NULL", (now, dr["id"]))
+    _log(conn, account, dr["date"], action, dr["room_id"],
+         details="%s -> %s" % (dr["status"], status))
+    _pms_writeback(conn, account["hotel_id"], dr["room_id"], writeback)
+    conn.commit()
+    _replan(conn, account["hotel_id"])
+
+
 def set_room_kind(conn, account, day_room_id, kind):
     require_cap(account, "day.manage")
     if kind not in ROOM_KINDS:

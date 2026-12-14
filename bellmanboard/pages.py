@@ -119,6 +119,10 @@ def page_rooms(req):
             % (state, r["id"], esc(r["number"]), esc(" ".join(flags)),
                status_icon(state), esc(label), esc(bottom), timer))
     count_label = _("Showing %d of %d rooms") % (len(shown), len(rows))
+    if roles_mod.has_cap(acc, "rooms.status") or \
+            roles_mod.has_cap(acc, "dnd.manage"):
+        count_label += " · " + _("click a room to change its status, DND, "
+                                 "priority or housekeeper")
     board = ('<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:'
              'center;margin:14px 0">%s%s<span class="sub">%s</span></div>'
              '<div class="card card-pad"><div class="room-grid">%s</div>'
@@ -370,6 +374,12 @@ def act_room_assign(req):
     services.assign_room(req.conn, req.account, req.f("id"),
                          req.f("person") or None)
     raise Redirect(req.h._back_target(req.path))
+
+
+def act_room_status(req):
+    services.set_room_status_manual(req.conn, req.account, req.f("id"),
+                                    req.f("status"))
+    raise Redirect(req.h._back_target(req.path), ("ok", _("Saved.")))
 
 
 def act_room_flag(req):
@@ -2633,6 +2643,7 @@ def register(app):
     app.add(P, "/rooms/assign-many", hp + "rooms.assign",
             act_room_assign_many)
     app.add(P, "/rooms/flag", ("dnd.manage", "rooms.status"), act_room_flag)
+    app.add(P, "/rooms/status", hp + "rooms.status", act_room_status)
     app.add(G, "/floorplan", hp + "floorplan.view", page_floorplan)
     app.add(G, "/day", hp + "day.manage", page_day)
     app.add(P, "/day/manual", hp + "day.manage", act_day_manual)
