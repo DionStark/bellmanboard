@@ -19,7 +19,7 @@ from . import roles as roles_mod
 from .i18n import _
 from .mobilepages import _empty, _row, _screen
 from .web import (Redirect, Response, card, csrf_field, esc, field,
-                  options, pill, post_button, table)
+                  human_dates, options, pill, post_button, table)
 
 G, P = "GET", "POST"
 PER_PAGE = 25
@@ -219,87 +219,154 @@ def page_mobile_report(req):
 
 # ----------------------------------------------------------- the desktop
 
+RP_CSS = (
+    ".rp-top{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,"
+    "1fr));gap:12px;margin-bottom:16px}.rp-act{background:var(--panel);border"
+    ":1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex"
+    ";flex-direction:column;gap:8px}.rp-act h4{margin:0;font-size:15px;color:"
+    "var(--ink)}.rp-act p{margin:0;font-size:12.5px;color:var(--muted);line-"
+    "height:1.4}.rp-act form{display:flex;flex-wrap:wrap;gap:8px;align-items:"
+    "end;margin-top:auto}.rp-act .field{margin:0}.rp-act .btn{margin-top:auto"
+    ";align-self:flex-start}.rp-act input,.rp-act select,.rp-head input,"
+    ".rp-head select{padding:7px 9px;border-radius:8px;border:1px solid "
+    "var(--line);font:inherit;font-size:13px;background:var(--panel);color:"
+    "var(--ink)}.rp-act .btn{margin-top:0}"
+    ".rp-arch{background:var(--panel);border:1px solid var(--line);border-"
+    "radius:14px;overflow:hidden;margin-bottom:16px}.rp-head{display:flex;"
+    "flex-wrap:wrap;gap:10px;align-items:center;padding:12px 16px;border-"
+    "bottom:1px solid var(--line)}.rp-head h3{margin:0;font-size:16px}.rp-"
+    "head form{display:flex;gap:8px;align-items:center;margin-left:auto;flex-"
+    "wrap:wrap}.rp-head input,.rp-head select{padding:6px 9px;font-size:13px}"
+    ".rp-day{padding:8px 16px 4px;font-size:12px;font-weight:700;letter-"
+    "spacing:.05em;text-transform:uppercase;color:var(--muted);background:"
+    "var(--line-soft)}.rp-row{display:grid;grid-template-columns:minmax(0,1fr"
+    ") 150px 160px auto;gap:12px;align-items:center;padding:9px 16px;border-"
+    "top:1px solid var(--line-soft);font-size:13.5px}.rp-row:hover{"
+    "background:var(--line-soft)}.rp-row a.t{font-weight:600;color:var(--ink"
+    ");text-decoration:none}.rp-row a.t:hover{text-decoration:underline}.rp-"
+    "row .sub{font-size:12px}.rp-row .acts{display:flex;gap:6px;justify-"
+    "content:flex-end}.rp-dept{display:inline-block;font-size:11.5px;padding:"
+    "2px 8px;border-radius:999px;background:var(--blue-bg);color:var(--blue)"
+    "}.rp-empty{padding:22px 16px;color:var(--muted);text-align:center}.rp-"
+    "pager{padding:10px 16px}"
+    ".rp-tpls{display:grid;grid-template-columns:repeat(auto-fill,minmax("
+    "320px,1fr));gap:12px;margin-bottom:16px}.rp-tpl{background:var(--panel)"
+    ";border:1px solid var(--line);border-radius:14px;padding:14px 16px;"
+    "display:flex;flex-direction:column;gap:10px}.rp-tpl h4{margin:0;font-"
+    "size:15px}.rp-tpl .gen{display:flex;gap:8px;flex-wrap:wrap;align-items:"
+    "center}.rp-tpl .gen select{padding:6px 9px;font-size:13px}.rp-tpl "
+    "details>summary{cursor:pointer;font-size:13px;color:var(--muted)}"
+    ".rp-fold{background:var(--panel);border:1px solid var(--line);border-"
+    "radius:14px;padding:12px 16px;margin-bottom:12px}.rp-fold>summary{"
+    "cursor:pointer;font-weight:700}.rp-fold[open]>summary{margin-bottom:"
+    "12px}"
+    "@media (max-width:760px){.rp-row{grid-template-columns:minmax(0,1fr) "
+    "auto}.rp-row .p,.rp-row .who{display:none}.rp-head form{margin-left:0}}")
+
+
 def archive_card(req):
-    """The top of /reports: filters, the archive itself, a department
-    report for a free period and (for the GM contour) a day rebuild."""
+    """The report archive: one list grouped by day, the filters in its
+    header (owner, 13.12: the old page was a pile of forms)."""
     acc, conn = req.account, req.conn
     date, dept, page = _filters(req)
     rows, total, page, pages = _page_runs(req, date, dept, page)
-    form = ('<form method="get" action="/reports" style="display:flex;'
-            'gap:8px;align-items:end;flex-wrap:wrap">%s%s<button '
-            'class="btn navy" type="submit">%s</button></form>'
-            % (field(_("Date"), '<input type="date" name="date" '
-                     'value="%s">' % esc(date)),
-               field(_("Department"), '<select name="dept">%s</select>'
-                     % _dept_options(dept)), esc(_("Show"))))
+    form = ('<form method="get" action="/reports"><input type="date" name='
+            '"date" value="%s" aria-label="%s"><select name="dept" aria-label'
+            '="%s">%s</select><button class="btn small navy" type="submit">%s'
+            '</button>%s</form>' % (
+                esc(date), esc(_("Date")), esc(_("Department")),
+                _dept_options(dept), esc(_("Show")),
+                ' <a class="btn small" href="/reports">%s</a>' % esc(
+                    _("Reset")) if date or dept else ""))
     above = reports.recipients(conn, acc)
-    lines = []
+    lines, day = [], None
     for run in rows:
-        acts = ('<a class="btn small" href="/reports/file/%d">%s</a>'
-                % (run["id"], esc(_("Download"))))
+        made = (run["created_at"] or "")[:10]
+        if made != day:
+            day = made
+            lines.append('<div class="rp-day">%s</div>' % esc(
+                human_dates(made) if made else ""))
+        acts = ('<a class="btn small" href="/reports/file/%d" title="%s">'
+                '%s</a>' % (run["id"], esc(_("Download")), esc(_("Download"))))
         if run["generated_by"] == acc["id"] and above:
-            acts += " " + post_button(
+            acts += post_button(
                 acc, "/reports/send", {"id": run["id"]},
                 _("Send to %s") % ", ".join(roles_mod.title(x)
                                             for x in above))
-        lines.append([
-            '<a href="/reports/run/%d">%s</a>%s'
-            % (run["id"], esc(_title(run)),
-               " " + pill(_("new"), "green") if _is_new(run, acc) else ""),
-            esc(_period(run)),
-            esc(_(dailyreports.DEPARTMENTS[run["department"]]["label"])
-                if run["department"] in dailyreports.DEPARTMENTS
-                else _("Template")),
-            esc(_made_by(run)), acts])
+        lines.append(
+            '<div class="rp-row"><div><a class="t" href="/reports/run/%d">%s'
+            '</a>%s<span class="sub" style="display:block">%s</span></div>'
+            '<div class="p"><span class="rp-dept">%s</span></div><div class='
+            '"who sub">%s</div><div class="acts">%s</div></div>' % (
+                run["id"], esc(_title(run)),
+                " " + pill(_("new"), "green") if _is_new(run, acc) else "",
+                esc(_period(run)),
+                esc(_(dailyreports.DEPARTMENTS[run["department"]]["label"])
+                    if run["department"] in dailyreports.DEPARTMENTS
+                    else _("Template")), esc(_made_by(run)), acts))
     inbox = reports.inbox_count(conn, acc)
-    out = card(form + table(
-        [_("Report"), _("Period"), _("Department"), _("Made by"), ""],
-        lines, _("No reports yet. The day's reports are built by "
-                 "themselves after the night audit, or in the "
-                 "morning."))
-        + _pager("/reports", date, dept, page, pages),
-        _("Report archive"),
-        (_("%d new for you") % inbox if inbox else "")
-        + ((" · " if inbox else "") + _("%d reports") % total))
+    return (
+        '<section class="rp-arch"><div class="rp-head"><h3>%s</h3><span '
+        'class="sub">%s</span>%s</div>%s<div class="rp-pager">%s</div>'
+        '</section>' % (
+            esc(_("Report archive")),
+            esc((_("%d new for you") % inbox + " · " if inbox else "")
+                + _("%d reports") % total), form,
+            "".join(lines) or '<div class="rp-empty">%s</div>' % esc(_(
+                "No reports yet. The day's reports are built by themselves "
+                "after the night audit, or in the morning.")),
+            _pager("/reports", date, dept, page, pages)))
+
+
+def quick_actions(req):
+    """The two or three things people come to Reports for, side by side."""
+    acc, conn = req.account, req.conn
+    today = req.today()
+    out = []
+    if roles_mod.has_cap(acc, "reports.view"):
+        out.append(
+            '<div class="rp-act"><h4>%s</h4><p>%s</p><a class="btn gold" '
+            'href="/reports/daily">%s</a></div>' % (
+                esc(_("Daily summary")), esc(_(
+                    "Cleaned, not ready, DND and refused service, checks, "
+                    "repairs, overtime, shifts closed by the system — with "
+                    "charts and an xlsx file.")), esc(_("Open"))))
     mine = [(k, _(v["label"]))
             for k, v in dailyreports.DEPARTMENTS.items()
             if acc["role"] in dailyreports.department_audience(
                 conn, acc["hotel_id"], k)
             or roles_mod.has_cap(acc, "reports.manage_templates")]
-    today = req.today()
     if mine:
-        out += card(
-            '<form method="post" action="/reports/standard" '
-            'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">'
-            '%s%s%s%s<button class="btn gold" type="submit">%s</button>'
-            '</form>' % (
-                csrf_field(acc),
-                field(_("Department"),
-                      '<select name="department">%s</select>'
-                      % options(mine)),
-                field(_("From"), '<input type="date" name="from" '
-                      'value="%s">' % esc(today[:8] + "01")),
-                field(_("To"), '<input type="date" name="to" value="%s">'
-                      % esc(today)),
-                esc(_("Generate"))),
-            _("A department report for a period"),
-            _("Up to 366 days, from the real data. Yours until you "
-              "send it up."))
-    if roles_mod.has_cap(acc, "reports.manage_templates"):
-        out += card(
-            '<form method="post" action="/reports/rebuild" '
-            'style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">'
-            '%s%s<button class="btn small" type="submit">%s</button>'
-            '</form>' % (
-                csrf_field(acc),
-                field(_("Date"), '<input type="date" name="date" '
-                      'value="%s">' % esc(today)),
-                esc(_("Rebuild the day"))),
-            _("Rebuild one day"),
-            _("The same reports, counted again from the data as it "
-              "stands now."))
-    return out
+        out.append(
+            '<div class="rp-act"><h4>%s</h4><p>%s</p><form method="post" '
+            'action="/reports/standard">%s<select name="department" aria-'
+            'label="%s">%s</select><input type="date" name="from" value="%s"'
+            ' aria-label="%s"><input type="date" name="to" value="%s" aria-'
+            'label="%s"><button class="btn navy" type="submit">%s</button>'
+            '</form></div>' % (
+                esc(_("A department report for a period")), esc(_(
+                    "Up to 366 days, from the real data. Yours until you "
+                    "send it up.")), csrf_field(acc), esc(_("Department")),
+                options(mine), esc(today[:8] + "01"), esc(_("From")),
+                esc(today), esc(_("To")), esc(_("Generate"))))
+    return '<div class="rp-top">%s</div>' % "".join(out) if out else ""
 
+
+def tools_fold(req):
+    """Rarely used: rebuilding a day."""
+    acc = req.account
+    if not roles_mod.has_cap(acc, "reports.manage_templates"):
+        return ""
+    return (
+        '<details class="rp-fold"><summary>%s</summary><form method="post" '
+        'action="/reports/rebuild" style="display:flex;gap:8px;align-items:'
+        'end;flex-wrap:wrap">%s%s<button class="btn small" type="submit">%s'
+        '</button></form><p class="sub">%s</p></details>' % (
+            esc(_("Rebuild one day")), csrf_field(acc),
+            field(_("Date"), '<input type="date" name="date" value="%s">'
+                  % esc(req.today())), esc(_("Rebuild the day")),
+            esc(_("The same reports, counted again from the data as it "
+                  "stands now."))))
 
 def _snapshot_desktop(data):
     out = []

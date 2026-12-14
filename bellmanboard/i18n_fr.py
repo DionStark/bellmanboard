@@ -2484,6 +2484,8 @@ FR_EXTRA.update({
     'Received and cancelled': 'Reçues et annulées',
     'Done recently': 'Terminées récemment',
     'No contact details yet.': 'Pas encore de coordonnées.',
+    'Template settings': 'Réglages du modèle',
+    "Your own report layouts, filled from the hotel's data": "Vos propres modèles de rapport, remplis avec les données de l'hôtel",
     "Phone and hourly rate": "Téléphone et taux horaire",
     "New temporary password": "Nouveau mot de passe temporaire",
     "Shift log": "Journal du quart", "Work now": "Travail du jour",

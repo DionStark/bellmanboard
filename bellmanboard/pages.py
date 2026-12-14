@@ -1946,36 +1946,34 @@ def page_reports(req):
     blocks = []
     for t in templates:
         layout_rows = json.loads(t["layout"])
-        gen = ('<form method="post" action="/reports/generate" style="display:'
-               'flex;gap:8px;align-items:end;flex-wrap:wrap">%s<input type='
-               '"hidden" name="id" value="%d">%s%s%s<button class="btn gold" '
-               'type="submit">%s</button></form>'
-               % (csrf_field(acc), t["id"],
-                  field(_("Period"), '<select name="period">%s</select>'
-                        % options([("today", _("Today")),
-                                   ("yesterday", _("Yesterday")),
-                                   ("week", _("This week")),
-                                   ("month", _("This month")),
-                                   ("custom", _("Custom dates"))], "month")),
-                  field(_("From"), '<input type="date" name="from" value="%s">'
-                        % esc(month_start)),
-                  field(_("To"), '<input type="date" name="to" value="%s">'
-                        % esc(today)), esc(_("Generate"))))
-        hist_rows = []
-        for r in runs_by_tpl.get(t["id"], [])[:3]:
-            nodata = sum(1 for row in json.loads(r["data"])
-                         if row.get("value") == reports.NO_DATA)
-            hist_rows.append([
-                "%s — %s" % (esc(r["period_from"]), esc(r["period_to"])),
-                esc(clock.human(conn, acc["hotel_id"], r["created_at"])),
-                pill(_("%d rows no data") % nodata, "amber") if nodata
-                else pill(_("all rows filled"), "green"),
-                '<a class="btn small" href="/reports/file/%d">%s</a>'
-                % (r["id"], esc(_("Download")))])
-        hist = ('<div class="mt"><div class="sub">%s</div>%s</div>'
-                % (esc(_("Last reports")),
-                   table([_("Period"), _("Created"), "", ""], hist_rows,
-                         _("Not generated yet."))))
+        gen = ('<form method="post" action="/reports/generate" class="gen">'
+               '%s<input type="hidden" name="id" value="%d"><select name='
+               '"period" aria-label="%s">%s</select><button class="btn gold '
+               'small" type="submit">%s</button><details style="width:100%%">'
+               '<summary>%s</summary><div style="display:flex;gap:8px;'
+               'flex-wrap:wrap;margin-top:6px"><input type="date" name="from"'
+               ' value="%s" aria-label="%s"><input type="date" name="to" '
+               'value="%s" aria-label="%s"></div></details></form>'
+               % (csrf_field(acc), t["id"], esc(_("Period")), options(
+                   [("today", _("Today")), ("yesterday", _("Yesterday")),
+                    ("week", _("This week")), ("month", _("This month")),
+                    ("custom", _("Custom dates"))], "month"),
+                  esc(_("Generate")), esc(_("Custom dates")),
+                  esc(month_start), esc(_("From")), esc(today),
+                  esc(_("To"))))
+        last = runs_by_tpl.get(t["id"], [])[:3]
+        hist = "".join(
+            '<div class="sub">%s · <a href="/reports/file/%d">%s</a>%s</div>'
+            % (esc("%s — %s" % (r["period_from"], r["period_to"])
+                   if r["period_from"] != r["period_to"]
+                   else r["period_to"]), r["id"], esc(_("Download")),
+               " · " + esc(_("%d rows no data") % sum(
+                   1 for row in json.loads(r["data"])
+                   if row.get("value") == reports.NO_DATA))
+               if any(row.get("value") == reports.NO_DATA
+                      for row in json.loads(r["data"])) else "")
+            for r in last) or '<div class="sub">%s</div>' % esc(
+                _("Not generated yet."))
         extra = ""
         if manage:
             assigned = reports.template_roles(conn, t["id"])
@@ -2038,22 +2036,27 @@ def page_reports(req):
                 % (csrf_field(acc), t["id"],
                    esc(_("Delete this template for good. Past reports "
                          "stay.")), esc(_("Delete template"))))
-            extra = ('<div class="mt"><div class="sub">%s</div>%s</div>'
-                     '<details class="mt"><summary>%s</summary>%s</details>'
-                     '<details class="mt"><summary>%s</summary>%s</details>'
-                     % (esc(_("Who can generate it")), role_btns,
+            extra = ('<details><summary>%s</summary><div class="mt"><div '
+                     'class="sub">%s</div>%s</div><details class="mt"><summary'
+                     '>%s</summary>%s</details><details class="mt"><summary>'
+                     '%s</summary>%s</details></details>'
+                     % (esc(_("Template settings")),
+                        esc(_("Who can generate it")), role_btns,
                         esc(_("What fills each row")), mapping,
                         esc(_("Rename, new sample, schedule, delete")), care))
-        blocks.append(card(gen + hist + extra, t["name"],
-                           _("%d rows · from %s")
-                           % (len(layout_rows), t["source_name"] or "—")))
+        blocks.append(
+            '<article class="rp-tpl"><div><h4>%s</h4><span class="sub">%s'
+            '</span></div>%s<div>%s</div>%s</article>' % (
+                esc(t["name"]), esc(_("%d rows · from %s") % (
+                    len(layout_rows), t["source_name"] or "—")), gen, hist,
+                extra))
     upload = ""
     if manage:
-        upload = card(
-            '<details><summary>%s</summary><form method="post" '
-            'action="/reports/upload" enctype="multipart/form-data" '
-            'class="mt">%s%s%s<button class="btn navy" type="submit">%s'
-            '</button></form></details>' % (
+        upload = (
+            '<details class="rp-fold"><summary>%s</summary><form method="post"'
+            ' action="/reports/upload" enctype="multipart/form-data">%s%s%s'
+            '<button class="btn navy" type="submit">%s</button></form>'
+            '</details>' % (
                 esc(_("Add a template")), csrf_field(acc), field(
                     _("Template name"), '<input name="name" required>'),
                 field(_("Sample of a finished report (.xlsx, .csv or text)"),
@@ -2062,22 +2065,26 @@ def page_reports(req):
                       _("The system learns the rows and matches each to "
                         "the hotel's data. Rows it cannot fill say "
                         "\"no data\".")),
-                esc(_("Upload template"))), _("New template"))
-    head = '<h2 class="mt">%s</h2>' % esc(_("My templates"))
-    body = "".join(blocks) or card('<div class="empty-note">%s</div>' % esc(
-        _("No templates yet. Add one at the bottom of this page.")
-        if manage else _("No report templates are assigned to your role.")))
-    # the GM's 23:30 summary stays the managers' contour (reports.view);
-    # the archive above it is everybody's
-    daily = card('<a class="btn gold" href="/reports/daily">%s</a> <span '
-                 'class="sub">%s</span>' % (esc(_("Daily summary")), esc(_(
-                     "Cleaned, not ready, DND and refused service, checks, "
-                     "repairs, overtime, shifts closed by the system — with "
-                     "charts and an xlsx file.")))) \
-        if roles_mod.has_cap(acc, "reports.view") else ""
+                esc(_("Upload template"))))
+    tpls = ""
+    if blocks:
+        tpls = ('<div class="st-h" style="display:flex;gap:10px;align-items:'
+                'baseline;margin:6px 0 10px"><h3 style="margin:0;font-size:'
+                '16px">%s</h3><span class="sub">%s</span></div><div class='
+                '"rp-tpls">%s</div>' % (
+                    esc(_("My templates")), esc(_(
+                        "Your own report layouts, filled from the hotel's "
+                        "data")), "".join(blocks)))
+    elif manage:
+        tpls = ""
     from . import reportpages
-    return req.page(_("Reports"), reportpages.archive_card(req)
-                    + head + body + daily + upload)
+    # owner, 13.12: what people come for first (the summary, a period
+    # report), then the archive, then templates; rare tools folded
+    return req.page(_("Reports"), '<style>%s</style>' % reportpages.RP_CSS
+                    + reportpages.quick_actions(req)
+                    + reportpages.archive_card(req) + tpls + upload
+                    + reportpages.tools_fold(req))
+
 
 def act_report_upload(req):
     if "sample" not in req.files:

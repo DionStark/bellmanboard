@@ -1259,3 +1259,20 @@ and 320.
   `220`, 993 `* OK`); 25 and 587 as before. The check runs on the server
   itself, so a firewall is never the cause: the firewall advice is gone,
   the step now says the service is not listening and how to see it.
+
+
+## Owner remarks 13.12 late — Stock, Reports, Today + Rooms
+
+- Today and Rooms are one menu section: the live board (Rooms) first,
+  "Plan the day" next to it; the status counters are the board's filter.
+- Stock: every Stock page opens with the same overview strip (items,
+  below par, floor requests, orders, stock count, suppliers -- each a
+  link). Items grouped by category with a level bar against par and a
+  "Below par" filter; the purchase list grouped by supplier (one card =
+  one order); orders and floor requests as cards, the finished ones
+  folded; the stock count grouped by category with a progress bar;
+  suppliers as cards. Adding and editing items is folded away.
+- Reports: the daily summary and a period report side by side at the
+  top, then the archive as one list grouped by day with the filters in
+  its header, then the templates as compact cards (settings folded);
+  adding a template and rebuilding a day are folded at the bottom.
