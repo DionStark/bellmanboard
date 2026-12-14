@@ -787,7 +787,12 @@ RC_CSS = (
     "center}.rc-b form{display:inline-flex;gap:6px;align-items:center}.rc-b "
     ".btn.on{background:#2f5aa8 !important;border-color:#2f5aa8 !important;"
     "color:#fff !important}.rc-b select,.rc-b input{padding:6px 9px;font-"
-    "size:13px}"
+    "size:13px;max-width:100%}.rc-b{min-width:0}.rc-g>*{min-width:0}"
+    ".rc-opt{display:inline-flex;gap:4px;align-items:center;font-size:13px;"
+    "padding:4px 8px;border:1px solid var(--line);border-radius:8px;cursor:"
+    "pointer}.rc-opt:has(input:checked){border-color:#2f5aa8;color:"
+    "var(--ink)}.rc-rush{display:flex !important;flex-wrap:wrap;width:100%;"
+    "min-width:0}.rc-rush input[name=title]{flex:1 1 200px;min-width:0}"
     "@media (max-width:640px){.rc-g{grid-template-columns:1fr;gap:6px}}")
 
 
@@ -926,7 +931,7 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
                      for k in services.ROOM_KINDS], r["kind"]),
                 esc(_("Save"))))))
     if _can(acc, "tickets.create"):
-        open_t = conn.execute(
+        open_t = [] if not _can(acc, "tickets.view") else conn.execute(
             "SELECT title, urgency FROM tickets WHERE hotel_id=? AND "
             "room_id=? AND status<>'closed' AND deleted_at='' ORDER BY id",
             (acc["hotel_id"], r["room_id"])).fetchall()
@@ -934,8 +939,7 @@ def _room_controls(req, r, day, title=None, extra="", back=None):
             '<form method="post" action="/tickets/create" class="rc-rush">%s'
             '<input type="hidden" name="room" value="%d"><input type="hidden"'
             ' name="back" value="%s"><input name="title" required maxlength='
-            '"200" placeholder="%s" aria-label="%s" style="min-width:220px;'
-            'flex:1"><select name="urgency" aria-label="%s">%s</select>'
+            '"200" placeholder="%s" aria-label="%s"><select name="urgency" aria-label="%s">%s</select>'
             '<button class="btn small navy" type="submit">%s</button></form>'
             '%s' % (
                 csrf_field(acc), r["room_id"], esc(back),
