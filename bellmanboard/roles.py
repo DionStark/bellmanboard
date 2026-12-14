@@ -143,8 +143,9 @@ _EHK = {
 }
 
 ROLE_CAPS = {
-    "OWNER": {"hotels.manage", "platform.tech", "integrations.manage"},
-    "OPERATOR": {"platform.tech", "platform.view_hotels"},
+    "OWNER": {"hotels.manage", "platform.tech", "integrations.manage",
+              "platform.mail"},
+    "OPERATOR": {"platform.tech", "platform.view_hotels", "platform.mail"},
     "GM": set(_GM),
     "AGM": set(_GM) - _STAFF_MGMT,
     "OM": set(_GM) - _STAFF_MGMT,

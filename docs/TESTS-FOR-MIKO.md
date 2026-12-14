@@ -243,3 +243,27 @@ hotel, docs/TASK-MIKO-DEMO.md.
       note the size and seconds), create the server key and, if a second
       VM is available, the whole move to it with the buttons (maintenance
       on → final export → copy and check). Never on production yet.
+
+
+## Mail server — Issue #4 (13.12)
+
+Do not change the real domain records during other tests.
+
+1. Owner and Operator: menu System → Mail server opens. GM, housekeeper and
+   every other hotel role: no menu item; typing `/operator/mail` gives
+   403/404 — check on desktop and phone.
+2. Run `deploy/mail/setup-mail.sh` (RUNBOOK → Mail server). Refresh the page
+   with "Check again": services and ports must be green.
+3. DNS section: compare every row with what Porkbun shows and with
+   `dig MX bellmanboard.com`, `dig TXT bellmanboard.com`,
+   `dig TXT mail._domainkey.bellmanboard.com`, `dig TXT _dmarc.bellmanboard.com`,
+   `dig -x 137.220.38.112`. The page must say the same.
+4. If port 25 or PTR are blocked, the page must name the exact Vultr step.
+   Report the text you see.
+5. Create a mailbox, connect it in a mail app, send a mail to a Gmail
+   address, answer from Gmail, check the answer arrives. In Gmail "Show
+   original": SPF, DKIM and DMARC must say PASS.
+6. Reset the password: the old one stops working, the new one works.
+   Delete a test box: login stops working.
+7. The product's own emails (reports, password reset) arrive from
+   no-reply@bellmanboard.com.

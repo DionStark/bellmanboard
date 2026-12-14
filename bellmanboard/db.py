@@ -1233,6 +1233,19 @@ CREATE TABLE IF NOT EXISTS demo_sim_events (
     done_at TEXT NOT NULL,                -- the moment it was lived at
     PRIMARY KEY (hotel_id, date, event_key)
 );
+
+-- Mailboxes of the product's own mail server (owner, 13.12;
+-- mailserver.py).  Platform level like operators -- no hotel_id: only the
+-- owner and the system administrator see them.  No password here: the
+-- hash lives only in the mail server's password file.
+CREATE TABLE IF NOT EXISTS mail_boxes (
+  id INTEGER PRIMARY KEY,
+  address TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  service INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER, created_at TEXT NOT NULL,
+  deleted_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 # Numbered migrations for databases installed by an older build.  Each

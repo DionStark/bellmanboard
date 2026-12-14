@@ -1192,3 +1192,32 @@ column, sorting or right changed. Covered by `tests/test_charts.py`
 team page fold in English and French), the no-sideways walk, and
 Playwright screenshots of the folded and open card at 1440, 390
 and 320.
+
+
+## Owner task 13.12 — own mail for bellmanboard.com (Issue #4)
+
+- Mail runs on our own server: Postfix (SMTP in and out), Dovecot (IMAP and
+  delivery), OpenDKIM (signing) — standard Ubuntu packages. No outside
+  provider, no Porkbun forwarding. The panel stays stdlib Python.
+- Page `/operator/mail`, capability `platform.mail`, given only to the
+  platform owner and the Operator (system administrator). Every hotel role
+  gets 403/404 on the page and every action; the service layer
+  (`mailserver.require`) checks again.
+- `mail_boxes` is a platform table: no `hotel_id`, no password column. The
+  password hash lives only in `/etc/bellmanboard-mail/users` (Dovecot
+  PBKDF2, 100000 rounds), never in the database, git, logs, exports or the
+  page. Passwords: at least 12 characters, typed twice.
+- The first mailbox is the service box; postmaster@, abuse@, dmarc@ go to it.
+- The page never claims mail works when a piece is missing: it checks
+  services, ports, outbound port 25, PTR, TLS on the mail host and every DNS
+  record live, and names the exact owner step for each missing piece.
+- The product outbox sends through this server (127.0.0.1:25).
+- The panel runs as `bellman`, never root; it may only run
+  `postfix reload` through one sudoers line.
+
+## Owner ask 13.12 — "Needs attention now" folds away
+
+- Folded by default to one line with the counts (urgent / to look at);
+  open on a click. Six rows at most inside, the rest on Alerts.
+- Weekly overtime is one line for all people (yellow), not one line each.
+- Dark theme: no white separators between rows.

@@ -222,6 +222,11 @@ TABS = {
                        "plan, warn people, rehearse, copy, prove, switch.",
                        "Déménager le service vers un autre serveur, étape "
                        "par étape."),
+    "/operator/mail": ("The company's own e-mail on this server: its "
+                       "state, the DNS records the domain needs, the "
+                       "mailboxes.",
+                       "La messagerie de l'entreprise sur ce serveur : "
+                       "état, enregistrements DNS, boîtes."),
     "/admin/operators": ("People who run the platform itself.",
                          "Les opérateurs de la plateforme."),
 }

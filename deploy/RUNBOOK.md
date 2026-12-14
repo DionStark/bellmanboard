@@ -223,3 +223,33 @@ Run by hand: `sudo -u bellman /opt/bellmanboard/app/deploy/update.sh`.
   https://bellmanboard.com/login every minute and sends SMS / e-mail to the
   owner and Miko when it does not answer -- this works even when the whole
   server is off.
+
+
+## Mail server (own mail for the domain)
+
+1. In `/opt/bellmanboard/env.production` set `BB_MAIL_DOMAIN`,
+   `BB_MAIL_HOST` (mail.bellmanboard.com) and `BB_MAIL_IP` (the server IP).
+2. `sudo bash /opt/bellmanboard/app/deploy/mail/setup-mail.sh` — safe to run
+   again. It installs Postfix, Dovecot, OpenDKIM, opens 25/465/587/993,
+   adds the mail host to Caddy for the certificate and switches the product
+   outbox to the local server.
+3. Owner steps outside the server (the page `/operator/mail` shows each
+   with its live state):
+   - **Vultr: outbound port 25.** New Vultr servers have it blocked. Open a
+     support ticket: "Please unblock outbound SMTP port 25 for instance
+     137.220.38.112; it runs the mail server for our own domain
+     bellmanboard.com". Vultr decides case by case.
+   - **Vultr: reverse DNS.** Instance → Settings → IPv4 → Reverse DNS:
+     `mail.bellmanboard.com`. Takes 6–12 hours.
+   - **Porkbun DNS:** remove Porkbun's forwarding MX records, then add
+     A `mail` → server IP; MX `@` 10 `mail.bellmanboard.com`; TXT `@` SPF;
+     TXT `mail._domainkey` DKIM (value on the page); TXT `_dmarc` DMARC.
+     Copy the exact values from the page.
+4. On the page create the first mailbox (it becomes the service box for
+   postmaster@, abuse@, dmarc@).
+5. Mail app settings: IMAP `mail.bellmanboard.com` 993 SSL; SMTP 465 SSL or
+   587 STARTTLS; user name = full address.
+
+A server move must carry `/var/vmail` (the mail itself) and
+`/etc/bellmanboard-mail` (mailboxes, DKIM key); then run setup-mail.sh on
+the new server and change the A record, PTR and SPF to the new IP.

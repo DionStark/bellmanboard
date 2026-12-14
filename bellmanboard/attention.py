@@ -95,13 +95,31 @@ def html(conn, acc, phone=False, esc=None):
         return ('<div class="attn-box calm"><span class="attn-dot green">'
                 '</span>%s</div>' % esc(_("All calm: nothing needs you "
                                           "right now.")))
-    return ('<div class="attn-box"><div class="attn-title">%s</div>%s</div>'
-            % (esc(_("Needs attention now")), "".join(
-                '<a class="attn-row %s" href="%s"%s><span class="attn-dot %s">'
-                '</span><span>%s</span><span class="attn-go">›</span></a>'
-                % (lvl, esc(href), ' target="_blank" rel="noopener"'
-                   if href.startswith("https://") else "", lvl, esc(text))
-                for lvl, text, href in rows)))
+    # folded by default to one line with the counts; open on a click
+    # (owner, 13.12: the open list took the whole screen).  Six lines at
+    # most inside, the rest one tap away.
+    red = sum(1 for r in rows if r[0] == RED)
+    yellow = len(rows) - red
+    more = len(rows) - 6
+    shown = rows[:6] if more > 0 else rows
+    tail = ('<a class="attn-row" href="/alerts"><span class="attn-dot '
+            'yellow"></span><span>%s</span><span class="attn-go">›</span></a>'
+            % esc(_("%d more") % more)) if more > 0 else ""
+    counts = "".join(
+        '<span class="attn-count %s">%s</span>' % (lvl, esc(text))
+        for lvl, text in ((RED, _("%d urgent") % red),
+                          (YELLOW, _("%d to look at") % yellow)) if
+        (red if lvl == RED else yellow))
+    return ('<details class="attn-box attn-fold"><summary><span class='
+            '"attn-dot %s"></span><span class="attn-title">%s</span>%s'
+            '<span class="attn-chev">▾</span></summary>%s%s</details>'
+            % (RED if red else YELLOW, esc(_("Needs attention now")),
+               counts, "".join(
+                   '<a class="attn-row %s" href="%s"%s><span class="attn-dot '
+                   '%s"></span><span>%s</span><span class="attn-go">›</span>'
+                   '</a>' % (lvl, esc(href), ' target="_blank" rel="noopener"'
+                             if href.startswith("https://") else "", lvl,
+                             esc(text)) for lvl, text, href in shown), tail))
 
 
 CSS = (
@@ -117,4 +135,17 @@ CSS = (
     ".attn-row.red{color:#8f2a23}.attn-go{margin-left:auto;color:#66758e;"
     "font-size:20px}.attn-dot{flex:0 0 10px;height:10px;border-radius:50%}"
     ".attn-dot.red{background:#c0392b}.attn-dot.yellow{background:#d49b1a}"
-    ".attn-dot.green{background:#177a45}")
+    ".attn-dot.green{background:#177a45}"
+    ".attn-fold>summary{display:flex;align-items:center;gap:10px;padding:"
+    "10px 16px;cursor:pointer;list-style:none}"
+    ".attn-fold>summary::-webkit-details-marker{display:none}"
+    ".attn-fold>summary .attn-title{padding:0;margin-right:4px}"
+    ".attn-count{font-size:12.5px;font-weight:700;padding:2px 9px;"
+    "border-radius:999px}.attn-count.red{background:#f9e9e7;color:#a8322a}"
+    ".attn-count.yellow{background:#f8efdb;color:#7a5406}"
+    ".attn-chev{margin-left:auto;color:#66758e;transition:transform .15s}"
+    ".attn-fold[open] .attn-chev{transform:rotate(180deg)}"
+    ".attn-fold[open]>summary{border-bottom:1px solid #eef1f6}"
+    "@media (prefers-color-scheme: dark){.attn-row,.attn-fold[open]>summary"
+    "{border-color:#253045 !important}.attn-count.red{background:#3a1d1b;"
+    "color:#ff9b90}.attn-count.yellow{background:#3a2f16;color:#f0c060}}")

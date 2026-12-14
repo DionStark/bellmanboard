@@ -117,6 +117,16 @@ pre.trace{white-space:pre-wrap;font-size:12px;background:#f7f9fc;border:1px soli
 .tv-body .room{background:#fff}
 a.brand{text-decoration:none;color:inherit}
 .mob-only{display:none}
+.login-card{max-width:460px;margin:10vh auto;padding:30px 32px;font-size:15px}
+.login-card .monogram{width:44px;height:44px;flex-basis:44px;font-size:17px}
+.login-card .brand-name{font-size:19px}.login-card .brand-sub{font-size:12.5px}
+.login-card h3{font-size:21px;margin:6px 0 14px}
+.login-card .field{margin-bottom:14px}.login-card .field label{font-size:13.5px}
+.login-card .field input,.login-card input[type=password],.login-card input[type=text],.login-card input[type=email]{padding:12px 13px;font-size:16px;border-radius:9px}
+.login-card .btn{padding:12px 20px;font-size:15.5px}.login-card .btn.wide{width:100%;justify-content:center}
+.login-card a:not(.brand):not(.btn){font-size:14.5px}
+@media (min-width:1600px){.login-card{max-width:520px;font-size:16px;padding:36px 40px}.login-card h3{font-size:23px}}
+@media (max-width:520px){.login-card{margin:4vh 12px;padding:22px 18px}}
 .bb-notice{padding:9px 16px;font-size:14px;font-weight:600;text-align:center;line-height:1.35}
 .bb-notice.down{background:#2f5aa8;color:#fff}.bb-notice.plan{background:#f8efdb;color:#6b4a06}
 @media (prefers-color-scheme: dark){
@@ -729,6 +739,7 @@ NAV = [
      "owner-system", "Platform"),
     ("/operator/move", "Server move", "platform.tech", "owner-system",
      "Platform"),
+    ("/operator/mail", "Mail server", "platform.mail", "mail", "Platform"),
     ("/profile", "Profile", "AUTH", "gm-settings", "Account"),
 ]
 
@@ -779,7 +790,8 @@ NAV_GROUPS = [
                                "/admin/operators"]),
     ("System", "owner-system", ["/operator", "/operator/hotel-checks",
                                 "/operator/hotels", "/operator/errors",
-                                "/operator/audit", "/operator/move"]),
+                                "/operator/audit", "/operator/move",
+                                "/operator/mail"]),
     ("Profile", "gm-settings", ["/profile"]),
 ]
 
@@ -1133,7 +1145,7 @@ def auth_card(title, inner, error=None, note=None):
     err = '<div class="flash err">%s</div>' % esc(error) if error else ""
     ok = '<div class="flash ok">%s</div>' % esc(note) if note else ""
     return bare_page(title, (
-        '<div class="card card-pad login-card" style="max-width:400px;margin:8vh auto">'
+        '<div class="card card-pad login-card">'
         '<a class="brand" href="/" style="margin-bottom:14px">'
         '<div class="monogram">BB</div><div><div class="brand-name">'
         'BellmanBoard</div><div class="brand-sub">%s</div></div></a>'

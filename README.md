@@ -59,6 +59,10 @@ python3 -m unittest discover -s tests
 | `charts.py` | chart components only: bars, lines with a tooltip per day, donut, shift bars, KPI strips -- server-rendered HTML/SVG, CSS hover and focus, no database, no routes |
 | `statspages.py` | the statistics pages (team, rooms, housekeepers, one person, history) and the period picker the photos and payroll pages share |
 | `clock.py`, `i18n.py` | hotel-local time, English/French |
+| `movepages.py` | server move: maintenance mode, export / import / verify, owner page `/operator/move` |
+| `mailserver.py`, `mailpages.py`, `dnsquery.py` | own mail for the domain: mailboxes, live DNS check (MX, SPF, DKIM, DMARC, PTR), port 25 / TLS checks, page `/operator/mail` (owner and system administrator only) |
+| `attention.py` | the folded "Needs attention now" block on the home pages |
+| `deploy/mail/` | `setup-mail.sh` (Postfix + Dovecot + OpenDKIM, run once as root) and the certificate sync timer |
 
 Documents: `docs/DECISIONS.md` (owner decisions), `docs/ROLES.md`
 (who can do what), `docs/SECURITY.md`, `docs/PMS.md`,

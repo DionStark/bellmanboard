@@ -1169,6 +1169,7 @@ def manager_alerts(conn, hotel_id):
             out.append(("amber", _("%s has worked %.0f hours without a "
                                    "break.") % (name, worked / 60.0),
                         "/timesheets"))
+    weekly = []
     for p in conn.execute(
             "SELECT a.full_name, SUM((julianday(COALESCE(s.ended_at, ?)) - "
             "julianday(s.started_at)) * 1440 - s.break_minutes) AS mins "
@@ -1176,10 +1177,21 @@ def manager_alerts(conn, hotel_id):
             "s.hotel_id=? AND s.date>=? GROUP BY s.account_id",
             (_now(), hotel_id, week_start)):
         if (p["mins"] or 0) >= float(rules["ot_weekly_hours"] or 0) * 60 > 0:
-            out.append(("red", _("%s is past %.0f hours this week "
-                                 "(overtime).") % (p["full_name"],
-                                                   rules["ot_weekly_hours"]),
-                        "/timesheets"))
+            weekly.append(p["full_name"])
+    # one line for the week's overtime, not one per person (owner, 13.12:
+    # twelve identical lines pushed everything else off the screen); it
+    # asks for attention (yellow), not for action this minute
+    if len(weekly) == 1:
+        out.append(("amber", _("%s is past %.0f hours this week "
+                               "(overtime).") % (weekly[0],
+                                                 rules["ot_weekly_hours"]),
+                    "/timesheets"))
+    elif weekly:
+        out.append(("amber", _("%d people are past %.0f hours this week "
+                               "(overtime): %s") % (
+            len(weekly), rules["ot_weekly_hours"],
+            ", ".join(weekly[:4]) + (" …" if len(weekly) > 4 else "")),
+            "/timesheets"))
     if _local_passed(conn, hotel_id, rules["checkin_time"]):
         late = [r["number"] for r in conn.execute(
             "SELECT r.number FROM day_rooms dr JOIN rooms r ON "

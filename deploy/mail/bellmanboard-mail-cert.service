@@ -1,0 +1,6 @@
+[Unit]
+Description=Copy the mail TLS certificate from Caddy to Postfix and Dovecot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/bellmanboard-mail-cert
